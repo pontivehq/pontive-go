@@ -33,8 +33,9 @@ type Config struct {
 	// token the caller manages) or [pontive.ClientCredentials] (a service
 	// account's, exchanged at Issuer). Default: PONTIVE_SECRET_KEY.
 	Credential pontive.Credential
-	// Issuer is the instance's issuer, where client credentials are exchanged.
-	// Default: PONTIVE_ISSUER.
+	// Issuer is the instance's issuer: where client credentials are exchanged,
+	// and the auth domain that serves client.Me (the signed-in user's own
+	// routes, called with that user's me token). Default: PONTIVE_ISSUER.
 	Issuer string
 	// Region is the instance's region (us, eu, au): it picks
 	// api.{region}.pontive.com and its authz and ingest hosts. Default: the
@@ -104,14 +105,26 @@ func New(cfg Config) (*Client, error) {
 		if region == "" {
 			region = issuerRegion(cfg.Issuer)
 		}
-		if region == "" {
+		_, isToken := cfg.Credential.(pontive.TokenFunc)
+		switch {
+		case region != "":
+			cfg.ManagementURL = "https://api." + region + ".pontive.com"
+		case isToken && cfg.Issuer != "":
+			// A me token for client.Me on a custom auth domain: the regional hosts stay unset.
+		default:
 			return nil, fmt.Errorf("%w: no region: set Region or ManagementURL, or use a secret key, which names its region", ErrInvalidConfig)
 		}
-		cfg.ManagementURL = "https://api." + region + ".pontive.com"
 	}
-	base := mgmt.Base(cfg.ManagementURL)
-	if _, ok := urlx.ParseAbsolute(base); !ok {
-		return nil, fmt.Errorf("%w: ManagementURL %q is not an absolute http(s) URL", ErrInvalidConfig, cfg.ManagementURL)
+	base := ""
+	if cfg.ManagementURL != "" {
+		base = mgmt.Base(cfg.ManagementURL)
+		if _, ok := urlx.ParseAbsolute(base); !ok {
+			return nil, fmt.Errorf("%w: ManagementURL %q is not an absolute http(s) URL", ErrInvalidConfig, cfg.ManagementURL)
+		}
+	}
+	auth := ""
+	if u, ok := urlx.ParseAbsolute(strings.TrimSpace(cfg.Issuer)); ok {
+		auth = urlx.Origin(u)
 	}
 	client := cfg.HTTPClient
 	if client == nil {
@@ -133,6 +146,7 @@ func New(cfg Config) (*Client, error) {
 			hostAPI:    base,
 			hostAuthz:  firstNonEmpty(urlx.TrimSlash(cfg.AuthzURL), sibling(base, "authz")),
 			hostIngest: firstNonEmpty(urlx.TrimSlash(cfg.IngestURL), sibling(base, "ingest")),
+			hostAuth:   auth,
 		},
 		tokens:     mgmt.NewTokenSource(cfg.Credential, base, urlx.TrimSlash(cfg.Issuer), client, logger),
 		client:     client,
@@ -181,6 +195,9 @@ func issuerRegion(issuer string) string {
 // sibling is base with its leading api. label replaced: the authz and ingest
 // hosts beside the management API (pontive-api-design-spec, Hosts).
 func sibling(base, label string) string {
+	if base == "" {
+		return ""
+	}
 	u, ok := urlx.ParseAbsolute(base)
 	if !ok || !strings.HasPrefix(strings.ToLower(u.Hostname()), "api.") {
 		return urlx.TrimSlash(base)
@@ -204,7 +221,15 @@ const (
 	hostAPI host = iota
 	hostAuthz
 	hostIngest
+	hostAuth // the instance's auth domain: the signed-in user's /v1/me
 )
+
+func (h host) missing() error {
+	if h == hostAuth {
+		return fmt.Errorf("%w: client.Me is served on the instance's auth domain: set Issuer", ErrInvalidConfig)
+	}
+	return fmt.Errorf("%w: no region: set Region or ManagementURL", ErrInvalidConfig)
+}
 
 // request is one call, as a generated method describes it.
 type request struct {
@@ -266,6 +291,9 @@ func (c *core) do(ctx context.Context, r *request, out any, opts []RequestOption
 	// idempotency key, which makes the API answer a repeat from its record.
 	repeatable := r.method != http.MethodPost || idemKey != ""
 
+	if c.hosts[r.host] == "" {
+		return r.host.missing()
+	}
 	u := c.hosts[r.host] + r.path
 	if len(r.query) > 0 {
 		u += "?" + r.query.Encode()

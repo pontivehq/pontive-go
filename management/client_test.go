@@ -82,7 +82,7 @@ func TestHostsFromTheSecretKeysRegion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[host]string{hostAPI: "https://api.eu.pontive.com", hostAuthz: "https://authz.eu.pontive.com", hostIngest: "https://ingest.eu.pontive.com"}
+	want := map[host]string{hostAPI: "https://api.eu.pontive.com", hostAuthz: "https://authz.eu.pontive.com", hostIngest: "https://ingest.eu.pontive.com", hostAuth: ""}
 	for h, u := range want {
 		if c.core.hosts[h] != u {
 			t.Errorf("host %d = %q, want %q", h, c.core.hosts[h], u)
@@ -434,6 +434,31 @@ func TestBillingTakesOpenObjectsAndTheAuthzAndIngestHosts(t *testing.T) {
 	}
 	if f.Calls()[0].Body != `{"name":"Acme"}` {
 		t.Errorf("body %q", f.Calls()[0].Body)
+	}
+}
+
+func TestMeIsServedOnTheAuthDomain(t *testing.T) {
+	f := newFakeAPI(t, func(w http.ResponseWriter, r *http.Request, _ int) {
+		writeJSON(w, 200, map[string]any{"id": "usr_1"})
+	})
+	meToken := pontive.TokenFunc(func(context.Context) (string, error) { return "me-token", nil })
+	c, err := New(Config{Credential: meToken, Issuer: f.server.URL + "/"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Me.Get(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.Calls()[0]; got.Path != "/v1/me" || got.Header.Get("Authorization") != "Bearer me-token" {
+		t.Errorf("%s %v", got.Path, got.Header)
+	}
+	// With no region, only the auth domain is reachable.
+	if _, err := c.Users.Get(context.Background(), "usr_1"); !errors.Is(err, ErrInvalidConfig) {
+		t.Errorf("users without a region: %v", err)
+	}
+	k := newTestClient(t, f, Config{})
+	if _, err := k.Me.Get(context.Background()); !errors.Is(err, ErrInvalidConfig) || !strings.Contains(err.Error(), "Issuer") {
+		t.Errorf("me without an issuer: %v", err)
 	}
 }
 

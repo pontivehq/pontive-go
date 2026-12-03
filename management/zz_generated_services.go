@@ -6634,7 +6634,7 @@ func newMeService(c *core) *MeService {
 //
 // Calls DELETE /v1/me (DeleteCurrentUser).
 func (s *MeService) Delete(ctx context.Context, opts ...RequestOption) error {
-	req := &request{host: hostAPI, method: http.MethodDelete, path: "/v1/me"}
+	req := &request{host: hostAuth, method: http.MethodDelete, path: "/v1/me"}
 	return s.core.do(ctx, req, nil, opts)
 }
 
@@ -6649,7 +6649,7 @@ func (s *MeService) Delete(ctx context.Context, opts ...RequestOption) error {
 //
 // Calls DELETE /v1/me/delegations/{delegation_id} (DeleteMyDelegation).
 func (s *MeService) DeleteDelegation(ctx context.Context, delegationID string, opts ...RequestOption) error {
-	req := &request{host: hostAPI, method: http.MethodDelete, path: "/v1/me/delegations/" + url.PathEscape(delegationID)}
+	req := &request{host: hostAuth, method: http.MethodDelete, path: "/v1/me/delegations/" + url.PathEscape(delegationID)}
 	return s.core.do(ctx, req, nil, opts)
 }
 
@@ -6661,7 +6661,7 @@ func (s *MeService) DeleteDelegation(ctx context.Context, delegationID string, o
 //
 // Calls GET /v1/me (GetCurrentUser).
 func (s *MeService) Get(ctx context.Context, opts ...RequestOption) (*CurrentUser, error) {
-	req := &request{host: hostAPI, method: http.MethodGet, path: "/v1/me"}
+	req := &request{host: hostAuth, method: http.MethodGet, path: "/v1/me"}
 	var out CurrentUser
 	if err := s.core.do(ctx, req, &out, opts); err != nil {
 		return nil, err
@@ -6679,7 +6679,7 @@ func (s *MeService) Get(ctx context.Context, opts ...RequestOption) (*CurrentUse
 //
 // Calls POST /v1/me/memberships/{container_id}/leave (LeaveMembership).
 func (s *MeService) LeaveMembership(ctx context.Context, containerID string, opts ...RequestOption) (map[string]any, error) {
-	req := &request{host: hostAPI, method: http.MethodPost, path: "/v1/me/memberships/" + url.PathEscape(containerID) + "/leave"}
+	req := &request{host: hostAuth, method: http.MethodPost, path: "/v1/me/memberships/" + url.PathEscape(containerID) + "/leave"}
 	var out map[string]any
 	if err := s.core.do(ctx, req, &out, opts); err != nil {
 		return nil, err
@@ -6697,7 +6697,7 @@ func (s *MeService) LeaveMembership(ctx context.Context, containerID string, opt
 //
 // Calls GET /v1/me/delegations (ListMyDelegations).
 func (s *MeService) ListDelegations(ctx context.Context, params *ListMyDelegationsParams, opts ...RequestOption) (*ListDelegationsResponse, error) {
-	req := &request{host: hostAPI, method: http.MethodGet, path: "/v1/me/delegations"}
+	req := &request{host: hostAuth, method: http.MethodGet, path: "/v1/me/delegations"}
 	params.apply(req)
 	var out ListDelegationsResponse
 	if err := s.core.do(ctx, req, &out, opts); err != nil {
@@ -6734,7 +6734,7 @@ func (s *MeService) AllDelegations(ctx context.Context, params *ListMyDelegation
 //
 // Calls GET /v1/me/memberships (ListMyMemberships).
 func (s *MeService) ListMemberships(ctx context.Context, params *ListMyMembershipsParams, opts ...RequestOption) (*ListUserMembershipsResponse, error) {
-	req := &request{host: hostAPI, method: http.MethodGet, path: "/v1/me/memberships"}
+	req := &request{host: hostAuth, method: http.MethodGet, path: "/v1/me/memberships"}
 	params.apply(req)
 	var out ListUserMembershipsResponse
 	if err := s.core.do(ctx, req, &out, opts); err != nil {
@@ -6768,7 +6768,7 @@ func (s *MeService) AllMemberships(ctx context.Context, params *ListMyMembership
 //
 // Calls PATCH /v1/me (UpdateCurrentUser).
 func (s *MeService) Update(ctx context.Context, body *UpdateCurrentUserRequest, opts ...RequestOption) (*CurrentUser, error) {
-	req := &request{host: hostAPI, method: http.MethodPatch, path: "/v1/me"}
+	req := &request{host: hostAuth, method: http.MethodPatch, path: "/v1/me"}
 	if body != nil {
 		req.body = body
 	}
@@ -6796,7 +6796,7 @@ func newMeBillingService(c *core) *MeBillingService {
 //
 // Calls POST /v1/me/billing/contracts/{contract_id}/cancel (CancelMyContract).
 func (s *MeBillingService) CancelContract(ctx context.Context, contractID string, body map[string]any, params *CancelMyContractParams, opts ...RequestOption) (BillingObject, error) {
-	req := &request{host: hostAPI, method: http.MethodPost, path: "/v1/me/billing/contracts/" + url.PathEscape(contractID) + "/cancel", idempotent: true}
+	req := &request{host: hostAuth, method: http.MethodPost, path: "/v1/me/billing/contracts/" + url.PathEscape(contractID) + "/cancel", idempotent: true}
 	if body != nil {
 		req.body = body
 	}
@@ -6815,7 +6815,7 @@ func (s *MeBillingService) CancelContract(ctx context.Context, contractID string
 //
 // Calls POST /v1/me/billing/contracts/{contract_id}/change-package (ChangeMyContractPackage).
 func (s *MeBillingService) ChangeContractPackage(ctx context.Context, contractID string, body map[string]any, params *ChangeMyContractPackageParams, opts ...RequestOption) (BillingObject, error) {
-	req := &request{host: hostAPI, method: http.MethodPost, path: "/v1/me/billing/contracts/" + url.PathEscape(contractID) + "/change-package", idempotent: true}
+	req := &request{host: hostAuth, method: http.MethodPost, path: "/v1/me/billing/contracts/" + url.PathEscape(contractID) + "/change-package", idempotent: true}
 	if body != nil {
 		req.body = body
 	}
@@ -6857,7 +6857,7 @@ func (s *MeBillingService) CheckEntitlement(ctx context.Context, body map[string
 // Calls POST /v1/me/billing/checkout-sessions/{checkout_session_id}/confirm
 // (ConfirmMyCheckoutSession).
 func (s *MeBillingService) ConfirmCheckoutSession(ctx context.Context, checkoutSessionID string, body map[string]any, params *ConfirmMyCheckoutSessionParams, opts ...RequestOption) (map[string]any, error) {
-	req := &request{host: hostAPI, method: http.MethodPost, path: "/v1/me/billing/checkout-sessions/" + url.PathEscape(checkoutSessionID) + "/confirm", idempotent: true}
+	req := &request{host: hostAuth, method: http.MethodPost, path: "/v1/me/billing/checkout-sessions/" + url.PathEscape(checkoutSessionID) + "/confirm", idempotent: true}
 	if body != nil {
 		req.body = body
 	}
@@ -6878,7 +6878,7 @@ func (s *MeBillingService) ConfirmCheckoutSession(ctx context.Context, checkoutS
 //
 // Calls POST /v1/me/billing/checkout-sessions (CreateMyCheckoutSession).
 func (s *MeBillingService) CreateCheckoutSession(ctx context.Context, body map[string]any, params *CreateMyCheckoutSessionParams, opts ...RequestOption) (BillingObject, error) {
-	req := &request{host: hostAPI, method: http.MethodPost, path: "/v1/me/billing/checkout-sessions", idempotent: true}
+	req := &request{host: hostAuth, method: http.MethodPost, path: "/v1/me/billing/checkout-sessions", idempotent: true}
 	if body != nil {
 		req.body = body
 	}
@@ -6898,7 +6898,7 @@ func (s *MeBillingService) CreateCheckoutSession(ctx context.Context, body map[s
 //
 // Calls POST /v1/me/billing/payment-method-session (CreateMyPaymentMethodSession).
 func (s *MeBillingService) CreatePaymentMethodSession(ctx context.Context, body map[string]any, params *CreateMyPaymentMethodSessionParams, opts ...RequestOption) (BillingObject, error) {
-	req := &request{host: hostAPI, method: http.MethodPost, path: "/v1/me/billing/payment-method-session", idempotent: true}
+	req := &request{host: hostAuth, method: http.MethodPost, path: "/v1/me/billing/payment-method-session", idempotent: true}
 	if body != nil {
 		req.body = body
 	}
@@ -6921,7 +6921,7 @@ func (s *MeBillingService) CreatePaymentMethodSession(ctx context.Context, body 
 //
 // Calls DELETE /v1/me/billing/contracts/{contract_id}/edits/{edit_id} (DeleteMyContractEdit).
 func (s *MeBillingService) DeleteContractEdit(ctx context.Context, contractID string, editID string, params *DeleteMyContractEditParams, opts ...RequestOption) error {
-	req := &request{host: hostAPI, method: http.MethodDelete, path: "/v1/me/billing/contracts/" + url.PathEscape(contractID) + "/edits/" + url.PathEscape(editID), idempotent: true}
+	req := &request{host: hostAuth, method: http.MethodDelete, path: "/v1/me/billing/contracts/" + url.PathEscape(contractID) + "/edits/" + url.PathEscape(editID), idempotent: true}
 	params.apply(req)
 	return s.core.do(ctx, req, nil, opts)
 }
@@ -6933,7 +6933,7 @@ func (s *MeBillingService) DeleteContractEdit(ctx context.Context, contractID st
 //
 // Calls DELETE /v1/me/billing/payment-methods/{payment_method_id} (DeleteMyPaymentMethod).
 func (s *MeBillingService) DeletePaymentMethod(ctx context.Context, paymentMethodID string, params *DeleteMyPaymentMethodParams, opts ...RequestOption) (map[string]any, error) {
-	req := &request{host: hostAPI, method: http.MethodDelete, path: "/v1/me/billing/payment-methods/" + url.PathEscape(paymentMethodID), idempotent: true}
+	req := &request{host: hostAuth, method: http.MethodDelete, path: "/v1/me/billing/payment-methods/" + url.PathEscape(paymentMethodID), idempotent: true}
 	params.apply(req)
 	var out map[string]any
 	if err := s.core.do(ctx, req, &out, opts); err != nil {
@@ -6949,7 +6949,7 @@ func (s *MeBillingService) DeletePaymentMethod(ctx context.Context, paymentMetho
 //
 // Calls GET /v1/me/billing/checkout-sessions/{checkout_session_id} (GetMyCheckoutSession).
 func (s *MeBillingService) GetCheckoutSession(ctx context.Context, checkoutSessionID string, params *GetMyCheckoutSessionParams, opts ...RequestOption) (BillingObject, error) {
-	req := &request{host: hostAPI, method: http.MethodGet, path: "/v1/me/billing/checkout-sessions/" + url.PathEscape(checkoutSessionID)}
+	req := &request{host: hostAuth, method: http.MethodGet, path: "/v1/me/billing/checkout-sessions/" + url.PathEscape(checkoutSessionID)}
 	params.apply(req)
 	var out BillingObject
 	if err := s.core.do(ctx, req, &out, opts); err != nil {
@@ -6966,7 +6966,7 @@ func (s *MeBillingService) GetCheckoutSession(ctx context.Context, checkoutSessi
 //
 // Calls GET /v1/me/billing/credit-notes/{credit_note_id}/pdf (GetMyCreditNotePdf).
 func (s *MeBillingService) GetCreditNotePDF(ctx context.Context, creditNoteID string, params *GetMyCreditNotePDFParams, opts ...RequestOption) ([]byte, error) {
-	req := &request{host: hostAPI, method: http.MethodGet, path: "/v1/me/billing/credit-notes/" + url.PathEscape(creditNoteID) + "/pdf", binary: true}
+	req := &request{host: hostAuth, method: http.MethodGet, path: "/v1/me/billing/credit-notes/" + url.PathEscape(creditNoteID) + "/pdf", binary: true}
 	params.apply(req)
 	var out []byte
 	if err := s.core.do(ctx, req, &out, opts); err != nil {
@@ -6981,7 +6981,7 @@ func (s *MeBillingService) GetCreditNotePDF(ctx context.Context, creditNoteID st
 //
 // Calls GET /v1/me/billing/entitlements (GetMyEntitlements).
 func (s *MeBillingService) GetEntitlements(ctx context.Context, params *GetMyEntitlementsParams, opts ...RequestOption) (BillingObject, error) {
-	req := &request{host: hostAPI, method: http.MethodGet, path: "/v1/me/billing/entitlements"}
+	req := &request{host: hostAuth, method: http.MethodGet, path: "/v1/me/billing/entitlements"}
 	params.apply(req)
 	var out BillingObject
 	if err := s.core.do(ctx, req, &out, opts); err != nil {
@@ -6996,7 +6996,7 @@ func (s *MeBillingService) GetEntitlements(ctx context.Context, params *GetMyEnt
 //
 // Calls GET /v1/me/billing/invoices/{invoice_id} (GetMyInvoice).
 func (s *MeBillingService) GetInvoice(ctx context.Context, invoiceID string, params *GetMyInvoiceParams, opts ...RequestOption) (BillingObject, error) {
-	req := &request{host: hostAPI, method: http.MethodGet, path: "/v1/me/billing/invoices/" + url.PathEscape(invoiceID)}
+	req := &request{host: hostAuth, method: http.MethodGet, path: "/v1/me/billing/invoices/" + url.PathEscape(invoiceID)}
 	params.apply(req)
 	var out BillingObject
 	if err := s.core.do(ctx, req, &out, opts); err != nil {
@@ -7013,7 +7013,7 @@ func (s *MeBillingService) GetInvoice(ctx context.Context, invoiceID string, par
 //
 // Calls GET /v1/me/billing/invoices/{invoice_id}/pdf (GetMyInvoicePdf).
 func (s *MeBillingService) GetInvoicePDF(ctx context.Context, invoiceID string, params *GetMyInvoicePDFParams, opts ...RequestOption) ([]byte, error) {
-	req := &request{host: hostAPI, method: http.MethodGet, path: "/v1/me/billing/invoices/" + url.PathEscape(invoiceID) + "/pdf", binary: true}
+	req := &request{host: hostAuth, method: http.MethodGet, path: "/v1/me/billing/invoices/" + url.PathEscape(invoiceID) + "/pdf", binary: true}
 	params.apply(req)
 	var out []byte
 	if err := s.core.do(ctx, req, &out, opts); err != nil {
@@ -7029,7 +7029,7 @@ func (s *MeBillingService) GetInvoicePDF(ctx context.Context, invoiceID string, 
 //
 // Calls GET /v1/me/billing/invoices/upcoming (GetMyUpcomingInvoice).
 func (s *MeBillingService) GetUpcomingInvoice(ctx context.Context, params *GetMyUpcomingInvoiceParams, opts ...RequestOption) (BillingObject, error) {
-	req := &request{host: hostAPI, method: http.MethodGet, path: "/v1/me/billing/invoices/upcoming"}
+	req := &request{host: hostAuth, method: http.MethodGet, path: "/v1/me/billing/invoices/upcoming"}
 	params.apply(req)
 	var out BillingObject
 	if err := s.core.do(ctx, req, &out, opts); err != nil {
@@ -7044,7 +7044,7 @@ func (s *MeBillingService) GetUpcomingInvoice(ctx context.Context, params *GetMy
 //
 // Calls GET /v1/me/billing/usage (GetMyUsage).
 func (s *MeBillingService) GetUsage(ctx context.Context, params *GetMyUsageParams, opts ...RequestOption) (BillingObject, error) {
-	req := &request{host: hostAPI, method: http.MethodGet, path: "/v1/me/billing/usage"}
+	req := &request{host: hostAuth, method: http.MethodGet, path: "/v1/me/billing/usage"}
 	params.apply(req)
 	var out BillingObject
 	if err := s.core.do(ctx, req, &out, opts); err != nil {
@@ -7059,7 +7059,7 @@ func (s *MeBillingService) GetUsage(ctx context.Context, params *GetMyUsageParam
 //
 // Calls GET /v1/me/billing/balances (ListMyBalances).
 func (s *MeBillingService) ListBalances(ctx context.Context, params *ListMyBalancesParams, opts ...RequestOption) (*BillingList, error) {
-	req := &request{host: hostAPI, method: http.MethodGet, path: "/v1/me/billing/balances"}
+	req := &request{host: hostAuth, method: http.MethodGet, path: "/v1/me/billing/balances"}
 	params.apply(req)
 	var out BillingList
 	if err := s.core.do(ctx, req, &out, opts); err != nil {
@@ -7091,7 +7091,7 @@ func (s *MeBillingService) AllBalances(ctx context.Context, params *ListMyBalanc
 //
 // Calls GET /v1/me/billing/contracts (ListMyContracts).
 func (s *MeBillingService) ListContracts(ctx context.Context, params *ListMyContractsParams, opts ...RequestOption) (*BillingList, error) {
-	req := &request{host: hostAPI, method: http.MethodGet, path: "/v1/me/billing/contracts"}
+	req := &request{host: hostAuth, method: http.MethodGet, path: "/v1/me/billing/contracts"}
 	params.apply(req)
 	var out BillingList
 	if err := s.core.do(ctx, req, &out, opts); err != nil {
@@ -7123,7 +7123,7 @@ func (s *MeBillingService) AllContracts(ctx context.Context, params *ListMyContr
 //
 // Calls GET /v1/me/billing/credit-notes (ListMyCreditNotes).
 func (s *MeBillingService) ListCreditNotes(ctx context.Context, params *ListMyCreditNotesParams, opts ...RequestOption) (*BillingList, error) {
-	req := &request{host: hostAPI, method: http.MethodGet, path: "/v1/me/billing/credit-notes"}
+	req := &request{host: hostAuth, method: http.MethodGet, path: "/v1/me/billing/credit-notes"}
 	params.apply(req)
 	var out BillingList
 	if err := s.core.do(ctx, req, &out, opts); err != nil {
@@ -7158,7 +7158,7 @@ func (s *MeBillingService) AllCreditNotes(ctx context.Context, params *ListMyCre
 //
 // Calls GET /v1/me/billing/customers (ListMyCustomers).
 func (s *MeBillingService) ListCustomers(ctx context.Context, params *ListMyCustomersParams, opts ...RequestOption) (*BillingList, error) {
-	req := &request{host: hostAPI, method: http.MethodGet, path: "/v1/me/billing/customers"}
+	req := &request{host: hostAuth, method: http.MethodGet, path: "/v1/me/billing/customers"}
 	params.apply(req)
 	var out BillingList
 	if err := s.core.do(ctx, req, &out, opts); err != nil {
@@ -7190,7 +7190,7 @@ func (s *MeBillingService) AllCustomers(ctx context.Context, params *ListMyCusto
 //
 // Calls GET /v1/me/billing/invoices (ListMyInvoices).
 func (s *MeBillingService) ListInvoices(ctx context.Context, params *ListMyInvoicesParams, opts ...RequestOption) (*BillingList, error) {
-	req := &request{host: hostAPI, method: http.MethodGet, path: "/v1/me/billing/invoices"}
+	req := &request{host: hostAuth, method: http.MethodGet, path: "/v1/me/billing/invoices"}
 	params.apply(req)
 	var out BillingList
 	if err := s.core.do(ctx, req, &out, opts); err != nil {
@@ -7222,7 +7222,7 @@ func (s *MeBillingService) AllInvoices(ctx context.Context, params *ListMyInvoic
 //
 // Calls GET /v1/me/billing/ledger-entries (ListMyLedgerEntries).
 func (s *MeBillingService) ListLedgerEntries(ctx context.Context, params *ListMyLedgerEntriesParams, opts ...RequestOption) (*BillingCursorList, error) {
-	req := &request{host: hostAPI, method: http.MethodGet, path: "/v1/me/billing/ledger-entries"}
+	req := &request{host: hostAuth, method: http.MethodGet, path: "/v1/me/billing/ledger-entries"}
 	params.apply(req)
 	var out BillingCursorList
 	if err := s.core.do(ctx, req, &out, opts); err != nil {
@@ -7253,7 +7253,7 @@ func (s *MeBillingService) AllLedgerEntries(ctx context.Context, params *ListMyL
 //
 // Calls GET /v1/me/billing/payment-methods (ListMyPaymentMethods).
 func (s *MeBillingService) ListPaymentMethods(ctx context.Context, params *ListMyPaymentMethodsParams, opts ...RequestOption) (*BillingList, error) {
-	req := &request{host: hostAPI, method: http.MethodGet, path: "/v1/me/billing/payment-methods"}
+	req := &request{host: hostAuth, method: http.MethodGet, path: "/v1/me/billing/payment-methods"}
 	params.apply(req)
 	var out BillingList
 	if err := s.core.do(ctx, req, &out, opts); err != nil {
@@ -7285,7 +7285,7 @@ func (s *MeBillingService) AllPaymentMethods(ctx context.Context, params *ListMy
 //
 // Calls GET /v1/me/billing/payments (ListMyPayments).
 func (s *MeBillingService) ListPayments(ctx context.Context, params *ListMyPaymentsParams, opts ...RequestOption) (*BillingList, error) {
-	req := &request{host: hostAPI, method: http.MethodGet, path: "/v1/me/billing/payments"}
+	req := &request{host: hostAuth, method: http.MethodGet, path: "/v1/me/billing/payments"}
 	params.apply(req)
 	var out BillingList
 	if err := s.core.do(ctx, req, &out, opts); err != nil {
@@ -7319,7 +7319,7 @@ func (s *MeBillingService) AllPayments(ctx context.Context, params *ListMyPaymen
 //
 // Calls POST /v1/me/billing/invoices/{invoice_id}/pay (PayMyInvoice).
 func (s *MeBillingService) PayInvoice(ctx context.Context, invoiceID string, body map[string]any, params *PayMyInvoiceParams, opts ...RequestOption) (map[string]any, error) {
-	req := &request{host: hostAPI, method: http.MethodPost, path: "/v1/me/billing/invoices/" + url.PathEscape(invoiceID) + "/pay", idempotent: true}
+	req := &request{host: hostAuth, method: http.MethodPost, path: "/v1/me/billing/invoices/" + url.PathEscape(invoiceID) + "/pay", idempotent: true}
 	if body != nil {
 		req.body = body
 	}
@@ -7340,7 +7340,7 @@ func (s *MeBillingService) PayInvoice(ctx context.Context, invoiceID string, bod
 // Calls POST /v1/me/billing/checkout-sessions/{checkout_session_id}/preview
 // (PreviewMyCheckoutSession).
 func (s *MeBillingService) PreviewCheckoutSession(ctx context.Context, checkoutSessionID string, body map[string]any, params *PreviewMyCheckoutSessionParams, opts ...RequestOption) (map[string]any, error) {
-	req := &request{host: hostAPI, method: http.MethodPost, path: "/v1/me/billing/checkout-sessions/" + url.PathEscape(checkoutSessionID) + "/preview"}
+	req := &request{host: hostAuth, method: http.MethodPost, path: "/v1/me/billing/checkout-sessions/" + url.PathEscape(checkoutSessionID) + "/preview"}
 	if body != nil {
 		req.body = body
 	}
@@ -7360,7 +7360,7 @@ func (s *MeBillingService) PreviewCheckoutSession(ctx context.Context, checkoutS
 //
 // Calls POST /v1/me/billing/contracts/{contract_id}/change-package/preview (PreviewMyContractChange).
 func (s *MeBillingService) PreviewContractChange(ctx context.Context, contractID string, body map[string]any, params *PreviewMyContractChangeParams, opts ...RequestOption) (map[string]any, error) {
-	req := &request{host: hostAPI, method: http.MethodPost, path: "/v1/me/billing/contracts/" + url.PathEscape(contractID) + "/change-package/preview"}
+	req := &request{host: hostAuth, method: http.MethodPost, path: "/v1/me/billing/contracts/" + url.PathEscape(contractID) + "/change-package/preview"}
 	if body != nil {
 		req.body = body
 	}
@@ -7379,7 +7379,7 @@ func (s *MeBillingService) PreviewContractChange(ctx context.Context, contractID
 // Calls POST /v1/me/billing/contracts/{contract_id}/revoke-cancellation
 // (RevokeMyContractCancellation).
 func (s *MeBillingService) RevokeContractCancellation(ctx context.Context, contractID string, body map[string]any, params *RevokeMyContractCancellationParams, opts ...RequestOption) (BillingObject, error) {
-	req := &request{host: hostAPI, method: http.MethodPost, path: "/v1/me/billing/contracts/" + url.PathEscape(contractID) + "/revoke-cancellation", idempotent: true}
+	req := &request{host: hostAuth, method: http.MethodPost, path: "/v1/me/billing/contracts/" + url.PathEscape(contractID) + "/revoke-cancellation", idempotent: true}
 	if body != nil {
 		req.body = body
 	}
@@ -7399,7 +7399,7 @@ func (s *MeBillingService) RevokeContractCancellation(ctx context.Context, contr
 //
 // Calls PATCH /v1/me/billing/customer (UpdateMyCustomer).
 func (s *MeBillingService) UpdateCustomer(ctx context.Context, body map[string]any, params *UpdateMyCustomerParams, opts ...RequestOption) (map[string]any, error) {
-	req := &request{host: hostAPI, method: http.MethodPatch, path: "/v1/me/billing/customer", idempotent: true}
+	req := &request{host: hostAuth, method: http.MethodPatch, path: "/v1/me/billing/customer", idempotent: true}
 	if body != nil {
 		req.body = body
 	}
