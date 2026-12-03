@@ -14,7 +14,7 @@ import (
 // App builders' previews (pontive-spec 06, SDK in builder previews): Lovable,
 // v0, Replit, Bolt and CodeSandbox show an app's preview inside an iframe on
 // their own site, so a page served on one of these hosts is assumed to be
-// framed. The same lists as pontkit-server's preview-hosts.ts.
+// framed. The same lists as @pontive/server's preview-hosts.ts.
 
 // builderPreviewHostSuffixes are the hosts (and every host below them) whose
 // pages are assumed to be framed on another site.

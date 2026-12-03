@@ -19,7 +19,7 @@ const DefaultLeeway = 60 * time.Second
 const DefaultToolCallBodyLimit = 16 << 20
 
 // Config is what a resource server needs. Issuers and Resource are required;
-// every other field's zero value is pontkit-server's default.
+// every other field's zero value is @pontive/server's default.
 type Config struct {
 	// Issuers are the instance's issuers: its auth domain, such as
 	// https://acme.auth.us.pontive.app, and any custom domain beside it. A

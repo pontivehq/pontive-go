@@ -4,7 +4,7 @@
 // can neither read nor alter, which is what lets a refresh token live in a
 // cookie at all.
 //
-// The format is pontkit-server's (jose's EncryptJWT), so a value one SDK seals
+// The format is @pontive/server's (jose's EncryptJWT), so a value one SDK seals
 // another opens with the same secret.
 package seal
 

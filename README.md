@@ -16,7 +16,7 @@ Go 1.24 or later. One dependency, [`go-jose`](https://github.com/go-jose/go-jose
 | [`serverauth`](https://pkg.go.dev/github.com/pontivehq/pontive-go/serverauth) | Web apps: sign-in, callback, sign-out and organization switching routes, an encrypted session cookie, safe token refresh. |
 | [`authz`](https://pkg.go.dev/github.com/pontivehq/pontive-go/authz) | Permission checks and listings for a verified principal, delegated agents included (AuthZEN). |
 
-It is the Go counterpart of [`@pontive/pontkit-server`](https://www.npmjs.com/package/@pontive/pontkit-server): the same options, the same `PONTIVE_*` environment variables, the same error codes and the same session cookie format.
+It is the Go counterpart of [`@pontive/server`](https://www.npmjs.com/package/@pontive/server): the same options, the same `PONTIVE_*` environment variables, the same error codes and the same session cookie format.
 
 ## Protect an API
 
@@ -135,12 +135,12 @@ http.ListenAndServe(":3000", auth.Middleware(mux))
 Register `https://<your origin>/api/auth/callback` as a redirect URI and `https://<your origin>/login` as a post-logout redirect URI on the app. Link to `auth.LoginPath(returnTo)` and `auth.LogoutPath()`.
 
 - **Refresh.** `Middleware` refreshes the access token shortly before it expires and forwards the refreshed cookie to your handler on the same request. Concurrent requests share one refresh, and a request still holding the old cookie a moment later gets the same result, so refresh-token rotation never signs anyone out. `GetSession` only reads.
-- **Nothing in the page.** Both tokens live in an `HttpOnly` cookie encrypted with your session secret (JWE `dir` + `A256GCM`), the same format pontkit-server writes.
+- **Nothing in the page.** Both tokens live in an `HttpOnly` cookie encrypted with your session secret (JWE `dir` + `A256GCM`), the same format `@pontive/server` writes.
 - **Claims.** `Session.Claims` is every claim of the access token, the claims template's included; check a claim's type before using it.
 - **Organizations (B2B).** `Session.Organization` is `{ID, Roles, Permissions}` or nil. Start a sign-in in one with `/api/auth/login?organization_id=…`; move the session with `auth.SwitchOrganizationPath(id, returnTo)`. A refused switch comes back with `?organization_error=not_a_member`.
 - **Without a client secret** (a regular or public app on the browser SDK), the server reads the access token cookie the auth server keeps current through the [auth proxy](https://www.pontive.com/docs/sdk/auth-proxy), and sends a lapsed page navigation through the auth server's session handshake. The browser signs in and refreshes.
 
-`npx pontive@latest init` creates a development instance without an account and writes the variables to `.env.local`; load that file into the environment (`set -a; . ./.env.local; set +a`) before starting the server. The SDK reads the process environment only.
+Run `npx pontive@latest init` in the Go module's directory: it creates a development instance without an account and writes the variables to `.env.local`; load that file into the environment (`set -a; . ./.env.local; set +a`) before starting the server. The SDK reads the process environment only.
 
 ## Check permissions
 
@@ -173,11 +173,11 @@ A delegated principal is checked by token, as the (user, agent) pair; anything e
 - **One JOSE library.** `go-jose` parses JWS with an explicit algorithm allow-list, parses JWK sets and does JWE `dir`/`A256GCM`, which is everything token verification and cookie sealing need. `golang-jwt` + `keyfunc` would be two libraries and still no JWE; hand-rolled JOSE is the class of code that goes wrong quietly; `golang.org/x/oauth2` would bring token caching that fights the single-flight refresh.
 - **Keys.** Cached ten minutes per issuer; a `kid` the cache lacks refetches at most every 30 seconds, so a key rotation is picked up at once and junk `kid`s cannot hammer the issuer. When a refetch fails, the last good keys keep verifying.
 - **No package state.** Caches live on the object a constructor returns. Every call that does I/O takes a `context.Context`; a fetch or refresh shared by several requests is not cancelled by the one that started it. The default HTTP client has a 10-second timeout.
-- **`Config` structs**, not functional options, so the options read like pontkit-server's and the docs read the same across languages.
+- **`Config` structs**, not functional options, so the options read like `@pontive/server`'s and the docs read the same across languages.
 
 ## Roadmap
 
-- **Phase 1 (this release):** everything `@pontive/pontkit-server` does on a server, except keyless provisioning from inside a dev server (use `npx pontive@latest init`) and the React provider's props.
+- **Phase 1 (this release):** everything `@pontive/server` does on a server, except keyless provisioning from inside a dev server (use `npx pontive@latest init`) and the React provider's props.
 - **Phase 2:** a management API client generated from Pontive's OpenAPI document (users, organizations, apps, roles, …).
 
 ## License

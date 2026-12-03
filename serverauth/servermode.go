@@ -21,13 +21,13 @@ const (
 )
 
 // storedSession is what the session cookie holds: the session plus the
-// refresh token, which the app never sees. The JSON is pontkit-server's, so a
+// refresh token, which the app never sees. The JSON is @pontive/server's, so a
 // cookie one SDK seals another reads.
 type storedSession struct {
 	User         storedUser `json:"user"`
 	AccessToken  string     `json:"accessToken"`
 	RefreshToken string     `json:"refreshToken,omitempty"`
-	// ExpiresAt is epoch milliseconds, as pontkit-server writes it.
+	// ExpiresAt is epoch milliseconds, as @pontive/server writes it.
 	ExpiresAt int64  `json:"expiresAt"`
 	SessionID string `json:"sessionId,omitempty"`
 }

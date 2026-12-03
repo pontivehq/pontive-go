@@ -28,7 +28,7 @@
 //
 // With a ClientSecret (a confidential oauth app), the SDK signs users in with
 // the authorization code flow and PKCE, keeps both tokens in an HttpOnly
-// cookie encrypted with SessionSecret (JWE dir+A256GCM, pontkit-server's
+// cookie encrypted with SessionSecret (JWE dir+A256GCM, @pontive/server's
 // format), and refreshes in middleware: concurrent requests share one refresh,
 // and a request still holding the old cookie a moment later gets the same
 // result rather than spending the old token again.

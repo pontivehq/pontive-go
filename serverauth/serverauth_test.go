@@ -523,21 +523,21 @@ func TestTamperedCookieIsNoSession(t *testing.T) {
 	}
 }
 
-// pontkitSealed was sealed by pontkit-server's seal.ts (jose 6.2.12) with
+// nodeSealed was sealed by @pontive/server's seal.ts (jose 6.2.12) with
 // sessionSecret, exp in 2096.
-const pontkitSealed = "eyJhbGciOiJkaXIiLCJlbmMiOiJBMjU2R0NNIn0..FH51P1e0OdDQFEvz.TiUtwoXrKCRNTyLA7Msx6wHScdovqYSDnLHhBQ5fzB1WBHX26IIKPDnW0mT1Rq6IqXTds6JT-HTV1cmVnwjK9FzIuUEpfA16Q_uEwssTb-xEo0zTlWnbi5jtEYH9GoBTn79Ucn7HsVVb8oz_Cf5xL3dY8YPe003Yjoq4GLftDNCoCv6gq_BMsPakso05bvz4yBadOxe9nhTNgxmKLKjN3Gv5U_BfP2sT4ysIbiY5JhoDfn92hPOQwk3nsbBSaeUk4wKVEWQtwmvNntcjcreHTE3tN-g-2beJgD-42N2P.pysJnEGNWPlHIeamHfTplQ"
+const nodeSealed = "eyJhbGciOiJkaXIiLCJlbmMiOiJBMjU2R0NNIn0..FH51P1e0OdDQFEvz.TiUtwoXrKCRNTyLA7Msx6wHScdovqYSDnLHhBQ5fzB1WBHX26IIKPDnW0mT1Rq6IqXTds6JT-HTV1cmVnwjK9FzIuUEpfA16Q_uEwssTb-xEo0zTlWnbi5jtEYH9GoBTn79Ucn7HsVVb8oz_Cf5xL3dY8YPe003Yjoq4GLftDNCoCv6gq_BMsPakso05bvz4yBadOxe9nhTNgxmKLKjN3Gv5U_BfP2sT4ysIbiY5JhoDfn92hPOQwk3nsbBSaeUk4wKVEWQtwmvNntcjcreHTE3tN-g-2beJgD-42N2P.pysJnEGNWPlHIeamHfTplQ"
 
-func TestReadsASessionPontkitSealed(t *testing.T) {
+func TestReadsASessionTheTypeScriptSDKSealed(t *testing.T) {
 	var stored storedSession
-	if !seal.Unseal(pontkitSealed, sessionSecret, &stored, time.Now()) {
-		t.Fatal("pontkit's sealed session did not open")
+	if !seal.Unseal(nodeSealed, sessionSecret, &stored, time.Now()) {
+		t.Fatal("@pontive/server's sealed session did not open")
 	}
 	if stored.User.ID != "usr_node" || !stored.User.EmailVerified || stored.RefreshToken != "rt_node" ||
 		stored.ExpiresAt != 4102444800000 || stored.SessionID != "ses_node" {
 		t.Fatalf("%+v", stored)
 	}
 	f := newFixture(t)
-	f.b.cookies["pontive_session"] = pontkitSealed
+	f.b.cookies["pontive_session"] = nodeSealed
 	if s := f.auth.GetSession(f.b.request(http.MethodGet, "/")); s == nil || s.User.Email != "node@example.com" {
 		t.Fatalf("session: %+v", s)
 	}

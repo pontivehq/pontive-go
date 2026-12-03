@@ -15,7 +15,7 @@
 //   - [github.com/pontivehq/pontive-go/authz] asks Pontive whether a verified
 //     principal may act on a resource, delegated agents included.
 //
-// It is the Go counterpart of the @pontive/pontkit-server package: the same
+// It is the Go counterpart of the @pontive/server package: the same
 // options, the same PONTIVE_* environment variables, the same error codes and
 // the same session cookie format, so a Go app and a Node app sharing a domain
 // and a session secret read each other's sessions.

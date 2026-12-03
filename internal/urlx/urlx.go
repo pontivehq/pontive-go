@@ -1,5 +1,5 @@
 // Package urlx holds the URL helpers the SDK's packages share, spelled as
-// the WHATWG URL standard (and so pontkit) spells them.
+// the WHATWG URL standard (and so the TypeScript SDK) spells them.
 package urlx
 
 import (
