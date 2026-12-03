@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.2.0](https://github.com/pontivehq/pontive-go/compare/v0.1.0...v0.2.0) (2026-12-03)
+
+
+### Features
+
+* **management:** the management API client, generated from the API's OpenAPI documents ([1a1558d](https://github.com/pontivehq/pontive-go/commit/1a1558d948c8bb1391574648d53965ecafe4e9ae))
+
+
+### Bug Fixes
+
+* **management:** the signed-in user's routes are called on the instance's auth domain ([30f10c8](https://github.com/pontivehq/pontive-go/commit/30f10c89758b7d8746ba3dcaf44fbea8c1767167))
+
 ## 0.1.0 (2026-12-03)
 
 
