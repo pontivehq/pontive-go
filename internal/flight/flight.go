@@ -73,3 +73,17 @@ func (g *Group[K, V]) Do(ctx context.Context, key K, fn func(context.Context) (V
 		return zero, ctx.Err()
 	}
 }
+
+// Wait blocks until the call in flight for key, if any, is done, or ctx ends.
+func (g *Group[K, V]) Wait(ctx context.Context, key K) {
+	g.mu.Lock()
+	c, ok := g.calls[key]
+	g.mu.Unlock()
+	if !ok {
+		return
+	}
+	select {
+	case <-c.done:
+	case <-ctx.Done():
+	}
+}

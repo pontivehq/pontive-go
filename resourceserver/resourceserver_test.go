@@ -803,3 +803,26 @@ func TestConfigErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestConcurrentRequestsAfterARotation(t *testing.T) {
+	is := testissuer.New(t)
+	rs, _ := newRS(t, is)
+	mustVerify(t, rs, is.AccessToken(resource, nil))
+	is.Rotate(is.NewRSAKey("k2"))
+	token := is.AccessToken(resource, nil)
+
+	var wg sync.WaitGroup
+	for range 30 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := rs.VerifyToken(context.Background(), token); err != nil {
+				t.Errorf("a request after the rotation: %v", err)
+			}
+		}()
+	}
+	wg.Wait()
+	if n := is.JWKSFetches.Load(); n != 2 {
+		t.Fatalf("JWKS fetched %d times", n)
+	}
+}

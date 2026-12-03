@@ -68,7 +68,7 @@ func (k *KeySet) Keys(ctx context.Context) ([]jose.JSONWebKey, error) {
 		return keys, nil
 	}
 
-	got, err := k.fetch(ctx)
+	got, err := k.fetch(ctx, false)
 	if err != nil {
 		if keys != nil {
 			k.logger.Warn("[pontive] refreshing the issuer's keys failed; using the cached set", "error", err)
@@ -80,26 +80,35 @@ func (k *KeySet) Keys(ctx context.Context) ([]jose.JSONWebKey, error) {
 }
 
 // Refetch fetches the keys again because a token named a key id the cached set
-// does not hold. It reports false, fetching nothing, within RefetchCooldown of
-// the last forced fetch.
-func (k *KeySet) Refetch(ctx context.Context) ([]jose.JSONWebKey, bool, error) {
+// does not hold, and returns the newest keys. Within RefetchCooldown of the
+// last forced fetch it fetches nothing: it waits for a fetch in flight, if
+// any, and returns the cached keys, which that fetch may have just updated.
+func (k *KeySet) Refetch(ctx context.Context) ([]jose.JSONWebKey, error) {
 	k.mu.Lock()
 	if !k.forcedAt.IsZero() && k.now().Sub(k.forcedAt) < RefetchCooldown {
 		k.mu.Unlock()
-		return nil, false, nil
+		k.fetches.Wait(ctx, struct{}{})
+		k.mu.Lock()
+		defer k.mu.Unlock()
+		return k.keys, nil
 	}
 	k.forcedAt = k.now()
 	k.mu.Unlock()
-
-	keys, err := k.fetch(ctx)
-	if err != nil {
-		return nil, false, err
-	}
-	return keys, true, nil
+	return k.fetch(ctx, true)
 }
 
-func (k *KeySet) fetch(ctx context.Context) ([]jose.JSONWebKey, error) {
+// fetch fetches the keys, one fetch at a time. Unless forced, a fetch that
+// finds fresh keys (another request's fetch finished meanwhile) uses them.
+func (k *KeySet) fetch(ctx context.Context, force bool) ([]jose.JSONWebKey, error) {
 	return k.fetches.Do(ctx, struct{}{}, func(ctx context.Context) ([]jose.JSONWebKey, error) {
+		if !force {
+			k.mu.Lock()
+			keys, fresh := k.keys, k.keys != nil && k.now().Sub(k.fetchedAt) < KeysTTL
+			k.mu.Unlock()
+			if fresh {
+				return keys, nil
+			}
+		}
 		uri, err := k.uri(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrKeysUnavailable, err)

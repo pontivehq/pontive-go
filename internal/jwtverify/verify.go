@@ -143,13 +143,11 @@ func Verify(ctx context.Context, p *Parsed, keys *KeySet, expect Expect, now tim
 	}
 	candidates := matching(set, p.Header)
 	if len(candidates) == 0 {
-		refetched, did, err := keys.Refetch(ctx)
+		refetched, err := keys.Refetch(ctx)
 		if err != nil {
 			return nil, err
 		}
-		if did {
-			candidates = matching(refetched, p.Header)
-		}
+		candidates = matching(refetched, p.Header)
 	}
 	if len(candidates) == 0 {
 		return nil, ErrNoMatchingKey
