@@ -76,7 +76,7 @@ r.GET("/files", ginMiddleware(rs.RequireBearer()), func(c *gin.Context) {
 
 ### MCP servers
 
-With the official [MCP Go SDK](https://github.com/modelcontextprotocol/go-sdk), hand its bearer middleware a verifier over `rs.VerifyToken`, and hold every `tools/call` to the scopes that list the tool (pontive-spec 44 §12):
+With the official [MCP Go SDK](https://github.com/modelcontextprotocol/go-sdk), mount `rs.RequireBearer()` first, then `rs.RequireToolScopes()` to hold every `tools/call` to the scopes that list the tool (pontive-spec 44 §12), then the MCP SDK's bearer middleware with a verifier over `rs.VerifyToken`, which hands the tools the principal:
 
 ```go
 rs, _ := resourceserver.New(resourceserver.Config{
@@ -98,16 +98,23 @@ verifier := func(ctx context.Context, token string, _ *http.Request) (*auth.Toke
 	}
 	return &auth.TokenInfo{Scopes: p.Scopes, Expiration: p.ExpiresAt, UserID: p.Sub, Extra: map[string]any{"principal": p}}, nil
 }
-
-handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil)
-mux.Handle("/mcp", auth.RequireBearerToken(verifier, &auth.RequireBearerTokenOptions{
+bearer := auth.RequireBearerToken(verifier, &auth.RequireBearerTokenOptions{
 	ResourceMetadataURL: rs.MetadataURL(),
 	ClockSkew:           rs.Leeway(),
-})(rs.RequireToolScopes()(handler))) // 403 insufficient_scope before the transport, which a client steps up from
+})
+
+handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil)
+mux := http.NewServeMux()
+// RequireBearer verifies the token and answers 401 itself; RequireToolScopes then refuses a
+// tools/call the token holds no listing scope for (403 insufficient_scope, before the transport,
+// which a client steps up from); bearer hands the tools the principal.
+mux.Handle("/mcp", rs.RequireBearer()(rs.RequireToolScopes()(bearer(handler))))
 http.ListenAndServe(":8080", rs.WellKnown(mux))
 
 // In a tool: req.Extra.TokenInfo.Extra["principal"].(*resourceserver.Principal)
 ```
+
+`RequireToolScopes` reads the principal `RequireBearer` puts in the request's context; the MCP SDK's middleware never puts it there, so behind that middleware alone `RequireToolScopes` answers every call `500`. [`examples/mcp`](examples/mcp) is this server, with a test that runs it.
 
 `MetadataFetch` reads the metadata and the tool map from Pontive instead (`GET /v1/apis/{api_id}`), and `AuthorizationServerMetadataProxy` serves `/.well-known/oauth-authorization-server` for older MCP clients.
 
@@ -162,10 +169,11 @@ A delegated principal is checked by token, as the (user, agent) pair; anything e
 
 ## Examples
 
-[`examples/`](examples) is a separate module (so chi never reaches your `go.sum`):
+[`examples/`](examples) is a separate module (so chi and the MCP SDK never reach your `go.sum`):
 
 - [`examples/api`](examples/api): an API on `net/http`.
 - [`examples/api-chi`](examples/api-chi): the same API on chi, with a test against a local mock issuer.
+- [`examples/mcp`](examples/mcp): an MCP server on the official MCP Go SDK, with per-tool scopes and a test.
 - [`examples/webapp`](examples/webapp): a web app with sign-in.
 
 ## Design notes
