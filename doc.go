@@ -1,0 +1,24 @@
+// Package pontive is the Pontive SDK for Go.
+//
+// The SDK is three packages, one per job, with this package holding what they
+// share:
+//
+//   - [github.com/pontivehq/pontive-go/resourceserver] protects an API or an MCP
+//     server: it verifies the access tokens your Pontive instance issued for it,
+//     hands your handlers a [resourceserver.Principal], answers a missing or
+//     failing token with the challenge OAuth and MCP clients follow, and serves
+//     the API's protected resource metadata (RFC 9728).
+//   - [github.com/pontivehq/pontive-go/serverauth] signs users in to a web app
+//     on its server: sign-in, callback, sign-out and organization switching
+//     routes, an encrypted session cookie, and a refresh that never spends a
+//     refresh token twice.
+//   - [github.com/pontivehq/pontive-go/authz] asks Pontive whether a verified
+//     principal may act on a resource, delegated agents included.
+//
+// It is the Go counterpart of the @pontive/pontkit-server package: the same
+// options, the same PONTIVE_* environment variables, the same error codes and
+// the same session cookie format, so a Go app and a Node app sharing a domain
+// and a session secret read each other's sessions.
+//
+// [resourceserver.Principal]: https://pkg.go.dev/github.com/pontivehq/pontive-go/resourceserver#Principal
+package pontive

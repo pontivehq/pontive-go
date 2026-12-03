@@ -1,0 +1,6 @@
+.env
+.env.local
+.pontive/
+go.work
+go.work.sum
+coverage.out

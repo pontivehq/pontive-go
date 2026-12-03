@@ -1,0 +1,238 @@
+package serverauth
+
+import (
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+
+	pontive "github.com/pontivehq/pontive-go"
+	"github.com/pontivehq/pontive-go/internal/urlx"
+)
+
+// Configuration errors New returns, for errors.Is.
+var (
+	ErrMissingIssuer         = errors.New("serverauth: Issuer is required (set it, or PONTIVE_ISSUER; `npx pontive@latest init` creates a development instance and writes it to .env.local)")
+	ErrMissingClientID       = errors.New("serverauth: ClientID is required (set it, or PONTIVE_CLIENT_ID)")
+	ErrMissingSessionSecret  = errors.New("serverauth: SessionSecret is required with a ClientSecret (set it, or PONTIVE_SESSION_SECRET)")
+	ErrSessionSecretTooShort = errors.New("serverauth: SessionSecret must be at least 32 characters")
+	ErrInvalidBaseURL        = errors.New("serverauth: BaseURL is not an absolute http(s) URL")
+	ErrInvalidMode           = errors.New("serverauth: IframeSafe and PreviewCallback take auto, always or never")
+)
+
+// Mode is IframeSafe's and PreviewCallback's setting.
+type Mode string
+
+// The Mode values. The zero value is ModeAuto.
+const (
+	ModeAuto   Mode = "auto"
+	ModeAlways Mode = "always"
+	ModeNever  Mode = "never"
+)
+
+// Defaults for the Config fields left empty.
+const (
+	DefaultScopes        = "openid email profile offline_access"
+	DefaultBasePath      = "/api/auth"
+	DefaultAuthPath      = "/__pontive"
+	DefaultSignInPath    = "/login"
+	DefaultAfterSignIn   = "/"
+	DefaultCookieName    = "pontive_session"
+	DefaultSessionMaxAge = 7 * 24 * time.Hour
+	DefaultRefreshSkew   = 60 * time.Second
+)
+
+// Config is what an app tells the SDK. Whether ClientSecret is set picks the
+// mode, and nothing else does:
+//
+//   - With a secret (a confidential oauth app): the server holds the whole
+//     session in a sealed cookie, signs users in through its own routes, and
+//     refreshes in middleware. Needs SessionSecret.
+//   - Without one (a regular app, or a public oauth app): the browser SDK signs
+//     users in and is the only thing that refreshes. The server reads the
+//     access token cookie the auth server keeps current, through the auth
+//     proxy, and sends a lapsed page navigation through the auth server's
+//     session handshake.
+//
+// Issuer, ClientID, ClientSecret and SessionSecret fall back to PONTIVE_ISSUER,
+// PONTIVE_CLIENT_ID, PONTIVE_CLIENT_SECRET and PONTIVE_SESSION_SECRET when
+// empty; a value set here always wins. Every other field's zero value is the
+// default the SDK picks for everyone.
+type Config struct {
+	// Issuer is the Pontive auth domain, such as https://acme.auth.us.pontive.com.
+	Issuer string
+	// ClientID is the app's id (app_…).
+	ClientID string
+	// ClientSecret is a confidential app's secret. It is sent on every token
+	// call, and is what lets the app hold its refresh token on its server.
+	ClientSecret string
+	// SessionSecret encrypts the session cookie: at least 32 characters.
+	// Rotating it signs everyone out. Required with a ClientSecret.
+	SessionSecret string
+	// BaseURL is the app's public origin, such as https://app.acme.com. Set it
+	// behind a proxy or in a container, where the request's own URL names the
+	// address the server binds to. Without it the origin comes from
+	// X-Forwarded-Proto and X-Forwarded-Host, then the request.
+	BaseURL string
+	// AuthPath is, without a ClientSecret, where the auth proxy serves the auth
+	// server on this app's origin. Default /__pontive.
+	AuthPath string
+	// Scopes requested at sign-in. Default "openid email profile offline_access".
+	Scopes string
+	// BasePath is where the SDK's routes live. Default /api/auth.
+	BasePath string
+	// RedirectURI defaults to {origin}{BasePath}/callback; it must be
+	// registered on the app verbatim.
+	RedirectURI string
+	// SignInPath is the app's own sign-in page: failed sign-ins and signed-out
+	// users land here. Default /login.
+	SignInPath string
+	// AfterSignInPath is where a sign-in lands when it did not start from a
+	// page. Default /.
+	AfterSignInPath string
+	// Prompt is an OIDC prompt to send, such as login.
+	Prompt string
+	// CookieName names the session cookie. Default pontive_session.
+	CookieName string
+	// SecureCookies sets the cookies' Secure flag. Default: whether the public
+	// origin is https.
+	SecureCookies *bool
+	// IframeSafe writes the SDK's cookies SameSite=None; Secure, so a browser
+	// still sends them to a page inside an app builder's preview iframe on
+	// another site. ModeAuto (the default) does so on a builder preview host;
+	// Lax everywhere else.
+	IframeSafe Mode
+	// PreviewCallback signs in through the auth domain's hosted preview
+	// callback, in a popup, for an app builder's preview whose host changes per
+	// draft and cannot be registered. ModeAuto (the default) does so on a known
+	// builder's preview host.
+	PreviewCallback Mode
+	// SessionMaxAge is the session cookie's lifetime. Default 7 days.
+	SessionMaxAge time.Duration
+	// RefreshSkew refreshes when less than this remains on the access token.
+	// Default 60 seconds.
+	RefreshSkew time.Duration
+	// HTTPClient calls the issuer. A client with a 10-second timeout when nil.
+	HTTPClient *http.Client
+	// Logger receives failed sign-ins and refreshes. slog.Default() when nil.
+	Logger *slog.Logger
+
+	now func() time.Time
+}
+
+type mode int
+
+const (
+	modeServer mode = iota
+	modeBrowser
+)
+
+type resolved struct {
+	mode            mode
+	issuer          string
+	clientID        string
+	clientSecret    string
+	sessionSecret   string
+	baseURL         string
+	authPath        string
+	scopes          string
+	basePath        string
+	redirectURI     string
+	signInPath      string
+	afterSignInPath string
+	prompt          string
+	cookieName      string
+	secureCookies   *bool
+	iframeSafe      Mode
+	previewCallback Mode
+	sessionMaxAge   time.Duration
+	refreshSkew     time.Duration
+	client          *http.Client
+	logger          *slog.Logger
+	now             func() time.Time
+}
+
+func env(value, name string) string {
+	if strings.TrimSpace(value) != "" {
+		return value
+	}
+	return strings.TrimSpace(os.Getenv(name))
+}
+
+func or[T comparable](v, fallback T) T {
+	var zero T
+	if v == zero {
+		return fallback
+	}
+	return v
+}
+
+func resolve(c Config) (*resolved, error) {
+	r := &resolved{
+		issuer:          urlx.TrimSlash(env(c.Issuer, pontive.EnvIssuer)),
+		clientID:        env(c.ClientID, pontive.EnvClientID),
+		clientSecret:    env(c.ClientSecret, pontive.EnvClientSecret),
+		sessionSecret:   env(c.SessionSecret, pontive.EnvSessionSecret),
+		authPath:        urlx.TrimSlash(or(c.AuthPath, DefaultAuthPath)),
+		scopes:          or(c.Scopes, DefaultScopes),
+		basePath:        urlx.TrimSlash(or(c.BasePath, DefaultBasePath)),
+		redirectURI:     c.RedirectURI,
+		signInPath:      or(c.SignInPath, DefaultSignInPath),
+		afterSignInPath: or(c.AfterSignInPath, DefaultAfterSignIn),
+		prompt:          c.Prompt,
+		cookieName:      or(c.CookieName, DefaultCookieName),
+		secureCookies:   c.SecureCookies,
+		iframeSafe:      or(c.IframeSafe, ModeAuto),
+		previewCallback: or(c.PreviewCallback, ModeAuto),
+		sessionMaxAge:   or(c.SessionMaxAge, DefaultSessionMaxAge),
+		refreshSkew:     or(c.RefreshSkew, DefaultRefreshSkew),
+		client:          c.HTTPClient,
+		logger:          c.Logger,
+		now:             c.now,
+	}
+	if r.clientSecret == "" {
+		r.mode = modeBrowser
+	}
+	if r.issuer == "" {
+		return nil, ErrMissingIssuer
+	}
+	if _, ok := urlx.ParseAbsolute(r.issuer); !ok {
+		return nil, fmt.Errorf("serverauth: Issuer %q is not an absolute http(s) URL", r.issuer)
+	}
+	if r.clientID == "" {
+		return nil, ErrMissingClientID
+	}
+	if r.mode == modeServer {
+		if r.sessionSecret == "" {
+			return nil, ErrMissingSessionSecret
+		}
+		if len(r.sessionSecret) < 32 {
+			return nil, ErrSessionSecretTooShort
+		}
+	}
+	if c.BaseURL != "" {
+		u, ok := urlx.ParseAbsolute(c.BaseURL)
+		if !ok {
+			return nil, fmt.Errorf("%w: %q", ErrInvalidBaseURL, c.BaseURL)
+		}
+		r.baseURL = urlx.Origin(u)
+	}
+	for _, m := range []Mode{r.iframeSafe, r.previewCallback} {
+		if m != ModeAuto && m != ModeAlways && m != ModeNever {
+			return nil, fmt.Errorf("%w: %q", ErrInvalidMode, m)
+		}
+	}
+	if r.client == nil {
+		r.client = &http.Client{Timeout: 10 * time.Second}
+	}
+	if r.logger == nil {
+		r.logger = slog.Default()
+	}
+	if r.now == nil {
+		r.now = time.Now
+	}
+	return r, nil
+}

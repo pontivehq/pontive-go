@@ -1,0 +1,185 @@
+# Pontive SDK for Go
+
+[![Go Reference](https://pkg.go.dev/badge/github.com/pontivehq/pontive-go.svg)](https://pkg.go.dev/github.com/pontivehq/pontive-go)
+
+Server-side [Pontive](https://www.pontive.com) for Go: protect an API or an MCP server with Pontive access tokens, sign users in to a web app on its server, and check permissions for a verified caller.
+
+```sh
+go get github.com/pontivehq/pontive-go
+```
+
+Go 1.24 or later. One dependency, [`go-jose`](https://github.com/go-jose/go-jose).
+
+| Package | For |
+| --- | --- |
+| [`resourceserver`](https://pkg.go.dev/github.com/pontivehq/pontive-go/resourceserver) | APIs and MCP servers that accept Pontive access tokens: `net/http` middleware, the verified `Principal`, scope/role/permission requirements, protected resource metadata (RFC 9728), per-tool MCP scopes. |
+| [`serverauth`](https://pkg.go.dev/github.com/pontivehq/pontive-go/serverauth) | Web apps: sign-in, callback, sign-out and organization switching routes, an encrypted session cookie, safe token refresh. |
+| [`authz`](https://pkg.go.dev/github.com/pontivehq/pontive-go/authz) | Permission checks and listings for a verified principal, delegated agents included (AuthZEN). |
+
+It is the Go counterpart of [`@pontive/pontkit-server`](https://www.npmjs.com/package/@pontive/pontkit-server): the same options, the same `PONTIVE_*` environment variables, the same error codes and the same session cookie format.
+
+## Protect an API
+
+```go
+rs, err := resourceserver.New(resourceserver.Config{
+	Issuers:  []string{"https://acme.auth.us.pontive.app"}, // the instance's auth domain(s)
+	Resource: "https://api.acme.com",                       // the API's identifier, as registered
+	Scopes:   resourceserver.ScopeKeys("files:read", "files:write"),
+})
+if err != nil {
+	log.Fatal(err)
+}
+
+read := rs.RequireBearer(resourceserver.BearerOptions{Scopes: []string{"files:read"}})
+mux := http.NewServeMux()
+mux.Handle("GET /files", read(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	p := resourceserver.PrincipalFrom(r.Context())
+	fmt.Fprintf(w, "hello %s in %s", p.Sub, p.OrgID)
+})))
+
+// WellKnown serves /.well-known/oauth-protected-resource and passes everything else on.
+http.ListenAndServe(":8080", rs.WellKnown(mux))
+```
+
+Tokens are verified locally against the issuer's cached keys: `typ` `at+jwt`, `iss`, `aud`, `exp`/`nbf` with 60 seconds of leeway, and an asymmetric signature (`RS256`, `PS256` or `ES256`; never `none` or HMAC). A missing or failing token gets `401` with the `WWW-Authenticate` challenge OAuth and MCP clients follow; a valid token without a required scope gets `403 insufficient_scope`.
+
+`BearerOptions` also takes `Roles` and `Permissions` (every one must be held; a miss is `403 insufficient_permission`).
+
+**Delegated principals.** A token an agent holds for a user (`act.sub` is `agt_…`) is `IsDelegated`: `Sub` is the user, `Actor` is the agent, and its authority is the intersection of both. Never read or write your data by `Sub` alone for one; check by token with `authz`.
+
+**Errors.** `Verify` and `VerifyToken` return a `*resourceserver.BearerError`. Use `errors.Is` with `ErrMissingToken`, `ErrInvalidToken`, `ErrInsufficientScope` or `ErrInsufficientPermission`, and with a cause such as `ErrExpired`, `ErrAudience` or `ErrIssuer`. A failure to fetch the issuer's keys is `ErrKeysUnavailable` (the middleware answers `503`).
+
+### chi, echo and gin
+
+The middleware is `func(http.Handler) http.Handler`, so chi (`r.Use`, `r.With`) and echo (`e.Use(echo.WrapMiddleware(rs.RequireBearer()))`) take it as it is. Gin needs eight lines:
+
+```go
+func ginMiddleware(m func(http.Handler) http.Handler) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		passed := false
+		m(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			passed = true
+			c.Request = r
+			c.Next()
+		})).ServeHTTP(c.Writer, c.Request)
+		if !passed {
+			c.Abort()
+		}
+	}
+}
+
+r.GET("/files", ginMiddleware(rs.RequireBearer()), func(c *gin.Context) {
+	p := resourceserver.PrincipalFrom(c.Request.Context())
+	c.JSON(200, gin.H{"caller": p.Sub})
+})
+```
+
+### MCP servers
+
+With the official [MCP Go SDK](https://github.com/modelcontextprotocol/go-sdk), hand its bearer middleware a verifier over `rs.VerifyToken`, and hold every `tools/call` to the scopes that list the tool (pontive-spec 44 §12):
+
+```go
+rs, _ := resourceserver.New(resourceserver.Config{
+	Issuers:  []string{"https://acme.auth.us.pontive.app"},
+	Resource: "https://mcp.acme.com/mcp",
+	Scopes: []resourceserver.Scope{ // as the dashboard lists them, tools included
+		{Key: "files:read", Tools: []resourceserver.Tool{{Name: "read_file"}}},
+		{Key: "files:write", Tools: []resourceserver.Tool{{Name: "write_file"}}},
+	},
+})
+
+verifier := func(ctx context.Context, token string, _ *http.Request) (*auth.TokenInfo, error) {
+	p, err := rs.VerifyToken(ctx, token)
+	if errors.Is(err, resourceserver.ErrInvalidToken) {
+		return nil, fmt.Errorf("%w: %v", auth.ErrInvalidToken, err)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &auth.TokenInfo{Scopes: p.Scopes, Expiration: p.ExpiresAt, UserID: p.Sub, Extra: map[string]any{"principal": p}}, nil
+}
+
+handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil)
+mux.Handle("/mcp", auth.RequireBearerToken(verifier, &auth.RequireBearerTokenOptions{
+	ResourceMetadataURL: rs.MetadataURL(),
+	ClockSkew:           rs.Leeway(),
+})(rs.RequireToolScopes()(handler))) // 403 insufficient_scope before the transport, which a client steps up from
+http.ListenAndServe(":8080", rs.WellKnown(mux))
+
+// In a tool: req.Extra.TokenInfo.Extra["principal"].(*resourceserver.Principal)
+```
+
+`MetadataFetch` reads the metadata and the tool map from Pontive instead (`GET /v1/apis/{api_id}`), and `AuthorizationServerMetadataProxy` serves `/.well-known/oauth-authorization-server` for older MCP clients.
+
+## Sign users in to a web app
+
+For a confidential (`web`) app with a client secret. Everything but `BaseURL` comes from `PONTIVE_ISSUER`, `PONTIVE_CLIENT_ID`, `PONTIVE_CLIENT_SECRET` and `PONTIVE_SESSION_SECRET` (32+ random characters).
+
+```go
+auth, err := serverauth.New(serverauth.Config{BaseURL: "https://app.acme.com"})
+if err != nil {
+	log.Fatal(err)
+}
+
+mux := http.NewServeMux()
+mux.Handle("GET /dashboard", auth.RequireSession(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	s := serverauth.SessionFrom(r.Context())
+	fmt.Fprintf(w, "hello %s", s.User.Email) // s.AccessToken calls APIs as the user
+})))
+
+// Serves /api/auth/login, /callback, /logout and /switch-organization,
+// and refreshes the session ahead of every other request.
+http.ListenAndServe(":3000", auth.Middleware(mux))
+```
+
+Register `https://<your origin>/api/auth/callback` as a redirect URI and `https://<your origin>/login` as a post-logout redirect URI on the app. Link to `auth.LoginPath(returnTo)` and `auth.LogoutPath()`.
+
+- **Refresh.** `Middleware` refreshes the access token shortly before it expires and forwards the refreshed cookie to your handler on the same request. Concurrent requests share one refresh, and a request still holding the old cookie a moment later gets the same result, so refresh-token rotation never signs anyone out. `GetSession` only reads.
+- **Nothing in the page.** Both tokens live in an `HttpOnly` cookie encrypted with your session secret (JWE `dir` + `A256GCM`), the same format pontkit-server writes.
+- **Claims.** `Session.Claims` is every claim of the access token, the claims template's included; check a claim's type before using it.
+- **Organizations (B2B).** `Session.Organization` is `{ID, Roles, Permissions}` or nil. Start a sign-in in one with `/api/auth/login?organization_id=…`; move the session with `auth.SwitchOrganizationPath(id, returnTo)`. A refused switch comes back with `?organization_error=not_a_member`.
+- **Without a client secret** (a regular or public app on the browser SDK), the server reads the access token cookie the auth server keeps current through the [auth proxy](https://www.pontive.com/docs/sdk/auth-proxy), and sends a lapsed page navigation through the auth server's session handshake. The browser signs in and refreshes.
+
+`npx pontive@latest init` creates a development instance without an account and writes the variables to `.env.local`; load that file into the environment (`set -a; . ./.env.local; set +a`) before starting the server. The SDK reads the process environment only.
+
+## Check permissions
+
+```go
+az, err := authz.New(authz.Config{
+	ManagementURL: "https://api.us.pontive.com", // the authz host is https://authz.us.pontive.com
+	Issuer:        "https://acme.auth.us.pontive.app",
+	Credential:    pontive.ClientCredentials{ClientID: "svc_…", ClientSecret: os.Getenv("AUTHZ_CLIENT_SECRET")}, // holds sys:authz:check
+})
+
+ok, err := az.Check(ctx, principal, "doc:write", authz.Resource{Type: "doc", ID: docID}, authz.CheckOptions{Scopes: []string{"docs:write"}})
+answers, err := az.CheckBatch(ctx, principal, items)
+page, err := az.ListAccessible(ctx, principal, authz.ListParams{ResourceType: "doc", Permission: "doc:read"})
+kept, err := authz.FilterAccessible(ctx, az, principal, chunks, func(c Chunk) string { return c.DocID },
+	authz.FilterOptions{ResourceType: "doc", Permission: "doc:read"}) // permission-aware RAG
+```
+
+A delegated principal is checked by token, as the (user, agent) pair; anything else by subject. A denial is `false`; a refused request is an `*authz.Error` (`errors.Is` with `ErrInvalidToken`, `ErrActorInvalid`, `ErrActorRefused`, `ErrDelegatedPermissionRequired`, `ErrForbidden`). The credential can also be `pontive.SecretKey(os.Getenv("PONTIVE_SECRET_KEY"))` or a `pontive.TokenFunc`.
+
+## Examples
+
+[`examples/`](examples) is a separate module (so chi never reaches your `go.sum`):
+
+- [`examples/api`](examples/api): an API on `net/http`.
+- [`examples/api-chi`](examples/api-chi): the same API on chi, with a test against a local mock issuer.
+- [`examples/webapp`](examples/webapp): a web app with sign-in.
+
+## Design notes
+
+- **One JOSE library.** `go-jose` parses JWS with an explicit algorithm allow-list, parses JWK sets and does JWE `dir`/`A256GCM`, which is everything token verification and cookie sealing need. `golang-jwt` + `keyfunc` would be two libraries and still no JWE; hand-rolled JOSE is the class of code that goes wrong quietly; `golang.org/x/oauth2` would bring token caching that fights the single-flight refresh.
+- **Keys.** Cached ten minutes per issuer; a `kid` the cache lacks refetches at most every 30 seconds, so a key rotation is picked up at once and junk `kid`s cannot hammer the issuer. When a refetch fails, the last good keys keep verifying.
+- **No package state.** Caches live on the object a constructor returns. Every call that does I/O takes a `context.Context`; a fetch or refresh shared by several requests is not cancelled by the one that started it. The default HTTP client has a 10-second timeout.
+- **`Config` structs**, not functional options, so the options read like pontkit-server's and the docs read the same across languages.
+
+## Roadmap
+
+- **Phase 1 (this release):** everything `@pontive/pontkit-server` does on a server, except keyless provisioning from inside a dev server (use `npx pontive@latest init`) and the React provider's props.
+- **Phase 2:** a management API client generated from Pontive's OpenAPI document (users, organizations, apps, roles, …).
+
+## License
+
+MIT

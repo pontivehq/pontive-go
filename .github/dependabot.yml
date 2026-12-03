@@ -1,0 +1,17 @@
+version: 2
+updates:
+  # The module's one dependency, go-jose.
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+  # The examples' dependencies.
+  - package-ecosystem: gomod
+    directory: /examples
+    schedule:
+      interval: weekly
+  # The workflows' actions, pinned to commit SHAs.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
