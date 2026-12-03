@@ -8,7 +8,10 @@
     ".": {
       "package-name": "pontive-go",
       "changelog-path": "CHANGELOG.md",
-      "extra-files": ["version.go"]
+      "extra-files": [
+        "version.go"
+      ],
+      "initial-version": "0.1.0"
     }
   }
 }
