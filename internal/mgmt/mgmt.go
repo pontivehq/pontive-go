@@ -111,3 +111,17 @@ func (t *TokenSource) clientCredentials(ctx context.Context, c pontive.ClientCre
 		return res.AccessToken, nil
 	})
 }
+
+// Invalidate drops a cached client-credentials token, so the next Token
+// exchanges again: for a token the API refused before it expired. It reports
+// whether a new token can be had, which only client credentials can give.
+func (t *TokenSource) Invalidate() bool {
+	if _, ok := t.credential.(pontive.ClientCredentials); !ok {
+		return false
+	}
+	t.mu.Lock()
+	t.cached = ""
+	t.until = time.Time{}
+	t.mu.Unlock()
+	return true
+}

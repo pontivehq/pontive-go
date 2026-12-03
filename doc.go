@@ -1,6 +1,6 @@
 // Package pontive is the Pontive SDK for Go.
 //
-// The SDK is three packages, one per job, with this package holding what they
+// The SDK is four packages, one per job, with this package holding what they
 // share:
 //
 //   - [github.com/pontivehq/pontive-go/resourceserver] protects an API or an MCP
@@ -14,6 +14,9 @@
 //     refresh token twice.
 //   - [github.com/pontivehq/pontive-go/authz] asks Pontive whether a verified
 //     principal may act on a resource, delegated agents included.
+//   - [github.com/pontivehq/pontive-go/management] is the management API
+//     client: users, organizations, apps, roles, billing and the rest, one
+//     method per operation, generated from the API's OpenAPI documents.
 //
 // It is the Go counterpart of the @pontive/server package: the same
 // options, the same PONTIVE_* environment variables, the same error codes and

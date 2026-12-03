@@ -4,8 +4,9 @@ package pontive
 // back to when an app does not set a field. A value set in code always wins,
 // and a blank variable counts as unset.
 //
-// serverauth.New reads the first four. The rest are listed so every Pontive
-// SDK names them the same way; phase 1 of this SDK does not read them.
+// serverauth.New reads the first four; management.New reads PONTIVE_SECRET_KEY,
+// PONTIVE_ISSUER and PONTIVE_INSTANCE_ID, and also PONTIVE_MANAGEMENT_URL and
+// PONTIVE_REGION.
 const (
 	// EnvIssuer holds the instance's issuer, its auth domain origin.
 	EnvIssuer = "PONTIVE_ISSUER"

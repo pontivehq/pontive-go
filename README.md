@@ -2,7 +2,7 @@
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/pontivehq/pontive-go.svg)](https://pkg.go.dev/github.com/pontivehq/pontive-go)
 
-Server-side [Pontive](https://www.pontive.com) for Go: protect an API or an MCP server with Pontive access tokens, sign users in to a web app on its server, and check permissions for a verified caller.
+Server-side [Pontive](https://www.pontive.com) for Go: protect an API or an MCP server with Pontive access tokens, sign users in to a web app on its server, check permissions for a verified caller, and manage your instance through the management API.
 
 ```sh
 go get github.com/pontivehq/pontive-go
@@ -15,6 +15,7 @@ Go 1.24 or later. One dependency, [`go-jose`](https://github.com/go-jose/go-jose
 | [`resourceserver`](https://pkg.go.dev/github.com/pontivehq/pontive-go/resourceserver) | APIs and MCP servers that accept Pontive access tokens: `net/http` middleware, the verified `Principal`, scope/role/permission requirements, protected resource metadata (RFC 9728), per-tool MCP scopes. |
 | [`serverauth`](https://pkg.go.dev/github.com/pontivehq/pontive-go/serverauth) | Web apps: sign-in, callback, sign-out and organization switching routes, an encrypted session cookie, safe token refresh. |
 | [`authz`](https://pkg.go.dev/github.com/pontivehq/pontive-go/authz) | Permission checks and listings for a verified principal, delegated agents included (AuthZEN). |
+| [`management`](https://pkg.go.dev/github.com/pontivehq/pontive-go/management) | The management API client: users, organizations, apps, roles, webhooks, billing and the rest, one method per operation. |
 
 It is the Go counterpart of [`@pontive/server`](https://www.npmjs.com/package/@pontive/server): the same options, the same `PONTIVE_*` environment variables, the same error codes and the same session cookie format.
 
@@ -167,6 +168,42 @@ kept, err := authz.FilterAccessible(ctx, az, principal, chunks, func(c Chunk) st
 
 A delegated principal is checked by token, as the (user, agent) pair; anything else by subject. A denial is `false`; a refused request is an `*authz.Error` (`errors.Is` with `ErrInvalidToken`, `ErrActorInvalid`, `ErrActorRefused`, `ErrDelegatedPermissionRequired`, `ErrForbidden`). The credential can also be `pontive.SecretKey(os.Getenv("PONTIVE_SECRET_KEY"))` or a `pontive.TokenFunc`.
 
+## Manage your instance
+
+```go
+client, err := management.New(management.Config{}) // PONTIVE_SECRET_KEY from the environment
+if err != nil {
+	log.Fatal(err)
+}
+
+user, err := client.Users.Create(ctx, &management.CreateUserRequest{
+	Email: "ada@example.com",
+	Name:  management.Ptr("Ada Lovelace"),
+})
+org, err := client.Organizations.Create(ctx, &management.CreateOrganizationRequest{
+	Name:   "Analytical Engines",
+	Owners: []string{user.ID},
+})
+
+// Every List that pages has an All twin that iterates across pages.
+for u, err := range client.Users.All(ctx, &management.ListUsersParams{Search: "ada"}) {
+	if err != nil {
+		return err
+	}
+	fmt.Println(u.ID, u.Email)
+}
+```
+
+- **Credentials.** `Credential` is a `pontive.SecretKey` (the instance's `pontive_sk_…` key, which names its instance and region), a `pontive.TokenFunc`, or `pontive.ClientCredentials` (a service account's, exchanged at `Issuer` and cached). The region picks `https://api.{region}.pontive.com` and the `authz.` and `ingest.` hosts beside it; `ManagementURL` overrides it.
+- **Shape.** Services and methods follow the API's namespaces and operation ids: `client.Users.ListSessions`, `client.Billing.Invoices.GetPDF`, `client.Authn.PasswordPolicy.Update`. Optional body fields are pointers (`management.Ptr`); query and header parameters are a `…Params` struct whose zero values are left out.
+- **Retries.** A 429, a 5xx or a network failure is retried twice with backoff, honouring `Retry-After`, when the call is safe to repeat: any method but `POST`, or a `POST` that takes an idempotency key, which the client sets for you (`management.WithIdempotencyKey` to choose it).
+- **Errors.** A refusal is an `*management.APIError` with the API's `Code`, `Message`, `Details` and `RequestID`; `errors.Is(err, management.ErrNotFound)` and the other sentinels match by status.
+- **Headers.** `management.OnResponse(func(*http.Response))` reads a response header, such as the `ETag` an `If-Match` update needs.
+- **Billing** operations take and return open objects (`map[string]any`) until the API documents their shapes.
+- Not in this client: the platform API (`api.pontive.com`: workspaces, projects, instances).
+
+The client is generated from the management API's OpenAPI documents; `zz_generated_*.go` is not edited by hand.
+
 ## Examples
 
 [`examples/`](examples) is a separate module (so chi and the MCP SDK never reach your `go.sum`):
@@ -183,10 +220,9 @@ A delegated principal is checked by token, as the (user, agent) pair; anything e
 - **No package state.** Caches live on the object a constructor returns. Every call that does I/O takes a `context.Context`; a fetch or refresh shared by several requests is not cancelled by the one that started it. The default HTTP client has a 10-second timeout.
 - **`Config` structs**, not functional options, so the options read like `@pontive/server`'s and the docs read the same across languages.
 
-## Roadmap
+## Scope
 
-- **Phase 1 (this release):** everything `@pontive/server` does on a server, except keyless provisioning from inside a dev server (use `npx pontive@latest init`) and the React provider's props.
-- **Phase 2:** a management API client generated from Pontive's OpenAPI document (users, organizations, apps, roles, …).
+Everything `@pontive/server` does on a server, the management API client included, except keyless provisioning from inside a dev server (use `npx pontive@latest init`) and the React provider's props.
 
 ## License
 
