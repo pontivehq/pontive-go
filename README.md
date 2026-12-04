@@ -5,8 +5,12 @@
 Server-side [Pontive](https://www.pontive.com) for Go: protect an API or an MCP server with Pontive access tokens, sign users in to a web app on its server, check permissions for a verified caller, and manage your instance through the management API.
 
 ```sh
-go get github.com/pontivehq/pontive-go
+go get github.com/pontivehq/pontive-go/resourceserver   # an API or MCP server
+go get github.com/pontivehq/pontive-go/serverauth       # sign-in and sessions
 ```
+
+Get the package you import, not the module root: that also records go-jose in `go.sum`, so the first
+build works. After a bare `go get github.com/pontivehq/pontive-go`, run `go mod tidy` once your code imports it.
 
 Go 1.24 or later. One dependency, [`go-jose`](https://github.com/go-jose/go-jose).
 
