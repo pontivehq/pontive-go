@@ -200,9 +200,19 @@ for u, err := range client.Users.All(ctx, &management.ListUsersParams{Search: "a
 - **Errors.** A refusal is an `*management.APIError` with the API's `Code`, `Message`, `Details` and `RequestID`; `errors.Is(err, management.ErrNotFound)` and the other sentinels match by status.
 - **Headers.** `management.OnResponse(func(*http.Response))` reads a response header, such as the `ETag` an `If-Match` update needs.
 - **Billing** is typed like the rest: `client.Billing.Customers.Create(ctx, &management.CreateCustomerRequest{Name: management.Ptr("Acme")})` returns a `*management.Customer`, and `client.Billing.Usage.CreateEvents` takes `[]management.SentUsageEventInput`.
-- Not in this client: the platform API (`api.pontive.com`: workspaces, projects, instances).
-
 The client is generated from the management API's OpenAPI documents; `zz_generated_*.go` is not edited by hand.
+
+### The platform API
+
+Package `platform` calls `api.pontive.com`: your workspace, its projects, instances, members, invitations, domains and webhooks, and each instance's secret keys. It takes a **workspace secret key** (`pontive_wsk_…`, for CI, Terraform and provisioning) or a **personal access token** (`pontive_pat_…`, for your own scripts), from `Credential` or `PONTIVE_WORKSPACE_KEY` / `PONTIVE_ACCESS_TOKEN`. Either reaches one workspace, with its role there.
+
+```go
+client, err := platform.New(platform.Config{})
+instance, err := client.Instances.Create(ctx, &platform.CreateInstanceRequest{ProjectID: "proj_…", Environment: "non_production", Name: platform.Ptr("preview-42")})
+key, err := client.Instances.CreateSecretKey(ctx, instance.ID, &platform.CreateSecretKeyRequest{Name: platform.Ptr("ci"), Role: platform.Ptr("developer")})
+```
+
+`Config.URL` / `PONTIVE_PLATFORM_URL` points it at another installation.
 
 ## Examples
 
