@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.7.0](https://github.com/pontivehq/pontive-go/compare/v0.6.0...v0.7.0) (2026-12-04)
+
+
+### Features
+
+* **platform:** regenerated for the sandbox environment and the workspace audit log ([31d91a1](https://github.com/pontivehq/pontive-go/commit/31d91a1d5d2dfaeb76fafce9dcf4b2f5e0e3070a))
+
+
+### Bug Fixes
+
+* **management:** an invoice's test flag reads true in a sandbox instance ([de27270](https://github.com/pontivehq/pontive-go/commit/de272709c394eb97b4fb2fd7314c72f8c7fba0ae))
+* **management:** read the region from the sandbox and production secret key shapes ([bd9c6b9](https://github.com/pontivehq/pontive-go/commit/bd9c6b93dd663ec2992b3877685ff48eaf7a3674))
+
 ## [0.6.0](https://github.com/pontivehq/pontive-go/compare/v0.5.0...v0.6.0) (2026-12-04)
 
 
