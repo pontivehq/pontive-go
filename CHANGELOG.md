@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.4.0](https://github.com/pontivehq/pontive-go/compare/v0.3.0...v0.4.0) (2026-12-04)
+
+
+### Features
+
+* billing currencies and the end customer's customers are paged lists ([08a57f4](https://github.com/pontivehq/pontive-go/commit/08a57f47612971aa90cfe79671a1864d699e7e2e))
+
+
+### Bug Fixes
+
+* a burst of requests after a key rotation never refuses a token the new key signed ([77ca1a4](https://github.com/pontivehq/pontive-go/commit/77ca1a4d02bc1ed61c469511af756dd477a583ad))
+
 ## [0.3.0](https://github.com/pontivehq/pontive-go/compare/v0.2.0...v0.3.0) (2026-12-04)
 
 
