@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.6.0](https://github.com/pontivehq/pontive-go/compare/v0.5.0...v0.6.0) (2026-12-04)
+
+
+### Features
+
+* **management:** the login ID policy is Authn.LoginIDPolicy ([a41407b](https://github.com/pontivehq/pontive-go/commit/a41407bf72e627f38b1a6e942d52b7f415f4399b))
+
+
+### Bug Fixes
+
+* **management:** billing event names carry no billing. prefix in the generated docs ([1ff346f](https://github.com/pontivehq/pontive-go/commit/1ff346f69b92a762d97ccde8859282c4b993f920))
+
 ## [0.5.0](https://github.com/pontivehq/pontive-go/compare/v0.4.0...v0.5.0) (2026-12-04)
 
 
