@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.0](https://github.com/pontivehq/pontive-go/compare/v0.4.0...v0.5.0) (2026-12-04)
+
+
+### Features
+
+* **management:** the Customer's access replaces the subject state ([7ceaad8](https://github.com/pontivehq/pontive-go/commit/7ceaad89114aba8681515603fe965ff777a25b77))
+* the platform API client, package platform ([ce95819](https://github.com/pontivehq/pontive-go/commit/ce95819d072623f63384bb7ebfbd9fda9c35c556))
+
 ## [0.4.0](https://github.com/pontivehq/pontive-go/compare/v0.3.0...v0.4.0) (2026-12-04)
 
 
