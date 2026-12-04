@@ -20,7 +20,7 @@ func TestWorkspaceKeyAndRoutes(t *testing.T) {
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/instances/inst_1/secret-keys":
 			w.WriteHeader(http.StatusCreated)
-			_ = json.NewEncoder(w).Encode(map[string]any{"object": "secret_key", "id": "key_1", "value": "pontive_sk_test_us_x"})
+			_ = json.NewEncoder(w).Encode(map[string]any{"object": "secret_key", "id": "key_1", "value": "pontive_sk_sandbox_us_x"})
 		case r.URL.Path == "/v1/workspaces/ws_1":
 			w.WriteHeader(http.StatusForbidden)
 			_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"type": "forbidden", "code": "credential_refused", "message": "no"}})
@@ -46,7 +46,7 @@ func TestWorkspaceKeyAndRoutes(t *testing.T) {
 	}
 
 	key, err := client.Instances.CreateSecretKey(ctx, "inst_1", &platform.CreateSecretKeyRequest{Name: platform.Ptr("ci"), Role: platform.Ptr("developer")})
-	if err != nil || key.Value != "pontive_sk_test_us_x" {
+	if err != nil || key.Value != "pontive_sk_sandbox_us_x" {
 		t.Fatalf("CreateSecretKey %+v, %v", key, err)
 	}
 

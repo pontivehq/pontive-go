@@ -18,7 +18,7 @@ import (
 	"github.com/pontivehq/pontive-go/internal/testissuer"
 )
 
-const testKey = "pontive_sk_test_eu_abcdefghijklmnopqrstuvwxyz012345"
+const testKey = "pontive_sk_sandbox_eu_abcdefghijklmnopqrstuvwxyz012345"
 
 type call struct {
 	Method, Path, Query string
@@ -88,8 +88,14 @@ func TestHostsFromTheSecretKeysRegion(t *testing.T) {
 			t.Errorf("host %d = %q, want %q", h, c.core.hosts[h], u)
 		}
 	}
-	if got := SecretKeyRegion("pontive_sk_live_au_x"); got != "au" {
+	if got := SecretKeyRegion("pontive_sk_au_x"); got != "au" {
 		t.Errorf("SecretKeyRegion = %q", got)
+	}
+	if got := SecretKeyRegion("pontive_sk_sandbox_us_x"); got != "us" {
+		t.Errorf("SecretKeyRegion of a sandbox key = %q", got)
+	}
+	if got := SecretKeyRegion("pontive_sk_live_au_x"); got != "" {
+		t.Errorf("SecretKeyRegion of the retired live shape = %q", got)
 	}
 	if got := SecretKeyRegion("sk_live_x"); got != "" {
 		t.Errorf("SecretKeyRegion of a foreign key = %q", got)
@@ -97,7 +103,7 @@ func TestHostsFromTheSecretKeysRegion(t *testing.T) {
 }
 
 func TestConfigFromTheEnvironment(t *testing.T) {
-	t.Setenv(pontive.EnvSecretKey, "pontive_sk_live_au_k")
+	t.Setenv(pontive.EnvSecretKey, "pontive_sk_au_k")
 	t.Setenv(EnvManagementURL, "")
 	t.Setenv(pontive.EnvInstanceID, "inst_1")
 	c, err := New(Config{})

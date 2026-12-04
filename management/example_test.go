@@ -14,7 +14,7 @@ import (
 func Example() {
 	ctx := context.Background()
 	client, err := management.New(management.Config{
-		Credential: pontive.SecretKey("pontive_sk_live_us_…"), // or leave it out: PONTIVE_SECRET_KEY
+		Credential: pontive.SecretKey("pontive_sk_us_…"), // or leave it out: PONTIVE_SECRET_KEY
 	})
 	if err != nil {
 		log.Fatal(err)

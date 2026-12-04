@@ -43,8 +43,8 @@ type Config struct {
 	// issuer's host.
 	Region string
 	// ManagementURL overrides the management API's base,
-	// https://api.{region}.pontive.com, for a proxy or a non-production
-	// Pontive. Default: PONTIVE_MANAGEMENT_URL.
+	// https://api.{region}.pontive.com, for a proxy or another Pontive
+	// deployment. Default: PONTIVE_MANAGEMENT_URL.
 	ManagementURL string
 	// AuthzURL overrides the authorization host. Default: ManagementURL with
 	// its leading api. label replaced by authz.
@@ -168,10 +168,10 @@ const (
 	EnvRegion = "PONTIVE_REGION"
 )
 
-var secretKeyRe = regexp.MustCompile(`^pontive_sk_(?:test|live)_([a-z0-9]+)_`)
+var secretKeyRe = regexp.MustCompile(`^pontive_sk_(?:sandbox_)?([a-z]{2})_`)
 
-// SecretKeyRegion is the region a secret key names, pontive_sk_live_us_… →
-// us, or "" for a value that is not a secret key.
+// SecretKeyRegion is the region a secret key names, pontive_sk_us_… or
+// pontive_sk_sandbox_us_… → us, or "" for a value that is not a secret key.
 func SecretKeyRegion(key string) string {
 	if m := secretKeyRe.FindStringSubmatch(strings.TrimSpace(key)); m != nil {
 		return m[1]

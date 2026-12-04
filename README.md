@@ -212,7 +212,7 @@ Package `platform` calls `api.pontive.com`: your workspace, its projects, instan
 
 ```go
 client, err := platform.New(platform.Config{})
-instance, err := client.Instances.Create(ctx, &platform.CreateInstanceRequest{ProjectID: "proj_…", Environment: "non_production", Name: platform.Ptr("preview-42")})
+instance, err := client.Instances.Create(ctx, &platform.CreateInstanceRequest{ProjectID: "proj_…", Environment: "sandbox", Name: platform.Ptr("preview-42")})
 key, err := client.Instances.CreateSecretKey(ctx, instance.ID, &platform.CreateSecretKeyRequest{Name: platform.Ptr("ci"), Role: platform.Ptr("developer")})
 ```
 
