@@ -35,8 +35,7 @@
 //
 // Request bodies are the generated structs; their optional fields are
 // pointers, set with [Ptr]. Query and header parameters are a Params struct
-// whose zero values are left out. Billing's operations take and return open
-// objects (map[string]any), because the API does not type them yet.
+// whose zero values are left out.
 //
 // A call is retried on a 429, a 5xx or a network failure when it is safe to
 // repeat: any method but POST, or a POST that takes an X-Idempotency-Key,

@@ -206,11 +206,11 @@ func TestRetriesHonourRetryAfterAndKeepTheIdempotencyKey(t *testing.T) {
 	c := newTestClient(t, f, Config{})
 	var waits []time.Duration
 	c.core.sleep = func(_ context.Context, d time.Duration) error { waits = append(waits, d); return nil }
-	cust, err := c.Billing.Customers.Create(context.Background(), map[string]any{"name": "Acme"})
+	cust, err := c.Billing.Customers.Create(context.Background(), &CreateCustomerRequest{Name: Ptr("Acme")})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cust["id"] != "cust_1" {
+	if cust.ID != "cust_1" {
 		t.Errorf("customer %v", cust)
 	}
 	calls := f.Calls()
@@ -410,19 +410,19 @@ func TestOnResponseReadsTheETagAndFilesAreBytes(t *testing.T) {
 	}
 }
 
-func TestBillingTakesOpenObjectsAndTheAuthzAndIngestHosts(t *testing.T) {
+func TestBillingIsTypedAndTheAuthzAndIngestHosts(t *testing.T) {
 	f := newFakeAPI(t, func(w http.ResponseWriter, r *http.Request, _ int) {
 		writeJSON(w, 200, map[string]any{"id": "cust_1", "object": "customer", "name": "Acme"})
 	})
 	c := newTestClient(t, f, Config{AuthzURL: f.server.URL, IngestURL: f.server.URL})
-	cust, err := c.Billing.Customers.Create(context.Background(), map[string]any{"name": "Acme"})
-	if err != nil || cust["name"] != "Acme" {
+	cust, err := c.Billing.Customers.Create(context.Background(), &CreateCustomerRequest{Name: Ptr("Acme")})
+	if err != nil || cust.Name != "Acme" || cust.Object != "customer" {
 		t.Fatalf("customer %v %v", cust, err)
 	}
 	if _, err := c.Authz.EvaluateAccess(context.Background(), &AuthZENEvaluation{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.Billing.Usage.CreateEvents(context.Background(), map[string]any{"events": []any{}}); err != nil {
+	if _, err := c.Billing.Usage.CreateEvents(context.Background(), []SentUsageEventInput{{EventType: Ptr("api_call")}}); err != nil {
 		t.Fatal(err)
 	}
 	paths := []string{}

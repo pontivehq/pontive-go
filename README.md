@@ -199,7 +199,7 @@ for u, err := range client.Users.All(ctx, &management.ListUsersParams{Search: "a
 - **Retries.** A 429, a 5xx or a network failure is retried twice with backoff, honouring `Retry-After`, when the call is safe to repeat: any method but `POST`, or a `POST` that takes an idempotency key, which the client sets for you (`management.WithIdempotencyKey` to choose it).
 - **Errors.** A refusal is an `*management.APIError` with the API's `Code`, `Message`, `Details` and `RequestID`; `errors.Is(err, management.ErrNotFound)` and the other sentinels match by status.
 - **Headers.** `management.OnResponse(func(*http.Response))` reads a response header, such as the `ETag` an `If-Match` update needs.
-- **Billing** operations take and return open objects (`map[string]any`) until the API documents their shapes.
+- **Billing** is typed like the rest: `client.Billing.Customers.Create(ctx, &management.CreateCustomerRequest{Name: management.Ptr("Acme")})` returns a `*management.Customer`, and `client.Billing.Usage.CreateEvents` takes `[]management.SentUsageEventInput`.
 - Not in this client: the platform API (`api.pontive.com`: workspaces, projects, instances).
 
 The client is generated from the management API's OpenAPI documents; `zz_generated_*.go` is not edited by hand.
