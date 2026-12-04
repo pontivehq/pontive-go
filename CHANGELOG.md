@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.0](https://github.com/pontivehq/pontive-go/compare/v0.2.0...v0.3.0) (2026-12-04)
+
+
+### Features
+
+* **management:** billing's operations take and return typed structs ([edeb119](https://github.com/pontivehq/pontive-go/commit/edeb11924de6a6dcb4ba90b2d0a7621fb5e0576c))
+
 ## [0.2.0](https://github.com/pontivehq/pontive-go/compare/v0.1.0...v0.2.0) (2026-12-03)
 
 
