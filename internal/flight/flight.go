@@ -36,6 +36,16 @@ type Group[K comparable, V any] struct {
 // result to every caller. fn gets a context that carries ctx's values but not
 // its cancellation.
 func (g *Group[K, V]) Do(ctx context.Context, key K, fn func(context.Context) (V, error)) (V, error) {
+	return g.Begin(ctx, key, fn)(ctx)
+}
+
+// Begin starts fn for key, or joins the call already in flight for key, and
+// returns once the call is registered, without waiting for it: a Wait or Do
+// for key that starts after Begin returns finds this call. The function it
+// returns waits for the call's result as long as its own context allows. So a
+// caller can register a call while holding a lock of its own, and whoever
+// later sees the state that lock guards also finds the call.
+func (g *Group[K, V]) Begin(ctx context.Context, key K, fn func(context.Context) (V, error)) func(context.Context) (V, error) {
 	g.mu.Lock()
 	if g.calls == nil {
 		g.calls = make(map[K]*call[V])
@@ -65,12 +75,14 @@ func (g *Group[K, V]) Do(ctx context.Context, key K, fn func(context.Context) (V
 	}
 	g.mu.Unlock()
 
-	select {
-	case <-c.done:
-		return c.val, c.err
-	case <-ctx.Done():
-		var zero V
-		return zero, ctx.Err()
+	return func(ctx context.Context) (V, error) {
+		select {
+		case <-c.done:
+			return c.val, c.err
+		case <-ctx.Done():
+			var zero V
+			return zero, ctx.Err()
+		}
 	}
 }
 

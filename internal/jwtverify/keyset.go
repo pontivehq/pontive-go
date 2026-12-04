@@ -44,8 +44,15 @@ type KeySet struct {
 	keys      []jose.JSONWebKey
 	fetchedAt time.Time
 	forcedAt  time.Time
+	// started numbers the fetches in the order they begin; stored is the
+	// number of the fetch whose keys are cached. A fetch that began before
+	// the cached keys were fetched never replaces them.
+	started, stored uint64
 
-	fetches flight.Group[struct{}, []jose.JSONWebKey]
+	// fetches runs one fetch per kind at a time, keyed by whether it is
+	// forced: a forced fetch never joins a TTL refresh that may have read the
+	// key set before the rotation it is looking for.
+	fetches flight.Group[bool, []jose.JSONWebKey]
 }
 
 // NewKeySet returns a key set fetched from the URI uri resolves (the issuer's
@@ -68,7 +75,9 @@ func (k *KeySet) Keys(ctx context.Context) ([]jose.JSONWebKey, error) {
 		return keys, nil
 	}
 
-	got, err := k.fetch(ctx, false)
+	got, err := k.fetches.Do(ctx, false, func(ctx context.Context) ([]jose.JSONWebKey, error) {
+		return k.fetch(ctx, false)
+	})
 	if err != nil {
 		if keys != nil {
 			k.logger.Warn("[pontive] refreshing the issuer's keys failed; using the cached set", "error", err)
@@ -81,47 +90,57 @@ func (k *KeySet) Keys(ctx context.Context) ([]jose.JSONWebKey, error) {
 
 // Refetch fetches the keys again because a token named a key id the cached set
 // does not hold, and returns the newest keys. Within RefetchCooldown of the
-// last forced fetch it fetches nothing: it waits for a fetch in flight, if
-// any, and returns the cached keys, which that fetch may have just updated.
+// last forced fetch it fetches nothing: it waits for that fetch if it is still
+// in flight and returns the cached keys, which that fetch has updated.
+//
+// The forced fetch is registered before the lock that sets forcedAt is
+// released, so a request that sees the cooldown always finds the fetch to
+// wait for, or the keys it stored. Registering it after the lock let a burst
+// of requests after a rotation see the cooldown, find no fetch in flight and
+// refuse their tokens with the old keys.
 func (k *KeySet) Refetch(ctx context.Context) ([]jose.JSONWebKey, error) {
 	k.mu.Lock()
 	if !k.forcedAt.IsZero() && k.now().Sub(k.forcedAt) < RefetchCooldown {
 		k.mu.Unlock()
-		k.fetches.Wait(ctx, struct{}{})
+		k.fetches.Wait(ctx, true)
 		k.mu.Lock()
 		defer k.mu.Unlock()
 		return k.keys, nil
 	}
 	k.forcedAt = k.now()
+	wait := k.fetches.Begin(ctx, true, func(ctx context.Context) ([]jose.JSONWebKey, error) {
+		return k.fetch(ctx, true)
+	})
 	k.mu.Unlock()
-	return k.fetch(ctx, true)
+	return wait(ctx)
 }
 
-// fetch fetches the keys, one fetch at a time. Unless forced, a fetch that
-// finds fresh keys (another request's fetch finished meanwhile) uses them.
+// fetch fetches the keys and returns the newest the set holds. Unless forced,
+// a fetch that finds fresh keys (another fetch finished meanwhile) uses them.
 func (k *KeySet) fetch(ctx context.Context, force bool) ([]jose.JSONWebKey, error) {
-	return k.fetches.Do(ctx, struct{}{}, func(ctx context.Context) ([]jose.JSONWebKey, error) {
-		if !force {
-			k.mu.Lock()
-			keys, fresh := k.keys, k.keys != nil && k.now().Sub(k.fetchedAt) < KeysTTL
-			k.mu.Unlock()
-			if fresh {
-				return keys, nil
-			}
-		}
-		uri, err := k.uri(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("%w: %w", ErrKeysUnavailable, err)
-		}
-		keys, err := fetchKeys(ctx, k.client, uri)
-		if err != nil {
-			return nil, fmt.Errorf("%w: %w", ErrKeysUnavailable, err)
-		}
-		k.mu.Lock()
-		k.keys, k.fetchedAt = keys, k.now()
-		k.mu.Unlock()
-		return keys, nil
-	})
+	k.mu.Lock()
+	if !force && k.keys != nil && k.now().Sub(k.fetchedAt) < KeysTTL {
+		defer k.mu.Unlock()
+		return k.keys, nil
+	}
+	k.started++
+	seq := k.started
+	k.mu.Unlock()
+
+	uri, err := k.uri(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrKeysUnavailable, err)
+	}
+	keys, err := fetchKeys(ctx, k.client, uri)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrKeysUnavailable, err)
+	}
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if seq > k.stored {
+		k.keys, k.fetchedAt, k.stored = keys, k.now(), seq
+	}
+	return k.keys, nil
 }
 
 // fetchKeys reads a JWK set, keeping each key it can parse. A key of a type
