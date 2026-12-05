@@ -160,7 +160,7 @@ Run `npx pontive@latest init` in the Go module's directory: it creates a develop
 az, err := authz.New(authz.Config{
 	ManagementURL: "https://api.us.pontive.com", // the authz host is https://authz.us.pontive.com
 	Issuer:        "https://acme.auth.us.pontive.app",
-	Credential:    pontive.ClientCredentials{ClientID: "svc_…", ClientSecret: os.Getenv("AUTHZ_CLIENT_SECRET")}, // holds sys:authz:check
+	Credential:    pontive.ClientCredentials{ClientID: "sa_…", ClientSecret: os.Getenv("AUTHZ_CLIENT_SECRET")}, // holds sys:authz:check
 })
 
 ok, err := az.Check(ctx, principal, "doc:write", authz.Resource{Type: "doc", ID: docID}, authz.CheckOptions{Scopes: []string{"docs:write"}})

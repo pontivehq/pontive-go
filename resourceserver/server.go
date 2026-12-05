@@ -393,7 +393,7 @@ func principalOf(token string, claims map[string]any) (*Principal, error) {
 		if s, ok := act["agent_instance"].(string); ok {
 			p.Actor.AgentInstance = s
 		}
-	case strings.HasPrefix(actorSub, "svc_"):
+	case strings.HasPrefix(actorSub, "sa_"):
 		p.Actor = &Actor{Sub: actorSub, Kind: KindServiceAccount}
 	case actorSub != "":
 		// An act this server does not know how to evaluate: refuse it rather

@@ -68,7 +68,7 @@ func TestMCPServer(t *testing.T) {
 
 	// A token holding a scope that lists the tool reaches it, with its principal.
 	rec = post(t, h, reader, session, readFile)
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "notes.txt, read for usr_alice") {
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "notes.txt, read for user_alice") {
 		t.Fatalf("read_file: %d %s", rec.Code, rec.Body.String())
 	}
 
@@ -120,7 +120,7 @@ func TestMCPServerWithTheSDKClient(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if text := res.Content[0].(*mcp.TextContent).Text; text != "a.txt, read for usr_alice" {
+	if text := res.Content[0].(*mcp.TextContent).Text; text != "a.txt, read for user_alice" {
 		t.Fatalf("read_file: %q", text)
 	}
 	if _, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "write_file", Arguments: map[string]any{"path": "a.txt"}}); err == nil {

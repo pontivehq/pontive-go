@@ -5,7 +5,7 @@
 //	if err != nil {
 //		log.Fatal(err)
 //	}
-//	user, err := client.Users.Get(ctx, "usr_…")
+//	user, err := client.Users.Get(ctx, "user_…")
 //	for org, err := range client.Organizations.All(ctx, nil) {
 //		if err != nil {
 //			return err

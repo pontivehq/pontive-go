@@ -36,7 +36,7 @@ var (
 	ErrSignature     = jwtverify.ErrSignature
 	ErrNoMatchingKey = jwtverify.ErrNoMatchingKey
 	ErrMissingClaim  = jwtverify.ErrMissingClaim
-	// ErrSubject: the sub is not a user (usr_), service account (svc_) or agent (agt_).
+	// ErrSubject: the sub is not a user (user_), service account (sa_) or agent (agt_).
 	ErrSubject = errors.New("the token's subject is not a user, service account or agent")
 	// ErrActor: the act claim names neither an agent nor a service account.
 	ErrActor = errors.New("the token's actor is not an agent or a service account")

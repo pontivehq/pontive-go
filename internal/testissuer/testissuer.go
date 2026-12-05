@@ -161,7 +161,7 @@ func (is *Issuer) AccessToken(audience string, extra Claims) string {
 	now := time.Now()
 	claims := Claims{
 		"iss":       is.URL,
-		"sub":       "usr_alice",
+		"sub":       "user_alice",
 		"aud":       audience,
 		"client_id": "app_123",
 		"exp":       now.Add(15 * time.Minute).Unix(),
@@ -183,14 +183,14 @@ func (is *Issuer) IDToken(clientID, nonce string, extra Claims) string {
 	now := time.Now()
 	claims := Claims{
 		"iss":   is.URL,
-		"sub":   "usr_alice",
+		"sub":   "user_alice",
 		"aud":   clientID,
 		"exp":   now.Add(5 * time.Minute).Unix(),
 		"iat":   now.Unix(),
 		"nonce": nonce,
 		"email": "alice@example.com",
 		"name":  "Alice",
-		"sid":   "ses_1",
+		"sid":   "sess_1",
 	}
 	for k, v := range extra {
 		if v == nil {

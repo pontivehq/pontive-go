@@ -105,12 +105,12 @@ func TestHostsFromTheSecretKeysRegion(t *testing.T) {
 func TestConfigFromTheEnvironment(t *testing.T) {
 	t.Setenv(pontive.EnvSecretKey, "pontive_sk_au_k")
 	t.Setenv(EnvManagementURL, "")
-	t.Setenv(pontive.EnvInstanceID, "inst_1")
+	t.Setenv(pontive.EnvInstanceID, "ins_1")
 	c, err := New(Config{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.core.hosts[hostAPI] != "https://api.au.pontive.com" || c.core.instanceID != "inst_1" {
+	if c.core.hosts[hostAPI] != "https://api.au.pontive.com" || c.core.instanceID != "ins_1" {
 		t.Errorf("hosts %v instance %q", c.core.hosts, c.core.instanceID)
 	}
 
@@ -136,21 +136,21 @@ func TestConfigFromTheEnvironment(t *testing.T) {
 
 func TestAGetSendsTheKeyAndDecodes(t *testing.T) {
 	f := newFakeAPI(t, func(w http.ResponseWriter, r *http.Request, _ int) {
-		writeJSON(w, 200, map[string]any{"id": "usr_1", "email": "a@example.com", "metadata": map[string]string{"plan": "pro"}})
+		writeJSON(w, 200, map[string]any{"id": "user_1", "email": "a@example.com", "metadata": map[string]string{"plan": "pro"}})
 	})
-	c := newTestClient(t, f, Config{InstanceID: "inst_9"})
+	c := newTestClient(t, f, Config{InstanceID: "ins_9"})
 	u, err := c.Users.Get(context.Background(), "usr/1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if u.ID != "usr_1" || u.Email != "a@example.com" || u.Metadata["plan"] != "pro" {
+	if u.ID != "user_1" || u.Email != "a@example.com" || u.Metadata["plan"] != "pro" {
 		t.Errorf("user %+v", u)
 	}
 	got := f.Calls()[0]
 	if got.Method != "GET" || got.Path != "/v1/users/usr/1" {
 		t.Errorf("request %s %s", got.Method, got.Path)
 	}
-	if got.Header.Get("Authorization") != "Bearer "+testKey || got.Header.Get("X-Pontive-Instance-ID") != "inst_9" {
+	if got.Header.Get("Authorization") != "Bearer "+testKey || got.Header.Get("X-Pontive-Instance-ID") != "ins_9" {
 		t.Errorf("headers %v", got.Header)
 	}
 	if !strings.HasPrefix(got.Header.Get("User-Agent"), "pontive-go/") || got.Header.Get("X-Idempotency-Key") != "" {
@@ -207,7 +207,7 @@ func TestRetriesHonourRetryAfterAndKeepTheIdempotencyKey(t *testing.T) {
 			writeJSON(w, 503, map[string]any{"error": map[string]any{"code": "service_unavailable"}})
 			return
 		}
-		writeJSON(w, 201, map[string]any{"id": "cust_1"})
+		writeJSON(w, 201, map[string]any{"id": "cus_1"})
 	})
 	c := newTestClient(t, f, Config{})
 	var waits []time.Duration
@@ -216,7 +216,7 @@ func TestRetriesHonourRetryAfterAndKeepTheIdempotencyKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cust.ID != "cust_1" {
+	if cust.ID != "cus_1" {
 		t.Errorf("customer %v", cust)
 	}
 	calls := f.Calls()
@@ -244,17 +244,17 @@ func TestAPostWithoutAKeyIsRetriedOnlyOnA429(t *testing.T) {
 		writeJSON(w, status, map[string]any{"error": map[string]any{"code": "internal_error", "message": "boom"}})
 	})
 	c := newTestClient(t, f, Config{})
-	err := c.Users.Unlock(context.Background(), "usr_1")
+	err := c.Users.Unlock(context.Background(), "user_1")
 	if !errors.Is(err, ErrServer) || len(f.Calls()) != 1 {
 		t.Fatalf("500: %v after %d calls", err, len(f.Calls()))
 	}
 	status = 429
-	err = c.Users.Unlock(context.Background(), "usr_1")
+	err = c.Users.Unlock(context.Background(), "user_1")
 	if !errors.Is(err, ErrRateLimited) || len(f.Calls()) != 4 {
 		t.Fatalf("429: %v after %d calls", err, len(f.Calls()))
 	}
 	status = 503
-	_, err = c.Users.Get(context.Background(), "usr_1", WithMaxRetries(0))
+	_, err = c.Users.Get(context.Background(), "user_1", WithMaxRetries(0))
 	if !errors.Is(err, ErrServer) || len(f.Calls()) != 5 {
 		t.Fatalf("no retries: %v after %d calls", err, len(f.Calls()))
 	}
@@ -290,9 +290,9 @@ func TestPagesAreWalked(t *testing.T) {
 		data := []map[string]any{}
 		switch page {
 		case "1":
-			n, data = 1, []map[string]any{{"id": "usr_1"}, {"id": "usr_2"}}
+			n, data = 1, []map[string]any{{"id": "user_1"}, {"id": "user_2"}}
 		case "2":
-			n, data = 2, []map[string]any{{"id": "usr_3"}}
+			n, data = 2, []map[string]any{{"id": "user_3"}}
 		}
 		writeJSON(w, 200, map[string]any{"data": data, "pagination": map[string]any{"page": n, "total_pages": 2}})
 	})
@@ -304,7 +304,7 @@ func TestPagesAreWalked(t *testing.T) {
 		}
 		ids = append(ids, u.ID)
 	}
-	if strings.Join(ids, ",") != "usr_1,usr_2,usr_3" || len(f.Calls()) != 2 {
+	if strings.Join(ids, ",") != "user_1,user_2,user_3" || len(f.Calls()) != 2 {
 		t.Errorf("ids %v after %d calls", ids, len(f.Calls()))
 	}
 	if f.Calls()[1].Query != "limit=2&page=2" {
@@ -380,11 +380,11 @@ func TestClientCredentialsAreExchangedAndRenewedOnA401(t *testing.T) {
 			writeJSON(w, 401, map[string]any{"error": map[string]any{"code": "invalid_token"}})
 			return
 		}
-		writeJSON(w, 200, map[string]any{"id": "usr_1"})
+		writeJSON(w, 200, map[string]any{"id": "user_1"})
 	})
-	c := newTestClient(t, f, Config{Credential: pontive.ClientCredentials{ClientID: "svc_1", ClientSecret: "s"}, Issuer: is.URL})
+	c := newTestClient(t, f, Config{Credential: pontive.ClientCredentials{ClientID: "sa_1", ClientSecret: "s"}, Issuer: is.URL})
 	for range 2 {
-		if _, err := c.Users.Get(context.Background(), "usr_1"); err != nil {
+		if _, err := c.Users.Get(context.Background(), "user_1"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -418,7 +418,7 @@ func TestOnResponseReadsTheETagAndFilesAreBytes(t *testing.T) {
 
 func TestBillingIsTypedAndTheAuthzAndIngestHosts(t *testing.T) {
 	f := newFakeAPI(t, func(w http.ResponseWriter, r *http.Request, _ int) {
-		writeJSON(w, 200, map[string]any{"id": "cust_1", "object": "customer", "name": "Acme"})
+		writeJSON(w, 200, map[string]any{"id": "cus_1", "object": "customer", "name": "Acme"})
 	})
 	c := newTestClient(t, f, Config{AuthzURL: f.server.URL, IngestURL: f.server.URL})
 	cust, err := c.Billing.Customers.Create(context.Background(), &CreateCustomerRequest{Name: Ptr("Acme")})
@@ -445,7 +445,7 @@ func TestBillingIsTypedAndTheAuthzAndIngestHosts(t *testing.T) {
 
 func TestMeIsServedOnTheAuthDomain(t *testing.T) {
 	f := newFakeAPI(t, func(w http.ResponseWriter, r *http.Request, _ int) {
-		writeJSON(w, 200, map[string]any{"id": "usr_1"})
+		writeJSON(w, 200, map[string]any{"id": "user_1"})
 	})
 	meToken := pontive.TokenFunc(func(context.Context) (string, error) { return "me-token", nil })
 	c, err := New(Config{Credential: meToken, Issuer: f.server.URL + "/"})
@@ -459,7 +459,7 @@ func TestMeIsServedOnTheAuthDomain(t *testing.T) {
 		t.Errorf("%s %v", got.Path, got.Header)
 	}
 	// With no region, only the auth domain is reachable.
-	if _, err := c.Users.Get(context.Background(), "usr_1"); !errors.Is(err, ErrInvalidConfig) {
+	if _, err := c.Users.Get(context.Background(), "user_1"); !errors.Is(err, ErrInvalidConfig) {
 		t.Errorf("users without a region: %v", err)
 	}
 	k := newTestClient(t, f, Config{})
@@ -473,7 +473,7 @@ func TestAConnectionErrorIsTyped(t *testing.T) {
 	url := f.server.URL
 	f.server.Close()
 	c := newTestClient(t, f, Config{ManagementURL: url})
-	_, err := c.Users.Get(context.Background(), "usr_1")
+	_, err := c.Users.Get(context.Background(), "user_1")
 	var ce *ConnectionError
 	if !errors.As(err, &ce) {
 		t.Fatalf("%T %v", err, err)

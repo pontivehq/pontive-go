@@ -279,7 +279,7 @@ func TestSignIn(t *testing.T) {
 		}
 	}
 	s := f.auth.GetSession(f.b.request(http.MethodGet, "/"))
-	if s == nil || s.User.ID != "usr_alice" || s.User.Email != "alice@example.com" || s.User.Name != "Alice" || s.SessionID != "ses_1" {
+	if s == nil || s.User.ID != "user_alice" || s.User.Email != "alice@example.com" || s.User.Name != "Alice" || s.SessionID != "sess_1" {
 		t.Fatalf("session: %+v", s)
 	}
 	if s.AccessToken == "" || time.Until(s.ExpiresAt) < 10*time.Minute || s.Organization != nil {
@@ -290,7 +290,7 @@ func TestSignIn(t *testing.T) {
 		t.Fatal("refresh token readable in the cookie")
 	}
 
-	if rec := f.b.get("/page"); rec.Body.String() != "usr_alice" || f.ts.refreshes.Load() != 0 {
+	if rec := f.b.get("/page"); rec.Body.String() != "user_alice" || f.ts.refreshes.Load() != 0 {
 		t.Fatalf("middleware session: %q, refreshes %d", rec.Body.String(), f.ts.refreshes.Load())
 	}
 }
@@ -399,7 +399,7 @@ func TestRefreshForwardsTheNewCookieAndRotates(t *testing.T) {
 	f := expiringFixture(t)
 	old := f.b.cookies["pontive_session"]
 	rec := f.b.get("/page")
-	if rec.Body.String() != "usr_alice" || f.ts.refreshes.Load() != 1 {
+	if rec.Body.String() != "user_alice" || f.ts.refreshes.Load() != 1 {
 		t.Fatalf("refresh: %q %d", rec.Body.String(), f.ts.refreshes.Load())
 	}
 	if f.b.cookies["pontive_session"] == old {
@@ -441,7 +441,7 @@ func TestRefreshTransientFailureKeepsTheSession(t *testing.T) {
 	f.ts.set(func(ts *tokenServer) { ts.refuse = 500 })
 	old := f.b.cookies["pontive_session"]
 	rec := f.b.get("/page")
-	if rec.Body.String() != "usr_alice" || f.b.cookies["pontive_session"] != old || len(rec.Result().Header.Values("Set-Cookie")) != 0 {
+	if rec.Body.String() != "user_alice" || f.b.cookies["pontive_session"] != old || len(rec.Result().Header.Values("Set-Cookie")) != 0 {
 		t.Fatalf("transient: %q", rec.Body.String())
 	}
 	f.ts.set(func(ts *tokenServer) { ts.refuse = 0 })
@@ -524,7 +524,7 @@ func TestTamperedCookieIsNoSession(t *testing.T) {
 }
 
 // nodeSealed was sealed by @pontive/server's seal.ts (jose 6.2.12) with
-// sessionSecret, exp in 2096.
+// sessionSecret, exp in 2096. Its ids predate pontive-spec 50; the blob is opaque here.
 const nodeSealed = "eyJhbGciOiJkaXIiLCJlbmMiOiJBMjU2R0NNIn0..FH51P1e0OdDQFEvz.TiUtwoXrKCRNTyLA7Msx6wHScdovqYSDnLHhBQ5fzB1WBHX26IIKPDnW0mT1Rq6IqXTds6JT-HTV1cmVnwjK9FzIuUEpfA16Q_uEwssTb-xEo0zTlWnbi5jtEYH9GoBTn79Ucn7HsVVb8oz_Cf5xL3dY8YPe003Yjoq4GLftDNCoCv6gq_BMsPakso05bvz4yBadOxe9nhTNgxmKLKjN3Gv5U_BfP2sT4ysIbiY5JhoDfn92hPOQwk3nsbBSaeUk4wKVEWQtwmvNntcjcreHTE3tN-g-2beJgD-42N2P.pysJnEGNWPlHIeamHfTplQ"
 
 func TestReadsASessionTheTypeScriptSDKSealed(t *testing.T) {
@@ -549,7 +549,7 @@ func TestLogoutEndsTheIssuersSession(t *testing.T) {
 	rec := f.b.do(f.b.request(http.MethodPost, "/api/auth/logout"))
 	loc, _ := url.Parse(rec.Header().Get("Location"))
 	q := loc.Query()
-	if !strings.HasPrefix(loc.String(), f.is.URL+"/oauth2/logout") || q.Get("logout_hint") != "ses_1" ||
+	if !strings.HasPrefix(loc.String(), f.is.URL+"/oauth2/logout") || q.Get("logout_hint") != "sess_1" ||
 		q.Get("post_logout_redirect_uri") != appOrigin+"/login" || q.Get("client_id") != clientID {
 		t.Fatalf("logout: %s", loc)
 	}

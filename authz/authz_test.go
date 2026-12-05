@@ -37,7 +37,7 @@ func newAuthzHost(t *testing.T) *authzHost {
 	decide := func(sub map[string]any, res map[string]any) map[string]any {
 		d := map[string]any{"decision": h.allowed[res["id"].(string)]}
 		if sub["type"] == "token" && h.echo != "" {
-			d["context"] = map[string]any{"principal": map[string]any{"sub": "usr_alice", "scope": h.echo}}
+			d["context"] = map[string]any{"principal": map[string]any{"sub": "user_alice", "scope": h.echo}}
 		}
 		return d
 	}
@@ -110,9 +110,9 @@ func (h *authzHost) client(t *testing.T) *Client {
 }
 
 var (
-	user  = &resourceserver.Principal{Sub: "usr_alice", Kind: resourceserver.KindUser, Scopes: []string{"docs:read"}, Token: "user-token"}
+	user  = &resourceserver.Principal{Sub: "user_alice", Kind: resourceserver.KindUser, Scopes: []string{"docs:read"}, Token: "user-token"}
 	agent = &resourceserver.Principal{
-		Sub: "usr_alice", Kind: resourceserver.KindUser, Scopes: []string{"docs:read"}, Token: "delegated-token",
+		Sub: "user_alice", Kind: resourceserver.KindUser, Scopes: []string{"docs:read"}, Token: "delegated-token",
 		IsDelegated: true, Actor: &resourceserver.Actor{Sub: "agt_1", Kind: resourceserver.KindAgent},
 	}
 )
@@ -144,7 +144,7 @@ func TestCheck(t *testing.T) {
 		t.Fatalf("%v %v", ok, err)
 	}
 	body := h.bodies[0]
-	if sub := body["subject"].(map[string]any); sub["type"] != "user" || sub["id"] != "usr_alice" {
+	if sub := body["subject"].(map[string]any); sub["type"] != "user" || sub["id"] != "user_alice" {
 		t.Fatalf("subject %v", sub)
 	}
 	if body["action"].(map[string]any)["name"] != "doc:read" || h.auth[0] != "Bearer pontive_sk_test" {
@@ -321,7 +321,7 @@ func TestClientCredentialsAndConfig(t *testing.T) {
 	h := newAuthzHost(t)
 	c, err := New(Config{
 		ManagementURL: "https://api.us.pontive.com/v1", AuthzURL: h.srv.URL, Issuer: issuer.URL,
-		Credential: pontive.ClientCredentials{ClientID: "svc_1", ClientSecret: "s"},
+		Credential: pontive.ClientCredentials{ClientID: "sa_1", ClientSecret: "s"},
 	})
 	if err != nil {
 		t.Fatal(err)

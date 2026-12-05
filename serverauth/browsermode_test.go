@@ -15,7 +15,7 @@ func browserFixture(t *testing.T) (*testissuer.Issuer, *Auth, *testissuer.LogBuf
 	t.Helper()
 	t.Setenv("PONTIVE_CLIENT_SECRET", "")
 	is := testissuer.New(t)
-	is.UserInfo = map[string]any{"sub": "usr_someone_else", "email": "alice@example.com", "name": "Alice"}
+	is.UserInfo = map[string]any{"sub": "user_someone_else", "email": "alice@example.com", "name": "Alice"}
 	logs := &testissuer.LogBuffer{}
 	auth, err := New(Config{Issuer: is.URL, ClientID: clientID, Logger: slog.New(slog.NewTextHandler(logs, nil))})
 	if err != nil {
@@ -26,12 +26,12 @@ func browserFixture(t *testing.T) (*testissuer.Issuer, *Auth, *testissuer.LogBuf
 
 func TestBrowserModeReadsTheAccessCookie(t *testing.T) {
 	is, auth, logs := browserFixture(t)
-	token := is.AccessToken(clientID, testissuer.Claims{"org_id": "org_1", "roles": []string{"member"}, "sid": "ses_9"})
+	token := is.AccessToken(clientID, testissuer.Claims{"org_id": "org_1", "roles": []string{"member"}, "sid": "sess_9"})
 	for range 2 {
 		r := httptest.NewRequest(http.MethodGet, "/", nil)
 		r.Header.Set("Cookie", AccessCookie+"="+token)
 		s := auth.GetSession(r)
-		if s == nil || s.User.ID != "usr_alice" || s.User.Email != "alice@example.com" || s.SessionID != "ses_9" ||
+		if s == nil || s.User.ID != "user_alice" || s.User.Email != "alice@example.com" || s.SessionID != "sess_9" ||
 			s.Organization == nil || s.Organization.ID != "org_1" {
 			t.Fatalf("session %+v, logs %s", s, logs.String())
 		}

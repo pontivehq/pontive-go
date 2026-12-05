@@ -77,7 +77,7 @@ func TestVerifyBuildsThePrincipal(t *testing.T) {
 	})
 	p := mustVerify(t, rs, token)
 
-	if p.Sub != "usr_alice" || p.Kind != KindUser || p.ClientID != "app_123" || p.OrgID != "org_1" {
+	if p.Sub != "user_alice" || p.Kind != KindUser || p.ClientID != "app_123" || p.OrgID != "org_1" {
 		t.Fatalf("principal: %+v", p)
 	}
 	if !p.HasRole("admin") || !p.HasPermission("doc:read") || !p.HasScope("files:write") || p.HasScope("files:delete") {
@@ -102,7 +102,7 @@ func TestVerifyKindsAndDelegation(t *testing.T) {
 	if agent.Kind != KindAgent || agent.AgentInstance != "ins_1" || agent.IsDelegated {
 		t.Fatalf("agent: %+v", agent)
 	}
-	svc := mustVerify(t, rs, is.AccessToken(resource, testissuer.Claims{"sub": "svc_1", "agent_instance": "ignored"}))
+	svc := mustVerify(t, rs, is.AccessToken(resource, testissuer.Claims{"sub": "sa_1", "agent_instance": "ignored"}))
 	if svc.Kind != KindServiceAccount || svc.AgentInstance != "" {
 		t.Fatalf("service account: %+v", svc)
 	}
@@ -110,19 +110,19 @@ func TestVerifyKindsAndDelegation(t *testing.T) {
 	delegated := mustVerify(t, rs, is.AccessToken(resource, testissuer.Claims{
 		"act": map[string]any{"sub": "agt_9", "agent_instance": "ins_9"},
 	}))
-	if !delegated.IsDelegated || delegated.Sub != "usr_alice" || delegated.Kind != KindUser {
+	if !delegated.IsDelegated || delegated.Sub != "user_alice" || delegated.Kind != KindUser {
 		t.Fatalf("delegated: %+v", delegated)
 	}
 	if delegated.Actor == nil || delegated.Actor.Sub != "agt_9" || delegated.Actor.Kind != KindAgent || delegated.Actor.AgentInstance != "ins_9" {
 		t.Fatalf("actor: %+v", delegated.Actor)
 	}
 
-	conduit := mustVerify(t, rs, is.AccessToken(resource, testissuer.Claims{"act": map[string]any{"sub": "svc_backend"}}))
+	conduit := mustVerify(t, rs, is.AccessToken(resource, testissuer.Claims{"act": map[string]any{"sub": "sa_backend"}}))
 	if conduit.IsDelegated || conduit.Actor == nil || conduit.Actor.Kind != KindServiceAccount {
 		t.Fatalf("conduit: %+v", conduit)
 	}
 
-	_, err := verify(t, rs, is.AccessToken(resource, testissuer.Claims{"act": map[string]any{"sub": "usr_bob"}}))
+	_, err := verify(t, rs, is.AccessToken(resource, testissuer.Claims{"act": map[string]any{"sub": "user_bob"}}))
 	wantInvalid(t, err, ErrActor)
 
 	for _, sub := range []string{"org_1", "usr", "alice"} {
@@ -185,7 +185,7 @@ func TestVerifyClaims(t *testing.T) {
 func TestVerifyRefusesWhatIsNotAnAccessToken(t *testing.T) {
 	is := testissuer.New(t)
 	rs, _ := newRS(t, is)
-	claims := testissuer.Claims{"iss": is.URL, "sub": "usr_alice", "aud": resource, "exp": time.Now().Add(time.Hour).Unix()}
+	claims := testissuer.Claims{"iss": is.URL, "sub": "user_alice", "aud": resource, "exp": time.Now().Add(time.Hour).Unix()}
 
 	// An ID token is never an access token.
 	_, err := verify(t, rs, is.Sign(is.SigningKey(), map[string]any{"typ": "JWT"}, claims))
@@ -236,7 +236,7 @@ func TestKeysAreCachedAndRotationIsPickedUp(t *testing.T) {
 	stray := is.NewRSAKey("k3")
 	for range 5 {
 		_, err := verify(t, rs, is.Sign(stray, map[string]any{"typ": "at+jwt"}, testissuer.Claims{
-			"iss": is.URL, "sub": "usr_a", "aud": resource, "exp": time.Now().Add(time.Hour).Unix(),
+			"iss": is.URL, "sub": "user_a", "aud": resource, "exp": time.Now().Add(time.Hour).Unix(),
 		}))
 		wantInvalid(t, err, ErrNoMatchingKey)
 	}
@@ -247,7 +247,7 @@ func TestKeysAreCachedAndRotationIsPickedUp(t *testing.T) {
 	// The same kid as a published key, but another key: the signature fails.
 	impostor := is.NewRSAKey("k1")
 	_, err := verify(t, rs, is.Sign(impostor, map[string]any{"typ": "at+jwt"}, testissuer.Claims{
-		"iss": is.URL, "sub": "usr_a", "aud": resource, "exp": time.Now().Add(time.Hour).Unix(),
+		"iss": is.URL, "sub": "user_a", "aud": resource, "exp": time.Now().Add(time.Hour).Unix(),
 	}))
 	wantInvalid(t, err, ErrSignature)
 }
@@ -375,7 +375,7 @@ func TestChallenges(t *testing.T) {
 	}
 
 	rec = serve(read(okHandler()), bearerRequest(is.AccessToken(resource, testissuer.Claims{"scope": "files:write files:read"})))
-	if rec.Code != 200 || rec.Body.String() != "usr_alice" {
+	if rec.Code != 200 || rec.Body.String() != "user_alice" {
 		t.Fatalf("allowed: %d %s", rec.Code, rec.Body.String())
 	}
 
@@ -545,13 +545,13 @@ func TestFetchedMetadata(t *testing.T) {
 		if r.Form.Get("grant_type") != "client_credentials" || r.Form.Get("resource") != api.srv.URL {
 			is.Errorf("token request: %v", r.Form)
 		}
-		if id, secret, _ := r.BasicAuth(); id != "svc_1" || secret != "s3cret" {
+		if id, secret, _ := r.BasicAuth(); id != "sa_1" || secret != "s3cret" {
 			is.Errorf("client auth: %q", id)
 		}
 		testissuer.TokenJSON(w, 200, map[string]any{"access_token": "mgmt-token", "token_type": "Bearer", "expires_in": 3600})
 	}
 	rs, _ := newRS(t, is, func(c *Config) {
-		c.MetadataFetch = &MetadataFetch{APIID: "api_1", Credential: pontive.ClientCredentials{ClientID: "svc_1", ClientSecret: "s3cret"}, ManagementURL: api.srv.URL + "/mgmt/v1"}
+		c.MetadataFetch = &MetadataFetch{APIID: "api_1", Credential: pontive.ClientCredentials{ClientID: "sa_1", ClientSecret: "s3cret"}, ManagementURL: api.srv.URL + "/mgmt/v1"}
 	})
 	for range 2 {
 		m, err := rs.Metadata(context.Background())

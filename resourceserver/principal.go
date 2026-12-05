@@ -11,16 +11,16 @@ type Kind string
 
 // The kinds of subject.
 const (
-	KindUser           Kind = "user"            // usr_…
-	KindServiceAccount Kind = "service_account" // svc_…
+	KindUser           Kind = "user"            // user_…
+	KindServiceAccount Kind = "service_account" // sa_…
 	KindAgent          Kind = "agent"           // agt_…
 )
 
-var kinds = map[string]Kind{"usr": KindUser, "svc": KindServiceAccount, "agt": KindAgent}
+var kinds = map[string]Kind{"user": KindUser, "sa": KindServiceAccount, "agt": KindAgent}
 
 // Actor is who acts for the subject, from the token's act claim (RFC 8693 §4.1).
 type Actor struct {
-	// Sub is agt_… for an agent acting for its delegator, svc_… for an API's
+	// Sub is agt_… for an agent acting for its delegator, sa_… for an API's
 	// backend calling downstream for the user.
 	Sub string
 	// Kind is KindAgent or KindServiceAccount.
@@ -37,7 +37,7 @@ type Actor struct {
 // alone for a delegated principal: check by token with the authz package,
 // which evaluates the pair.
 type Principal struct {
-	// Sub is usr_…, svc_… or agt_…: whom the token speaks for. For a
+	// Sub is user_…, sa_… or agt_…: whom the token speaks for. For a
 	// delegated principal it is the delegator, not the caller.
 	Sub string
 	// Kind comes from Sub's prefix. A delegated token's subject is a user.
