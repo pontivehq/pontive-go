@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.8.0](https://github.com/pontivehq/pontive-go/compare/v0.7.0...v0.8.0) (2026-12-05)
+
+
+### Features
+
+* a token's subject is user_, sa_ or agt_, and ids take the pontive-spec 50 prefixes ([ed87de9](https://github.com/pontivehq/pontive-go/commit/ed87de93e869539de5b9e00f9d0b4879d8f62d31))
+
 ## [0.7.0](https://github.com/pontivehq/pontive-go/compare/v0.6.0...v0.7.0) (2026-12-04)
 
 
