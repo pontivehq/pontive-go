@@ -14,6 +14,7 @@ import (
 	"time"
 
 	pontive "github.com/pontivehq/pontive-go"
+	"github.com/pontivehq/pontive-go/approval"
 	"github.com/pontivehq/pontive-go/internal/flight"
 	"github.com/pontivehq/pontive-go/internal/urlx"
 )
@@ -275,6 +276,12 @@ func (rs *ResourceServer) WellKnown(next http.Handler) http.Handler {
 // 403 with the WWW-Authenticate challenge OAuth and MCP clients follow, or 503
 // when the issuer's keys cannot be fetched.
 //
+// A required permission held only with a person's approval
+// (approval_permissions) is checked with Pontive as the route runs: allowed
+// once approved, else 403 {"error": {"code": "approval_required",
+// "approval_request_id", "approval_url", "retry_after"}} (pontive-spec 51
+// §7.2), which the caller retries after the person approved.
+//
 // It works wherever func(http.Handler) http.Handler does: net/http, chi's
 // r.Use and r.With, echo.WrapMiddleware.
 func (rs *ResourceServer) RequireBearer(opts ...BearerOptions) func(http.Handler) http.Handler {
@@ -295,6 +302,11 @@ func (rs *ResourceServer) writeError(w http.ResponseWriter, r *http.Request, err
 	var be *BearerError
 	if errors.As(err, &be) {
 		be.WriteResponse(w)
+		return
+	}
+	var ae *approval.RequiredError
+	if errors.As(err, &ae) {
+		ae.WriteResponse(w)
 		return
 	}
 	if r.Context().Err() == nil {

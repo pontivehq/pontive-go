@@ -21,6 +21,32 @@ import (
 
 var versionSuffix = regexp.MustCompile(`/(mgmt(/v1)?|v1)$`)
 
+var secretKeyRe = regexp.MustCompile(`^pontive_sk_(?:sandbox_)?([a-z]{2})_`)
+
+// SecretKeyRegion is the region a secret key names, pontive_sk_us_… or
+// pontive_sk_sandbox_us_… → us, or "" for a value that is not a secret key.
+func SecretKeyRegion(key string) string {
+	if m := secretKeyRe.FindStringSubmatch(strings.TrimSpace(key)); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
+var issuerRe = regexp.MustCompile(`(?i)\.auth\.([a-z0-9]+)\.`)
+
+// IssuerRegion is the region a Pontive auth domain names
+// (acme.auth.us.pontive.app → us), or "".
+func IssuerRegion(issuer string) string {
+	u, ok := urlx.ParseAbsolute(issuer)
+	if !ok {
+		return ""
+	}
+	if m := issuerRe.FindStringSubmatch("." + u.Hostname()); m != nil {
+		return strings.ToLower(m[1])
+	}
+	return ""
+}
+
 // Base is the management API's base for a configured URL: its origin and any
 // gateway path, without a trailing slash and without a /v1, /mgmt or /mgmt/v1
 // suffix (api-route-review D12). Query and fragment are dropped.

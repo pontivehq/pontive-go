@@ -8,7 +8,8 @@
 // client sends the raw token, and Pontive derives the user and the agent from
 // it and answers for the intersection of the two. Checking by Sub would answer
 // for the user alone, wider than the agent may act; this client never does.
-// Any other principal is checked by subject, as itself.
+// Any other principal is checked by subject, as itself, except in an action
+// check (below), which is by token.
 //
 // Scopes: Pontive does not interpret scopes in a check. Pass
 // CheckOptions.Scopes and the client applies your API's scope conjunct: the
@@ -17,16 +18,33 @@
 // A denied check is not an error: it is false. A refused request is an
 // [*Error] with the authz host's status and code.
 //
+// # Approvals
+//
+// A rule can require a person's approval before an agent or a third-party
+// client acts (pontive-spec 51). A check that would allow such a call answers
+// false with an [*ApprovalRequiredError] carrying the approval request and
+// its URL; CheckBatch reports one per item ([Decision].Err), and
+// FilterAccessible leaves such items out (or fails with one). Only an action
+// check, Check with [CheckOptions].Approval, makes or spends an approval:
+// make it right before acting, and retry it after the person approved.
+//
+//	ok, err := az.Check(ctx, p, "invoice_pay", authz.Resource{Type: "invoice", ID: id}, authz.CheckOptions{
+//		Approval: &approval.Context{Summary: "Pay invoice INV-0042, $2,500.00 to Globex"},
+//	})
+//	var ar *authz.ApprovalRequiredError
+//	if errors.As(err, &ar) {
+//		ar.WriteResponse(w) // 403 {"error": {"code": "approval_required", "approval_url": …}}
+//		return
+//	}
+//
 // [resourceserver.Principal]: https://pkg.go.dev/github.com/pontivehq/pontive-go/resourceserver#Principal
 package authz
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"math"
 	"net/http"
@@ -35,7 +53,8 @@ import (
 	"time"
 
 	pontive "github.com/pontivehq/pontive-go"
-	"github.com/pontivehq/pontive-go/internal/mgmt"
+	"github.com/pontivehq/pontive-go/approval"
+	"github.com/pontivehq/pontive-go/internal/authzen"
 	"github.com/pontivehq/pontive-go/internal/urlx"
 	"github.com/pontivehq/pontive-go/resourceserver"
 )
@@ -56,8 +75,7 @@ const (
 	// the candidate count.
 	AlwaysCheck = math.MaxInt
 
-	listPageSize     = 100
-	maxResponseBytes = 8 << 20
+	listPageSize = 100
 )
 
 // Error codes the authz host answers with, for errors.Is on an *Error.
@@ -142,7 +160,19 @@ type CheckOptions struct {
 	// Scopes the token must have been granted as well; the answer is a deny
 	// without any one of them.
 	Scopes []string
+	// Approval, when set (even to the zero Context), makes the check an
+	// action check (pontive-spec 51 §6.3): the server is about to act, so
+	// Pontive may spend an approval or ask a person for one. It is checked by
+	// token. Leave it nil for a check that only decides what to show: such a
+	// check never makes or spends an approval. Check only; a batch is never
+	// an action check.
+	Approval *approval.Context
 }
+
+// ApprovalRequiredError is what a check answers while a person's approval is
+// needed, or after one was denied or expired (pontive-spec 51 §7). It is the
+// approval package's RequiredError.
+type ApprovalRequiredError = approval.RequiredError
 
 // ListParams select a listing.
 type ListParams struct {
@@ -180,6 +210,11 @@ type AccessibleResource struct {
 	// ViaDescendant: listed only because something below it is reachable. It
 	// grants nothing itself.
 	ViaDescendant bool `json:"via_descendant,omitempty"`
+	// ApprovalRequired: the principal holds the listed permission here, but
+	// a rule requires a person's approval before it acts (pontive-spec 51
+	// §7.1). A listing never asks for one: leave the row out, or make an
+	// action check (CheckOptions.Approval) for it.
+	ApprovalRequired bool `json:"approval_required,omitempty"`
 	// CreatedAt and UpdatedAt are RFC 3339 timestamps, as the server sends them.
 	CreatedAt string `json:"created_at,omitempty"`
 	UpdatedAt string `json:"updated_at,omitempty"`
@@ -221,23 +256,13 @@ type Config struct {
 
 // Client checks permissions for verified principals. Safe for concurrent use.
 type Client struct {
-	base   string
-	tokens *mgmt.TokenSource
-	client *http.Client
+	api *authzen.Client
 }
 
 // AuthzURLFor is the authz host for a management API origin
 // (api-route-review D11): https://api.us.pontive.com/v1 →
 // https://authz.us.pontive.com.
-func AuthzURLFor(managementURL string) string {
-	base := mgmt.Base(managementURL)
-	u, ok := urlx.ParseAbsolute(base)
-	if !ok || !strings.HasPrefix(strings.ToLower(u.Hostname()), "api.") {
-		return base
-	}
-	u.Host = "authz." + u.Host[len("api."):]
-	return urlx.TrimSlash(urlx.Origin(u) + u.EscapedPath())
-}
+func AuthzURLFor(managementURL string) string { return authzen.URLFor(managementURL) }
 
 // New returns an authorization client.
 func New(cfg Config) (*Client, error) {
@@ -262,87 +287,29 @@ func New(cfg Config) (*Client, error) {
 	if cfg.AuthzURL != "" {
 		authzURL = urlx.TrimSlash(cfg.AuthzURL)
 	}
-	return &Client{
-		base:   authzURL + "/access/v1",
-		tokens: mgmt.NewTokenSource(cfg.Credential, cfg.ManagementURL, urlx.TrimSlash(cfg.Issuer), client, logger),
-		client: client,
-	}, nil
+	return &Client{api: authzen.New(authzURL, cfg.ManagementURL, cfg.Issuer, cfg.Credential, client, logger)}, nil
 }
 
-// request POSTs a JSON body: every AuthZEN call is a POST, so a token never
-// goes in a URL, where proxies and access logs keep it.
+// request POSTs a JSON body; a refusal is an *Error.
 func (c *Client) request(ctx context.Context, path string, body, out any) error {
-	token, err := c.tokens.Token(ctx)
-	if err != nil {
-		return err
+	err := c.api.Post(ctx, path, body, out)
+	var refused *authzen.Refusal
+	if errors.As(err, &refused) {
+		return &Error{Status: refused.Status, Code: refused.Code, Message: refused.Message}
 	}
-	b, err := json.Marshal(body)
-	if err != nil {
-		return err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.base+path, bytes.NewReader(b))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("User-Agent", pontive.UserAgent)
-	res, err := c.client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = res.Body.Close() }()
-	raw, err := io.ReadAll(io.LimitReader(res.Body, maxResponseBytes))
-	if err != nil {
-		return err
-	}
-	if res.StatusCode < 200 || res.StatusCode > 299 {
-		code, message := refusal(raw)
-		if message == "" {
-			message = fmt.Sprintf("authorization request failed: %d", res.StatusCode)
-		}
-		return &Error{Status: res.StatusCode, Code: code, Message: message}
-	}
-	return json.Unmarshal(raw, out)
-}
-
-// refusal reads a refusal's code and message. The authz host answers
-// {error: {code, message}}; an OAuth-style {error, error_description} and a
-// flat {code, message} are read too.
-func refusal(raw []byte) (code, message string) {
-	var body map[string]any
-	if json.Unmarshal(raw, &body) != nil {
-		return "", ""
-	}
-	str := func(m map[string]any, k string) string { s, _ := m[k].(string); return s }
-	if e, ok := body["error"].(map[string]any); ok {
-		return str(e, "code"), str(e, "message")
-	}
-	code = str(body, "error")
-	if code == "" {
-		code = str(body, "code")
-	}
-	message = str(body, "error_description")
-	if message == "" {
-		message = str(body, "message")
-	}
-	return code, message
-}
-
-type subject struct {
-	Type string `json:"type"`
-	ID   string `json:"id"`
+	return err
 }
 
 // subjectOf is the AuthZEN subject: the token for a delegated principal,
-// which Pontive evaluates as the (user, agent) pair; the principal by its
-// kind and id otherwise.
-func subjectOf(p *resourceserver.Principal) subject {
-	if p.IsDelegated {
-		return subject{Type: "token", ID: p.Token}
+// which Pontive evaluates as the (user, agent) pair, and for an action check,
+// from which Pontive tells which caller it is (pontive-spec 51 §5.1: a third-
+// party client's call is told from the user's own only by its token); the
+// principal by its kind and id otherwise.
+func subjectOf(p *resourceserver.Principal, action bool) authzen.Subject {
+	if p.IsDelegated || (action && p.Token != "") {
+		return authzen.TokenSubject(p.Token)
 	}
-	return subject{Type: string(p.Kind), ID: p.Sub}
+	return authzen.Subject{Type: string(p.Kind), ID: p.Sub}
 }
 
 func evaluationOf(item CheckItem) map[string]any {
@@ -352,20 +319,11 @@ func evaluationOf(item CheckItem) map[string]any {
 	}
 }
 
-type decision struct {
-	Decision bool `json:"decision"`
-	Context  struct {
-		Principal *struct {
-			Scope string `json:"scope"`
-		} `json:"principal"`
-	} `json:"context"`
-}
-
 // grantedScopes are the scopes an answer is held to: for a check by token,
 // those of the principal Pontive verified and echoed (the verified token's own
 // when the answer echoes none); otherwise the verified token's.
-func grantedScopes(p *resourceserver.Principal, d decision) []string {
-	if p.IsDelegated && d.Context.Principal != nil {
+func grantedScopes(p *resourceserver.Principal, byToken bool, d *authzen.Decision) []string {
+	if byToken && d.Context.Principal != nil {
 		return strings.Fields(d.Context.Principal.Scope)
 	}
 	return p.Scopes
@@ -380,38 +338,80 @@ func hasScopes(granted, required []string) bool {
 	return true
 }
 
-func scopesOf(opts []CheckOptions) []string {
+func firstOptions(opts []CheckOptions) CheckOptions {
 	if len(opts) == 0 {
-		return nil
+		return CheckOptions{}
 	}
-	return opts[0].Scopes
+	return opts[0]
+}
+
+// answer is a decision held to the scope conjunct: allowed, an
+// *ApprovalRequiredError, or neither. A caller without the API's scopes is
+// denied outright: nobody is asked to approve what it could not do anyway.
+func answer(p *resourceserver.Principal, byToken bool, d *authzen.Decision, item CheckItem, scopes []string) (bool, error) {
+	if !hasScopes(grantedScopes(p, byToken, d), scopes) {
+		return false, nil
+	}
+	if d.Decision {
+		return true, nil
+	}
+	if e := d.Approval(item.Permission, item.Resource.Type, item.Resource.ID, ""); e != nil {
+		return false, e
+	}
+	return false, nil
 }
 
 // Check reports whether the principal holds permission on resource.
+//
+// When a rule requires a person's approval for the call (pontive-spec 51), it
+// answers false and an *ApprovalRequiredError carrying the approval request:
+// errors.As it, send the approval URL to the caller (its WriteResponse does,
+// for an HTTP API), and retry once the person approved. Pass
+// CheckOptions.Approval when the server is about to act: only such an action
+// check makes or spends an approval; any other check only reports it.
 func (c *Client) Check(ctx context.Context, p *resourceserver.Principal, permission string, resource Resource, opts ...CheckOptions) (bool, error) {
-	body := evaluationOf(CheckItem{Permission: permission, Resource: resource})
-	body["subject"] = subjectOf(p)
-	var d decision
+	o := firstOptions(opts)
+	item := CheckItem{Permission: permission, Resource: resource}
+	action := o.Approval != nil
+	byToken := p.IsDelegated || (action && p.Token != "")
+	body := evaluationOf(item)
+	body["subject"] = subjectOf(p, action)
+	if action {
+		body["context"] = authzen.ActionContext(*o.Approval, "")
+	}
+	var d authzen.Decision
 	if err := c.request(ctx, "/evaluation", body, &d); err != nil {
 		return false, err
 	}
-	return d.Decision && hasScopes(grantedScopes(p, d), scopesOf(opts)), nil
+	return answer(p, byToken, &d, item, o.Scopes)
+}
+
+// Decision is one item's answer in a batch.
+type Decision struct {
+	// Allowed is the item's answer.
+	Allowed bool
+	// Err is an *ApprovalRequiredError when the item would be allowed but for
+	// a person's approval (its Request is the binding's live request, when
+	// there is one); nil otherwise. A batch never makes or spends a request.
+	Err error
 }
 
 // CheckBatch answers every item, in order. It sends 100 evaluations per
-// request; each item counts as one check.
-func (c *Client) CheckBatch(ctx context.Context, p *resourceserver.Principal, items []CheckItem, opts ...CheckOptions) ([]bool, error) {
-	out := make([]bool, 0, len(items))
+// request; each item counts as one check. An item that needs approval is not
+// allowed, and its Err is an *ApprovalRequiredError.
+func (c *Client) CheckBatch(ctx context.Context, p *resourceserver.Principal, items []CheckItem, opts ...CheckOptions) ([]Decision, error) {
+	scopes := firstOptions(opts).Scopes
+	out := make([]Decision, 0, len(items))
 	for chunk := range slices.Chunk(items, MaxBatchItems) {
 		evals := make([]map[string]any, len(chunk))
 		for i, item := range chunk {
 			evals[i] = evaluationOf(item)
 		}
 		var res struct {
-			Evaluations []decision `json:"evaluations"`
+			Evaluations []authzen.Decision `json:"evaluations"`
 		}
 		err := c.request(ctx, "/evaluations", map[string]any{
-			"subject":     subjectOf(p),
+			"subject":     subjectOf(p, false),
 			"evaluations": evals,
 			"options":     map[string]string{"evaluations_semantic": "execute_all"},
 		}, &res)
@@ -421,8 +421,9 @@ func (c *Client) CheckBatch(ctx context.Context, p *resourceserver.Principal, it
 		if len(res.Evaluations) != len(chunk) {
 			return nil, &Error{Status: http.StatusBadGateway, Message: fmt.Sprintf("evaluations answered %d of %d items", len(res.Evaluations), len(chunk))}
 		}
-		for _, d := range res.Evaluations {
-			out = append(out, d.Decision && hasScopes(grantedScopes(p, d), scopesOf(opts)))
+		for i := range res.Evaluations {
+			ok, err := answer(p, p.IsDelegated, &res.Evaluations[i], chunk[i], scopes)
+			out = append(out, Decision{Allowed: ok, Err: err})
 		}
 	}
 	return out, nil
@@ -440,12 +441,12 @@ func (c *Client) ListAccessible(ctx context.Context, p *resourceserver.Principal
 		return nil, &Error{Status: http.StatusBadRequest, Code: "delegated_permission_required", Message: "a delegated listing needs a permission"}
 	}
 	// Without the API's scopes the token reaches nothing here: ask nothing.
-	if !hasScopes(p.Scopes, scopesOf(opts)) {
+	if !hasScopes(p.Scopes, firstOptions(opts).Scopes) {
 		return &Page{Data: []AccessibleResource{}, Total: -1}, nil
 	}
 
 	body := map[string]any{
-		"subject":  subjectOf(p),
+		"subject":  subjectOf(p, false),
 		"resource": map[string]string{"type": params.ResourceType},
 	}
 	if params.Permission != "" {
@@ -467,9 +468,10 @@ func (c *Client) ListAccessible(ctx context.Context, p *resourceserver.Principal
 
 	var res struct {
 		Results []struct {
-			Type       string          `json:"type"`
-			ID         string          `json:"id"`
-			Properties json.RawMessage `json:"properties"`
+			Type             string          `json:"type"`
+			ID               string          `json:"id"`
+			Properties       json.RawMessage `json:"properties"`
+			ApprovalRequired bool            `json:"approval_required"`
 		} `json:"results"`
 		Page *struct {
 			NextToken string `json:"next_token"`
@@ -491,6 +493,7 @@ func (c *Client) ListAccessible(ctx context.Context, p *resourceserver.Principal
 		}
 		item.ID = r.ID
 		item.ResourceType = r.Type
+		item.ApprovalRequired = item.ApprovalRequired || r.ApprovalRequired
 		if item.ResourceType == "" {
 			item.ResourceType = params.ResourceType
 		}
@@ -524,6 +527,12 @@ type FilterOptions struct {
 	// FilterAccessible gives up with a *ListingTooLargeError.
 	// DefaultMaxListed when zero.
 	MaxListed int
+	// FailOnApprovalRequired: when an item would be kept but for a person's
+	// approval (pontive-spec 51 §7.1), return its *ApprovalRequiredError
+	// instead of leaving the item out, which is the default. Filtering never
+	// makes or spends an approval; an action check (Check with
+	// CheckOptions.Approval) asks for one.
+	FailOnApprovalRequired bool
 }
 
 // FilterAccessible keeps the items the principal may access, in their order:
@@ -536,6 +545,9 @@ type FilterOptions struct {
 // principal's reach is listed with ListAccessible and the items filtered
 // locally. A delegated principal is evaluated as the pair, by token, either
 // way.
+//
+// An item a rule requires approval for is left out, or with
+// FailOnApprovalRequired is an *ApprovalRequiredError.
 func FilterAccessible[T any](ctx context.Context, c *Client, p *resourceserver.Principal, items []T, idOf func(T) string, opts FilterOptions) ([]T, error) {
 	if opts.ResourceType == "" {
 		return nil, errors.New("authz: FilterAccessible needs a ResourceType")
@@ -567,6 +579,7 @@ func FilterAccessible[T any](ctx context.Context, c *Client, p *resourceserver.P
 	}
 
 	allowed := map[string]bool{}
+	gated := map[string]error{}
 	if len(ids) <= threshold {
 		checks := make([]CheckItem, len(ids))
 		for i, id := range ids {
@@ -576,9 +589,12 @@ func FilterAccessible[T any](ctx context.Context, c *Client, p *resourceserver.P
 		if err != nil {
 			return nil, err
 		}
-		for i, ok := range answers {
-			if ok {
+		for i, a := range answers {
+			switch {
+			case a.Allowed:
 				allowed[ids[i]] = true
+			case a.Err != nil:
+				gated[ids[i]] = a.Err
 			}
 		}
 	} else {
@@ -602,9 +618,16 @@ func FilterAccessible[T any](ctx context.Context, c *Client, p *resourceserver.P
 				return nil, &ListingTooLargeError{ResourceType: opts.ResourceType, MaxListed: maxListed}
 			}
 			for _, r := range page.Data {
+				switch {
 				// An ancestor listed only because something below it is
 				// reachable grants nothing.
-				if !r.ViaDescendant {
+				case r.ViaDescendant:
+				case r.ApprovalRequired:
+					gated[r.ID] = &ApprovalRequiredError{
+						Reason: approval.ReasonRequired, Action: opts.Permission,
+						ResourceType: r.ResourceType, ResourceID: r.ID,
+					}
+				default:
 					allowed[r.ID] = true
 				}
 			}
@@ -617,7 +640,14 @@ func FilterAccessible[T any](ctx context.Context, c *Client, p *resourceserver.P
 
 	out := make([]T, 0, len(items))
 	for _, item := range items {
-		if id := idOf(item); id != "" && allowed[id] {
+		id := idOf(item)
+		if id == "" {
+			continue
+		}
+		if err := gated[id]; err != nil && opts.FailOnApprovalRequired {
+			return nil, err
+		}
+		if allowed[id] {
 			out = append(out, item)
 		}
 	}

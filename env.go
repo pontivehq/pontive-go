@@ -6,7 +6,8 @@ package pontive
 //
 // serverauth.New reads the first four; management.New reads PONTIVE_SECRET_KEY,
 // PONTIVE_ISSUER and PONTIVE_INSTANCE_ID, and also PONTIVE_MANAGEMENT_URL and
-// PONTIVE_REGION.
+// PONTIVE_REGION; resourceserver.New reads PONTIVE_SECRET_KEY for approval
+// checks when Config.Approvals sets no credential.
 const (
 	// EnvIssuer holds the instance's issuer, its auth domain origin.
 	EnvIssuer = "PONTIVE_ISSUER"

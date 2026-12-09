@@ -35,6 +35,8 @@ type Discovery struct {
 	JWKSURI               string `json:"jwks_uri"`
 	UserinfoEndpoint      string `json:"userinfo_endpoint"`
 	EndSessionEndpoint    string `json:"end_session_endpoint"`
+	// BackchannelAuthenticationEndpoint is CIBA's (/oauth2/bc-authorize).
+	BackchannelAuthenticationEndpoint string `json:"backchannel_authentication_endpoint"`
 }
 
 // TokenResponse is a token endpoint's success.
@@ -188,10 +190,24 @@ func (p *Provider) Token(ctx context.Context, clientID, clientSecret string, for
 	if err != nil {
 		return nil, err
 	}
-	form.Set("client_id", clientID)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, d.TokenEndpoint, strings.NewReader(form.Encode()))
-	if err != nil {
+	var tr TokenResponse
+	if err := p.PostForm(ctx, d.TokenEndpoint, clientID, clientSecret, form, &tr); err != nil {
 		return nil, err
+	}
+	if tr.AccessToken == "" {
+		return nil, errors.New("token endpoint answered without an access_token")
+	}
+	return &tr, nil
+}
+
+// PostForm POSTs an OAuth form to one of the issuer's endpoints, as Token
+// does, and decodes a 2xx JSON answer into out (nil ignores the body). A
+// refusal is a *TokenEndpointError with its OAuth error code.
+func (p *Provider) PostForm(ctx context.Context, uri, clientID, clientSecret string, form url.Values, out any) error {
+	form.Set("client_id", clientID)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, uri, strings.NewReader(form.Encode()))
+	if err != nil {
+		return err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
@@ -201,12 +217,12 @@ func (p *Provider) Token(ctx context.Context, clientID, clientSecret string, for
 	}
 	res, err := p.client.Do(req)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer func() { _ = res.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(res.Body, maxResponseBytes))
 	if err != nil {
-		return nil, err
+		return err
 	}
 	if res.StatusCode < 200 || res.StatusCode > 299 {
 		e := &TokenEndpointError{Status: res.StatusCode, Code: "unknown_error"}
@@ -220,16 +236,15 @@ func (p *Provider) Token(ctx context.Context, clientID, clientSecret string, for
 			}
 			e.Description = oauth.ErrorDescription
 		}
-		return nil, e
+		return e
 	}
-	var tr TokenResponse
-	if err := json.Unmarshal(body, &tr); err != nil {
-		return nil, fmt.Errorf("token endpoint answered something other than JSON: %w", err)
+	if out == nil || len(strings.TrimSpace(string(body))) == 0 {
+		return nil
 	}
-	if tr.AccessToken == "" {
-		return nil, errors.New("token endpoint answered without an access_token")
+	if err := json.Unmarshal(body, out); err != nil {
+		return fmt.Errorf("%s answered something other than JSON: %w", uri, err)
 	}
-	return &tr, nil
+	return nil
 }
 
 // UserInfo returns the user's profile claims (OIDC Core §5.3), or nil when the

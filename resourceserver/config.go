@@ -1,6 +1,8 @@
 package resourceserver
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -69,9 +71,60 @@ type Config struct {
 	// ToolCallBodyLimit bounds the request body RequireToolScopes reads.
 	// DefaultToolCallBodyLimit when zero.
 	ToolCallBodyLimit int64
+	// Approvals is how the server asks Pontive about a call a rule requires
+	// a person's approval for (pontive-spec 51 §10). Nil reads the secret key
+	// from PONTIVE_SECRET_KEY; without any credential a gated call is refused
+	// approval_unavailable, never let through.
+	Approvals *Approvals
 
 	// now is the clock, for tests.
 	now func() time.Time
+}
+
+// Approvals configures approval checks (pontive-spec 51 §10). A token's
+// approval_permissions and approval_scopes claims name what a rule gates for
+// its caller; only a call to one of those makes a network call, one action
+// check by token on the authz host.
+type Approvals struct {
+	// Credential holds sys:authz:check in the instance: the instance's secret
+	// key (pontive.SecretKey), a function returning a token, or a service
+	// account's client credentials (exchanged at the first issuer). Default:
+	// PONTIVE_SECRET_KEY.
+	Credential pontive.Credential
+	// ManagementURL is the management API's origin in the instance's region,
+	// such as https://api.us.pontive.com; the authz host is derived from it.
+	// Default: MetadataFetch.ManagementURL, else from the region the secret
+	// key or the issuer names.
+	ManagementURL string
+	// AuthzURL is the authz host. Default: ManagementURL's api. label
+	// replaced by authz. (https://authz.us.pontive.com).
+	AuthzURL string
+	// APIID is the API's id (api_…), the resource a tool gate's check names.
+	// Default: MetadataFetch.APIID. Without one, a gated tool call is refused
+	// approval_unavailable.
+	APIID string
+	// ToolSummaries write, per tool name, the summary the approver is shown
+	// for a gated call (1 to 200 characters). A tool without one is
+	// summarized "Call {tool title}".
+	ToolSummaries map[string]ToolSummary
+	// ToolDetails, when set, chooses what a gated tool call's digest covers;
+	// it returns the JSON to digest. Default: the call's arguments, which is
+	// what every Pontive SDK digests.
+	ToolDetails func(ctx context.Context, call ToolCall) (json.RawMessage, error)
+}
+
+// ToolSummary writes the summary the approver is shown for a call:
+// "Write src/app.ts (2.1 KB)". It returns "" for the default.
+type ToolSummary func(ctx context.Context, call ToolCall) string
+
+// ToolCall is an MCP tools/call, as a tool gate sees it.
+type ToolCall struct {
+	// Name is the tool's name.
+	Name string
+	// Title is the tool's title from the scopes that list it, else its name.
+	Title string
+	// Arguments are the call's arguments as sent; {} when it sent none.
+	Arguments json.RawMessage
 }
 
 // UnlistedTools says what to do with an MCP tool no scope lists.
@@ -145,7 +198,10 @@ type BearerOptions struct {
 	Scopes []string
 	// Roles must all be held; a miss is 403 insufficient_permission.
 	Roles []string
-	// Permissions must all be held; a miss is 403 insufficient_permission.
+	// Permissions must all be held; a miss is 403 insufficient_permission. A
+	// permission the token lists in approval_permissions is checked with
+	// Pontive (an action check): allowed once a person approved, else 403
+	// approval_required with the approval URL (pontive-spec 51 §10.1).
 	Permissions []string
 }
 

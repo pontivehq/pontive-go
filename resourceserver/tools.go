@@ -11,37 +11,47 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+
+	"github.com/pontivehq/pontive-go/approval"
 )
 
 // Per-tool scopes for MCP servers (pontive-spec 44 §12): a token holding any
 // scope whose tools list a tool may call it.
 
-// toolMapOf maps each tool to every scope whose Tools list it.
-func toolMapOf(scopes []Scope) map[string][]string {
-	m := map[string][]string{}
+// toolMap maps each tool to every scope whose Tools list it, and to its title.
+type toolMap struct {
+	scopes map[string][]string
+	titles map[string]string
+}
+
+func toolMapOf(scopes []Scope) toolMap {
+	m := toolMap{scopes: map[string][]string{}, titles: map[string]string{}}
 	for _, s := range scopes {
 		for _, t := range s.Tools {
 			if t.Name == "" {
 				continue
 			}
-			if !slices.Contains(m[t.Name], s.Key) {
-				m[t.Name] = append(m[t.Name], s.Key)
+			if !slices.Contains(m.scopes[t.Name], s.Key) {
+				m.scopes[t.Name] = append(m.scopes[t.Name], s.Key)
+			}
+			if t.Title != "" && m.titles[t.Name] == "" {
+				m.titles[t.Name] = t.Title
 			}
 		}
 	}
 	return m
 }
 
-func (rs *ResourceServer) fetchToolMap(ctx context.Context) (map[string][]string, error) {
+func (rs *ResourceServer) fetchToolMap(ctx context.Context) (toolMap, error) {
 	var api struct {
 		Identifier string  `json:"identifier"`
 		Scopes     []Scope `json:"scopes"`
 	}
 	if err := rs.managementGet(ctx, "/v1/apis/"+url.PathEscape(rs.cfg.MetadataFetch.APIID), &api); err != nil {
-		return nil, fmt.Errorf("api fetch failed: %w", err)
+		return toolMap{}, fmt.Errorf("api fetch failed: %w", err)
 	}
 	if api.Identifier != rs.resource {
-		return nil, fmt.Errorf("api %s is %s, but this server accepts tokens for %s", rs.cfg.MetadataFetch.APIID, api.Identifier, rs.resource)
+		return toolMap{}, fmt.Errorf("api %s is %s, but this server accepts tokens for %s", rs.cfg.MetadataFetch.APIID, api.Identifier, rs.resource)
 	}
 	return toolMapOf(api.Scopes), nil
 }
@@ -50,20 +60,39 @@ func (rs *ResourceServer) fetchToolMap(ctx context.Context) (map[string][]string
 // scopes, else from the API in Pontive when MetadataFetch is set. Empty for a
 // tool no scope lists.
 func (rs *ResourceServer) ScopesForTool(ctx context.Context, name string) ([]string, error) {
-	m := rs.configuredTools
-	if rs.fetchedTools != nil {
-		var err error
-		if m, err = rs.fetchedTools.Get(ctx); err != nil {
-			return nil, err
-		}
+	m, err := rs.toolMap(ctx)
+	if err != nil {
+		return nil, err
 	}
-	return slices.Clone(m[name]), nil
+	return slices.Clone(m.scopes[name]), nil
+}
+
+func (rs *ResourceServer) toolMap(ctx context.Context) (toolMap, error) {
+	if rs.fetchedTools != nil {
+		return rs.fetchedTools.Get(ctx)
+	}
+	return rs.configuredTools, nil
+}
+
+// toolTitle is the tool's title from the scopes that list it, else its name.
+func (rs *ResourceServer) toolTitle(ctx context.Context, name string) string {
+	if m, err := rs.toolMap(ctx); err == nil && m.titles[name] != "" {
+		return m.titles[name]
+	}
+	return name
 }
 
 // AuthorizeTool refuses a principal that holds none of the scopes listing the
 // tool: a *BearerError 403 insufficient_scope naming every scope that lists
 // it, any one of which would do. A tool no scope lists follows UnlistedTools.
-func (rs *ResourceServer) AuthorizeTool(ctx context.Context, p *Principal, name string) error {
+//
+// When a scope the principal holds for the tool is in its approval_scopes
+// (pontive-spec 51 §10.2), the call needs a person's approval: AuthorizeTool
+// makes one action check by token, with the digest of arguments and the
+// tool's summary, and answers an *approval.RequiredError until the person
+// approved. arguments are the call's arguments as sent ({} for none); nil
+// sends no digest, for a caller that does not know them.
+func (rs *ResourceServer) AuthorizeTool(ctx context.Context, p *Principal, name string, arguments json.RawMessage) error {
 	scopes, err := rs.ScopesForTool(ctx, name)
 	if err != nil {
 		return err
@@ -91,10 +120,14 @@ func (rs *ResourceServer) AuthorizeTool(ctx context.Context, p *Principal, name 
 			Description:     fmt.Sprintf("no scope of this API lists the tool %q", name),
 		}
 	}
+	var held []string
 	for _, s := range scopes {
 		if p.HasScope(s) {
-			return nil
+			held = append(held, s)
 		}
+	}
+	if len(held) > 0 {
+		return rs.gateTool(ctx, p, name, held, arguments)
 	}
 	return rs.insufficientScope(scopes, fmt.Sprintf("the token holds none of the scopes that list the tool %q: %s", name, strings.Join(scopes, ", ")))
 }
@@ -103,17 +136,27 @@ func (rs *ResourceServer) AuthorizeTool(ctx context.Context, p *Principal, name 
 // message or batch, as an MCP client posts it; any other message passes, and
 // so does a body that is not JSON (the MCP server refuses it itself). It
 // returns the first refusal. Run it on the body before the MCP transport sees
-// it, so the refusal is an HTTP 403 the client can step up from.
+// it, so a scope refusal is an HTTP 403 the client can step up from.
 func (rs *ResourceServer) AuthorizeToolCalls(ctx context.Context, p *Principal, body []byte) error {
+	_, _, err := rs.authorizeToolCalls(ctx, p, body)
+	return err
+}
+
+// authorizeToolCalls is AuthorizeToolCalls, also returning the refused
+// message's id and whether the body was a batch.
+func (rs *ResourceServer) authorizeToolCalls(ctx context.Context, p *Principal, body []byte) (json.RawMessage, bool, error) {
 	type message struct {
-		Method string `json:"method"`
+		ID     json.RawMessage `json:"id"`
+		Method string          `json:"method"`
 		Params struct {
-			Name any `json:"name"`
+			Name      any             `json:"name"`
+			Arguments json.RawMessage `json:"arguments"`
 		} `json:"params"`
 	}
 	var batch []json.RawMessage
 	trimmed := bytes.TrimSpace(body)
-	if len(trimmed) > 0 && trimmed[0] == '[' {
+	isBatch := len(trimmed) > 0 && trimmed[0] == '['
+	if isBatch {
 		// Not a batch the MCP server could read either: it refuses it itself.
 		_ = json.Unmarshal(trimmed, &batch)
 	} else {
@@ -129,17 +172,27 @@ func (rs *ResourceServer) AuthorizeToolCalls(ctx context.Context, p *Principal, 
 		if m.Method != "tools/call" || !ok {
 			continue
 		}
-		if err := rs.AuthorizeTool(ctx, p, name); err != nil {
-			return err
+		args := m.Params.Arguments
+		if len(args) == 0 || string(args) == "null" {
+			args = json.RawMessage("{}")
+		}
+		if err := rs.AuthorizeTool(ctx, p, name, args); err != nil {
+			return m.ID, isBatch, err
 		}
 	}
-	return nil
+	return nil, isBatch, nil
 }
 
 // RequireToolScopes is middleware that holds every tools/call in the request
 // body to the scopes listing the tool (AuthorizeToolCalls). It reads the body
 // (up to ToolCallBodyLimit) and hands next an identical one. Mount it after
-// RequireBearer, whose principal it reads:
+// RequireBearer, whose principal it reads.
+//
+// A call to a tool that needs a person's approval (approval_scopes) is
+// answered here, without reaching next, with an MCP tool error result whose
+// text names the approval URL (pontive-spec 51 §7.2); the agent calls the
+// tool again once the person approved, and that call goes through. In a
+// batch it is a 403 with the approval in the body instead.
 //
 //	mux.Handle("POST /mcp", rs.RequireBearer()(rs.RequireToolScopes()(mcpHandler)))
 func (rs *ResourceServer) RequireToolScopes() func(http.Handler) http.Handler {
@@ -166,7 +219,12 @@ func (rs *ResourceServer) RequireToolScopes() func(http.Handler) http.Handler {
 				return
 			}
 			r.Body = io.NopCloser(bytes.NewReader(body))
-			if err := rs.AuthorizeToolCalls(r.Context(), p, body); err != nil {
+			if id, batch, err := rs.authorizeToolCalls(r.Context(), p, body); err != nil {
+				var ae *approval.RequiredError
+				if errors.As(err, &ae) && !batch && len(id) > 0 && string(id) != "null" {
+					writeToolError(w, id, ae)
+					return
+				}
 				rs.writeError(w, r, err)
 				return
 			}
@@ -176,13 +234,14 @@ func (rs *ResourceServer) RequireToolScopes() func(http.Handler) http.Handler {
 }
 
 // RequireTool is middleware for a route that serves one tool: it verifies the
-// bearer token (with opts), then AuthorizeTool.
+// bearer token (with opts), then AuthorizeTool. The route's arguments are not
+// known here, so a gated call's approval binds without a digest.
 func (rs *ResourceServer) RequireTool(name string, opts ...BearerOptions) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			p, err := rs.Verify(r, opts...)
 			if err == nil {
-				err = rs.AuthorizeTool(r.Context(), p, name)
+				err = rs.AuthorizeTool(r.Context(), p, name, nil)
 			}
 			if err != nil {
 				rs.writeError(w, r, err)

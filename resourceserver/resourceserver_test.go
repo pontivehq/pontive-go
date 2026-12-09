@@ -667,17 +667,17 @@ func TestToolScopes(t *testing.T) {
 	}
 
 	writer := mustVerify(t, rs, is.AccessToken(resource, testissuer.Claims{"scope": "files:write"}))
-	if err := rs.AuthorizeTool(ctx, writer, "read_file"); err != nil {
+	if err := rs.AuthorizeTool(ctx, writer, "read_file", nil); err != nil {
 		t.Fatalf("any one scope: %v", err)
 	}
-	err := rs.AuthorizeTool(ctx, writer, "list_files")
+	err := rs.AuthorizeTool(ctx, writer, "list_files", nil)
 	var be *BearerError
 	if !errors.As(err, &be) || be.Status != 403 || !strings.Contains(be.WWWAuthenticate, `scope="files:read"`) {
 		t.Fatalf("none held: %v", err)
 	}
 
 	for range 2 {
-		err = rs.AuthorizeTool(ctx, writer, "new_tool")
+		err = rs.AuthorizeTool(ctx, writer, "new_tool", nil)
 		if !errors.As(err, &be) || be.Status != 403 || strings.Contains(be.WWWAuthenticate, "scope=") {
 			t.Fatalf("unlisted: %v", err)
 		}
@@ -687,7 +687,7 @@ func TestToolScopes(t *testing.T) {
 	}
 
 	allow, _ := newRS(t, is, func(c *Config) { c.Scopes = toolScopes; c.UnlistedTools = UnlistedToolsAllow })
-	if err := allow.AuthorizeTool(ctx, writer, "new_tool"); err != nil {
+	if err := allow.AuthorizeTool(ctx, writer, "new_tool", nil); err != nil {
 		t.Fatal(err)
 	}
 

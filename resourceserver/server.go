@@ -49,15 +49,18 @@ type ResourceServer struct {
 	location         *location
 	providers        map[string]*oidc.Provider
 	configuredScopes []string
-	configuredTools  map[string][]string
+	configuredTools  toolMap
 
 	tokens        *mgmt.TokenSource
 	fetchedMeta   *cached[*ProtectedResourceMetadata]
-	fetchedTools  *cached[map[string][]string]
+	fetchedTools  *cached[toolMap]
 	asMetadata    *cached[[]byte]
 	warnedScopes  sync.Map
 	warnedTools   sync.Map
 	managementAPI string
+
+	approvals       approvals
+	warnedApprovals sync.Map
 }
 
 type location struct {
@@ -143,11 +146,14 @@ func New(cfg Config) (*ResourceServer, error) {
 		rs.managementAPI = mgmt.Base(f.ManagementURL)
 		rs.tokens = mgmt.NewTokenSource(f.Credential, f.ManagementURL, issuers[0], rs.client, rs.logger)
 		rs.fetchedMeta = newCached(metadataTTL, "resource metadata", rs.logger, rs.now, rs.fetchMetadata)
-		if len(rs.configuredTools) == 0 {
+		if len(rs.configuredTools.scopes) == 0 {
 			rs.fetchedTools = newCached(metadataTTL, "api scopes", rs.logger, rs.now, rs.fetchToolMap)
 		}
 	}
 	rs.asMetadata = newCached(asMetadataTTL, "authorization server metadata", rs.logger, rs.now, rs.fetchASMetadata)
+	if err := rs.newApprovals(cfg); err != nil {
+		return nil, err
+	}
 	return rs, nil
 }
 
@@ -279,7 +285,9 @@ func bearerToken(r *http.Request) string {
 
 // Verify verifies the request's bearer token. It returns a *BearerError when
 // the token is missing, fails, or lacks something opts require, and
-// ErrKeysUnavailable (wrapped) when the issuer's keys cannot be fetched.
+// ErrKeysUnavailable (wrapped) when the issuer's keys cannot be fetched. A
+// required permission held only with a person's approval is checked with
+// Pontive: an *approval.RequiredError while the approval is needed.
 func (rs *ResourceServer) Verify(r *http.Request, opts ...BearerOptions) (*Principal, error) {
 	o := firstOptions(opts)
 	token := bearerToken(r)
@@ -341,8 +349,24 @@ func (rs *ResourceServer) VerifyToken(ctx context.Context, token string, opts ..
 			return nil, rs.insufficientPermission(fmt.Sprintf("the token lacks the role %q this route needs", role))
 		}
 	}
+	var gated []string
 	for _, perm := range o.Permissions {
-		if !p.HasPermission(perm) {
+		switch {
+		case p.HasPermission(perm):
+		case p.NeedsApproval(perm):
+			gated = append(gated, perm)
+		default:
+			return nil, rs.insufficientPermission(fmt.Sprintf("the token lacks the permission %q this route needs", perm))
+		}
+	}
+	// Only once everything else is held: an action check may spend an
+	// approval, which a refusal after it would waste.
+	for _, perm := range gated {
+		ok, err := rs.HasPermission(ctx, p, perm)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
 			return nil, rs.insufficientPermission(fmt.Sprintf("the token lacks the permission %q this route needs", perm))
 		}
 	}
@@ -363,8 +387,11 @@ func principalOf(token string, claims map[string]any) (*Principal, error) {
 		Roles:       stringArray(claims["roles"]),
 		Permissions: stringArray(claims["permissions"]),
 		Scopes:      []string{},
-		Token:       token,
-		Claims:      claims,
+
+		ApprovalPermissions: stringList(claims["approval_permissions"]),
+		ApprovalScopes:      stringList(claims["approval_scopes"]),
+		Token:               token,
+		Claims:              claims,
 	}
 	if s, ok := claims["client_id"].(string); ok {
 		p.ClientID = s
@@ -412,6 +439,14 @@ func stringArray(v any) []string {
 		}
 	}
 	return out
+}
+
+// stringList is a string array, or a space-separated string as scope is.
+func stringList(v any) []string {
+	if s, ok := v.(string); ok {
+		return strings.Fields(s)
+	}
+	return stringArray(v)
 }
 
 // warnUnknownScopes logs, once per scope, a verified token's scope the

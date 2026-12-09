@@ -10,8 +10,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	pontive "github.com/pontivehq/pontive-go"
+	"github.com/pontivehq/pontive-go/approval"
 	"github.com/pontivehq/pontive-go/resourceserver"
 )
 
@@ -22,8 +24,9 @@ type authzHost struct {
 	mu       sync.Mutex
 	bodies   []map[string]any
 	auth     []string
-	allowed  map[string]bool // resource id -> decision
-	echo     string          // scope echoed for a check by token
+	allowed  map[string]bool   // resource id -> decision
+	gated    map[string]string // resource id -> approval reason
+	echo     string            // scope echoed for a check by token
 	refuse   int
 	code     string
 	listed   []map[string]any
@@ -32,12 +35,23 @@ type authzHost struct {
 }
 
 func newAuthzHost(t *testing.T) *authzHost {
-	h := &authzHost{allowed: map[string]bool{}, pageSize: 2}
+	h := &authzHost{allowed: map[string]bool{}, gated: map[string]string{}, pageSize: 2}
 	mux := http.NewServeMux()
 	decide := func(sub map[string]any, res map[string]any) map[string]any {
-		d := map[string]any{"decision": h.allowed[res["id"].(string)]}
+		id := res["id"].(string)
+		d := map[string]any{"decision": h.allowed[id]}
+		ctx := map[string]any{}
 		if sub["type"] == "token" && h.echo != "" {
-			d["context"] = map[string]any{"principal": map[string]any{"sub": "user_alice", "scope": h.echo}}
+			ctx["principal"] = map[string]any{"sub": "user_alice", "scope": h.echo}
+		}
+		if reason := h.gated[id]; reason != "" {
+			ctx["reason"] = reason
+			if reason != "approval_queue_full" {
+				ctx["approval_request"] = map[string]any{"id": "apr_" + id, "status": "pending", "url": "https://auth.acme.com/approve?approval_request=apr_" + id, "expires_at": "2026-12-09T05:10:00Z", "retry_after": 5}
+			}
+		}
+		if len(ctx) > 0 {
+			d["context"] = ctx
 		}
 		return d
 	}
@@ -212,7 +226,7 @@ func TestCheckBatchChunksBy100(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(out) != 250 || !out[0] || out[1] || !out[248] || len(h.bodies) != 3 {
+	if len(out) != 250 || !out[0].Allowed || out[1].Allowed || !out[248].Allowed || len(h.bodies) != 3 {
 		t.Fatalf("answers %d, requests %d", len(out), len(h.bodies))
 	}
 	if h.bodies[0]["options"].(map[string]any)["evaluations_semantic"] != "execute_all" {
@@ -252,6 +266,8 @@ func TestListAccessible(t *testing.T) {
 }
 
 type chunk struct{ doc, text string }
+
+func chunkDoc(c chunk) string { return c.doc }
 
 func TestFilterAccessible(t *testing.T) {
 	h := newAuthzHost(t)
@@ -333,5 +349,114 @@ func TestClientCredentialsAndConfig(t *testing.T) {
 	}
 	if h.auth[0] != "Bearer svc-token" || h.auth[1] != "Bearer svc-token" {
 		t.Fatal(h.auth)
+	}
+}
+
+func TestApprovalRequired(t *testing.T) {
+	h := newAuthzHost(t)
+	c := h.client(t)
+	ctx := context.Background()
+	h.gated["inv42"] = "approval_required"
+	inv := Resource{Type: "invoice", ID: "inv42"}
+
+	// A plain check reports the approval; it is not an action check.
+	ok, err := c.Check(ctx, agent, "invoice_pay", inv)
+	var ar *ApprovalRequiredError
+	if ok || !errors.As(err, &ar) || !errors.Is(err, approval.ErrRequired) || ar.RequestID() != "apr_inv42" ||
+		ar.URL() != "https://auth.acme.com/approve?approval_request=apr_inv42" || ar.RetryAfter() != 5*time.Second ||
+		ar.Request.ExpiresAt.IsZero() || ar.Action != "invoice_pay" || ar.ResourceType != "invoice" || ar.ResourceID != "inv42" {
+		t.Fatalf("%v %+v", err, ar)
+	}
+	if _, has := h.bodies[0]["context"]; has {
+		t.Fatalf("a plain check sent a context: %v", h.bodies[0])
+	}
+
+	// An action check sends context.approval, by token even for a principal
+	// that is not delegated (a third-party client is told apart only by it).
+	third := &resourceserver.Principal{Sub: "user_alice", Kind: resourceserver.KindUser, Token: "third-party-token"}
+	_, err = c.Check(ctx, third, "invoice_pay", inv, CheckOptions{Approval: &approval.Context{Summary: "Pay INV-0042", DetailsDigest: "sha256:ab", RequestID: "apr_0"}})
+	if !errors.Is(err, approval.ErrRequired) {
+		t.Fatal(err)
+	}
+	b := h.bodies[1]
+	sub := b["subject"].(map[string]any)
+	cx := b["context"].(map[string]any)
+	ap := cx["approval"].(map[string]any)
+	if sub["type"] != "token" || sub["id"] != "third-party-token" || ap["summary"] != "Pay INV-0042" || ap["details_digest"] != "sha256:ab" || cx["approval_request_id"] != "apr_0" {
+		t.Fatalf("action check: %v", b)
+	}
+	// The zero Context is still an action check.
+	_, _ = c.Check(ctx, third, "invoice_pay", inv, CheckOptions{Approval: &approval.Context{}})
+	if _, has := h.bodies[2]["context"].(map[string]any)["approval"]; !has {
+		t.Fatalf("empty approval: %v", h.bodies[2])
+	}
+
+	// Denied and expired are their own reasons; without the API's scopes it is a plain deny.
+	h.gated["inv42"] = "approval_denied"
+	if _, err := c.Check(ctx, agent, "invoice_pay", inv); !errors.Is(err, approval.ErrDenied) {
+		t.Fatal(err)
+	}
+	if ok, err := c.Check(ctx, user, "invoice_pay", inv, CheckOptions{Scopes: []string{"invoices:write"}}); ok || err != nil {
+		t.Fatalf("without the scope: %v %v", ok, err)
+	}
+
+	// A batch answers per item, never failing the whole.
+	h.gated["inv42"] = "approval_required"
+	h.gated["inv43"] = "approval_queue_full"
+	h.allowed["inv44"] = true
+	answers, err := c.CheckBatch(ctx, agent, []CheckItem{
+		{Permission: "invoice_pay", Resource: inv},
+		{Permission: "invoice_pay", Resource: Resource{Type: "invoice", ID: "inv43"}},
+		{Permission: "invoice_pay", Resource: Resource{Type: "invoice", ID: "inv44"}},
+		{Permission: "invoice_pay", Resource: Resource{Type: "invoice", ID: "inv45"}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if answers[0].Allowed || !errors.As(answers[0].Err, &ar) || ar.RequestID() != "apr_inv42" ||
+		!errors.Is(answers[1].Err, approval.ErrQueueFull) || !errors.As(answers[1].Err, &ar) || ar.Request != nil ||
+		!answers[2].Allowed || answers[2].Err != nil || answers[3].Allowed || answers[3].Err != nil {
+		t.Fatalf("%+v", answers)
+	}
+}
+
+func TestFilterAndListWithApprovals(t *testing.T) {
+	h := newAuthzHost(t)
+	c := h.client(t)
+	ctx := context.Background()
+	h.allowed["d1"] = true
+	h.gated["d2"] = "approval_required"
+	chunks := []chunk{{"d1", "a"}, {"d2", "b"}, {"d3", "c"}}
+	opts := FilterOptions{ResourceType: "doc", Permission: "doc:read"}
+
+	kept, err := FilterAccessible(ctx, c, agent, chunks, chunkDoc, opts)
+	if err != nil || texts(kept) != "a" {
+		t.Fatalf("left out: %v %v", texts(kept), err)
+	}
+	opts.FailOnApprovalRequired = true
+	_, err = FilterAccessible(ctx, c, agent, chunks, chunkDoc, opts)
+	var ar *ApprovalRequiredError
+	if !errors.As(err, &ar) || ar.ResourceID != "d2" || ar.RequestID() != "apr_d2" {
+		t.Fatalf("fail: %v", err)
+	}
+
+	// By listing: rows carry approval_required.
+	h.listed = []map[string]any{
+		{"type": "doc", "id": "d1", "properties": map[string]any{"name": "One"}},
+		{"type": "doc", "id": "d2", "approval_required": true},
+		{"type": "doc", "id": "d3", "properties": map[string]any{"approval_required": true}},
+	}
+	page, err := c.ListAccessible(ctx, agent, ListParams{ResourceType: "doc", Permission: "doc:read", Limit: 10})
+	if err != nil || page.Data[0].ApprovalRequired || !page.Data[1].ApprovalRequired {
+		t.Fatalf("%+v %v", page, err)
+	}
+	opts.Threshold = AlwaysList
+	opts.FailOnApprovalRequired = false
+	if kept, err := FilterAccessible(ctx, c, agent, chunks, chunkDoc, opts); err != nil || texts(kept) != "a" {
+		t.Fatalf("listing left out: %v %v", texts(kept), err)
+	}
+	opts.FailOnApprovalRequired = true
+	if _, err := FilterAccessible(ctx, c, agent, chunks, chunkDoc, opts); !errors.As(err, &ar) || ar.ResourceID != "d2" || ar.Request != nil || !errors.Is(err, approval.ErrRequired) {
+		t.Fatalf("listing fail: %v", err)
 	}
 }

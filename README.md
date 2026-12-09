@@ -19,6 +19,7 @@ Go 1.24 or later. One dependency, [`go-jose`](https://github.com/go-jose/go-jose
 | [`resourceserver`](https://pkg.go.dev/github.com/pontivehq/pontive-go/resourceserver) | APIs and MCP servers that accept Pontive access tokens: `net/http` middleware, the verified `Principal`, scope/role/permission requirements, protected resource metadata (RFC 9728), per-tool MCP scopes. |
 | [`serverauth`](https://pkg.go.dev/github.com/pontivehq/pontive-go/serverauth) | Web apps: sign-in, callback, sign-out and organization switching routes, an encrypted session cookie, safe token refresh. |
 | [`authz`](https://pkg.go.dev/github.com/pontivehq/pontive-go/authz) | Permission checks and listings for a verified principal, delegated agents included (AuthZEN). |
+| [`approval`](https://pkg.go.dev/github.com/pontivehq/pontive-go/approval) | Agent approvals: the "approval required" error, the details digest, and CIBA for agents that ask a person in advance. |
 | [`management`](https://pkg.go.dev/github.com/pontivehq/pontive-go/management) | The management API client: users, organizations, apps, roles, webhooks, billing and the rest, one method per operation. |
 
 It is the Go counterpart of [`@pontive/server`](https://www.npmjs.com/package/@pontive/server): the same options, the same `PONTIVE_*` environment variables, the same error codes and the same session cookie format.
@@ -48,7 +49,7 @@ http.ListenAndServe(":8080", rs.WellKnown(mux))
 
 Tokens are verified locally against the issuer's cached keys: `typ` `at+jwt`, `iss`, `aud`, `exp`/`nbf` with 60 seconds of leeway, and an asymmetric signature (`RS256`, `PS256` or `ES256`; never `none` or HMAC). A missing or failing token gets `401` with the `WWW-Authenticate` challenge OAuth and MCP clients follow; a valid token without a required scope gets `403 insufficient_scope`.
 
-`BearerOptions` also takes `Roles` and `Permissions` (every one must be held; a miss is `403 insufficient_permission`).
+`BearerOptions` also takes `Roles` and `Permissions` (every one must be held; a miss is `403 insufficient_permission`). A permission that needs a person's approval is checked with Pontive (see [Approvals](#approvals)).
 
 **Delegated principals.** A token an agent holds for a user (`act.sub` is `agt_…`) is `IsDelegated`: `Sub` is the user, `Actor` is the agent, and its authority is the intersection of both. Never read or write your data by `Sub` alone for one; check by token with `authz`.
 
@@ -164,13 +165,64 @@ az, err := authz.New(authz.Config{
 })
 
 ok, err := az.Check(ctx, principal, "doc:write", authz.Resource{Type: "doc", ID: docID}, authz.CheckOptions{Scopes: []string{"docs:write"}})
-answers, err := az.CheckBatch(ctx, principal, items)
+answers, err := az.CheckBatch(ctx, principal, items) // []authz.Decision{Allowed, Err}
 page, err := az.ListAccessible(ctx, principal, authz.ListParams{ResourceType: "doc", Permission: "doc:read"})
 kept, err := authz.FilterAccessible(ctx, az, principal, chunks, func(c Chunk) string { return c.DocID },
 	authz.FilterOptions{ResourceType: "doc", Permission: "doc:read"}) // permission-aware RAG
 ```
 
-A delegated principal is checked by token, as the (user, agent) pair; anything else by subject. A denial is `false`; a refused request is an `*authz.Error` (`errors.Is` with `ErrInvalidToken`, `ErrActorInvalid`, `ErrActorRefused`, `ErrDelegatedPermissionRequired`, `ErrForbidden`). The credential can also be `pontive.SecretKey(os.Getenv("PONTIVE_SECRET_KEY"))` or a `pontive.TokenFunc`.
+A delegated principal is checked by token, as the (user, agent) pair; anything else by subject (an action check, below, by token). A denial is `false`; a refused request is an `*authz.Error` (`errors.Is` with `ErrInvalidToken`, `ErrActorInvalid`, `ErrActorRefused`, `ErrDelegatedPermissionRequired`, `ErrForbidden`). The credential can also be `pontive.SecretKey(os.Getenv("PONTIVE_SECRET_KEY"))` or a `pontive.TokenFunc`.
+
+## Approvals
+
+A customer can require a person's approval before an agent or a third-party client (Claude, ChatGPT, Cursor) does something: pay an invoice, run a destructive MCP tool. The check then answers **approval required** with a link; Pontive reaches the approver, who approves on a Pontive page, and the caller's retry is allowed, once or for a short window.
+
+**Permissions.** A gated permission is in the token's `approval_permissions`, never in `permissions`, so code reading claims fails closed. `BearerOptions.Permissions` and `rs.HasPermission` make the action check for it; `authz.Check` does for a resource when you pass `CheckOptions.Approval`. Make it right before acting: it spends a ready approval.
+
+```go
+digest, _ := approval.Digest(map[string]any{"invoice": "INV-0042", "amount": 2500, "currency": "AUD"})
+ok, err := az.Check(ctx, p, "invoice_pay", authz.Resource{Type: "invoice", ID: id}, authz.CheckOptions{
+	Approval: &approval.Context{Summary: "Pay invoice INV-0042, $2,500.00 to Globex", DetailsDigest: digest},
+})
+var ar *authz.ApprovalRequiredError // = approval.RequiredError
+if errors.As(err, &ar) {
+	ar.WriteResponse(w) // 403 {"error": {"code": "approval_required", "approval_request_id", "approval_url", "retry_after"}}
+	return
+}
+```
+
+`errors.Is` tells the reason: `approval.ErrRequired`, `ErrDenied`, `ErrExpired` (a retry asks again), `ErrQueueFull`, `ErrRateLimited`, `ErrLimitReached`, `ErrUnavailable`. Only a check with `CheckOptions.Approval` makes or spends a request: a plain check, `CheckBatch` (per item, `Decision.Err`) and listings only report one, and `FilterAccessible` leaves such items out (`FailOnApprovalRequired` to get the error instead).
+
+**MCP tools.** A tool reached through a scope in the token's `approval_scopes` is gated: `RequireToolScopes` makes one action check by token, naming the scope on the API (`sys_api`), with the SHA-256 digest of the call's canonical arguments and a summary ("Call {tool title}" unless `ToolSummaries` writes one). Until the person approves, the agent gets a tool error result naming the approval URL; its next identical call goes through. Every other tool call stays local.
+
+```go
+rs, _ := resourceserver.New(resourceserver.Config{
+	Issuers:  []string{"https://acme.auth.us.pontive.app"},
+	Resource: "https://mcp.acme.com/mcp",
+	Scopes:   scopes,
+	Approvals: &resourceserver.Approvals{
+		Credential: pontive.SecretKey(os.Getenv("PONTIVE_SECRET_KEY")), // holds sys:authz:check; the default
+		APIID:      "api_123",                                        // or MetadataFetch.APIID
+	},
+})
+```
+
+Without a credential (or, for tools, the API id) a gated call is refused `approval_unavailable`: a rule is never optional.
+
+**Agents asking first (CIBA).** An agent that knows it needs approval asks in advance and gets a token once the person approves:
+
+```go
+ciba, _ := approval.NewCIBA(approval.CIBAConfig{Issuer: issuer, ClientID: "agt_…", ClientSecret: secret}) // or ClientAssertion
+token, err := ciba.RequestApproval(ctx, approval.BackchannelRequest{
+	LoginHint: "user_…", OrganizationID: "org_…",
+	Action:    approval.PermissionAction("invoice", "invoice_pay"),
+	Resource:  &approval.Resource{Type: "invoice", ID: "res_inv42"},
+	Summary:   "Pay invoice INV-0042, $2,500.00 to Globex", DetailsDigest: digest,
+	TokenResource: "https://api.acme.com",
+})
+```
+
+`RequestApproval` is `Start` (`/oauth2/bc-authorize`) then `Poll` (the token endpoint's CIBA grant, honouring `authorization_pending` and `slow_down`); a denial matches `approval.ErrDenied`, a timeout `approval.ErrExpired`, and a caller that gives up cancels its request. The approval is spent by the resource server's check, not by holding the token.
 
 ## Manage your instance
 
@@ -236,7 +288,7 @@ key, err := client.Instances.CreateSecretKey(ctx, instance.ID, &platform.CreateS
 
 ## Scope
 
-Everything `@pontive/server` does on a server, the management API client included, except keyless provisioning from inside a dev server (use `npx pontive@latest init`) and the React provider's props.
+Everything `@pontive/server` does on a server, the management API client included, except URL-mode elicitation for gated MCP tools (a tool error naming the approval URL instead), keyless provisioning from inside a dev server (use `npx pontive@latest init`) and the React provider's props.
 
 ## License
 

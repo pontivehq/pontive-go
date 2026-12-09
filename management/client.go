@@ -14,7 +14,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -103,7 +102,7 @@ func New(cfg Config) (*Client, error) {
 			region = env(EnvRegion)
 		}
 		if region == "" {
-			region = issuerRegion(cfg.Issuer)
+			region = mgmt.IssuerRegion(cfg.Issuer)
 		}
 		_, isToken := cfg.Credential.(pontive.TokenFunc)
 		switch {
@@ -168,29 +167,9 @@ const (
 	EnvRegion = "PONTIVE_REGION"
 )
 
-var secretKeyRe = regexp.MustCompile(`^pontive_sk_(?:sandbox_)?([a-z]{2})_`)
-
 // SecretKeyRegion is the region a secret key names, pontive_sk_us_… or
 // pontive_sk_sandbox_us_… → us, or "" for a value that is not a secret key.
-func SecretKeyRegion(key string) string {
-	if m := secretKeyRe.FindStringSubmatch(strings.TrimSpace(key)); m != nil {
-		return m[1]
-	}
-	return ""
-}
-
-var issuerRe = regexp.MustCompile(`(?i)\.auth\.([a-z0-9]+)\.`)
-
-func issuerRegion(issuer string) string {
-	u, ok := urlx.ParseAbsolute(issuer)
-	if !ok {
-		return ""
-	}
-	if m := issuerRe.FindStringSubmatch("." + u.Hostname()); m != nil {
-		return strings.ToLower(m[1])
-	}
-	return ""
-}
+func SecretKeyRegion(key string) string { return mgmt.SecretKeyRegion(key) }
 
 // sibling is base with its leading api. label replaced: the authz and ingest
 // hosts beside the management API (pontive-api-design-spec, Hosts).

@@ -6,7 +6,8 @@
 // asymmetric signature), answers a missing or failing token with the
 // WWW-Authenticate challenge OAuth and MCP clients follow, and serves the
 // API's protected resource metadata (RFC 9728). Per request it calls nothing
-// but the cached keys.
+// but the cached keys, except for a call that needs a person's approval
+// (below).
 //
 // Its middleware is plain net/http, func(http.Handler) http.Handler, so it
 // works as it is with net/http, chi and echo (echo.WrapMiddleware):
@@ -35,11 +36,34 @@
 // authority is the intersection of both. Never read or write your own data by
 // Sub alone for one; check by token with the authz package.
 //
+// # Approvals
+//
+// A customer can require a person's approval before an agent or a
+// third-party client does something (pontive-spec 51). The token says which
+// of its permissions and scopes that is for its caller: approval_permissions
+// ([Principal].ApprovalPermissions, never in Permissions) and approval_scopes
+// ([Principal].ApprovalScopes). A route requiring such a permission
+// ([BearerOptions].Permissions, or [ResourceServer.HasPermission] in a
+// handler) and a tools/call reaching a tool through such a scope
+// ([ResourceServer.RequireToolScopes]) make one action check by token with
+// Pontive: allowed when the person approved (the approval is spent), else an
+// [*approval.RequiredError] carrying the approval URL. An HTTP route answers
+// it 403 {"error": {"code": "approval_required", "approval_request_id",
+// "approval_url", "retry_after"}}; a tools/call gets an MCP tool error result
+// naming the URL. The caller retries once the person approved.
+//
+// The checks need a credential holding sys:authz:check ([Config].Approvals,
+// or PONTIVE_SECRET_KEY), and a tool gate the API's id. Without them a gated
+// call is refused approval_unavailable: a rule is never skipped.
+//
 // # Errors
 //
 // Verify and VerifyToken return a [*BearerError] for every refusal. Use
 // errors.Is with [ErrMissingToken], [ErrInvalidToken], [ErrInsufficientScope]
 // or [ErrInsufficientPermission] for its kind, and with a cause such as
 // [ErrExpired] or [ErrAudience] for why a token was invalid. A failure to
-// fetch the issuer's keys is [ErrKeysUnavailable], which is not a refusal.
+// fetch the issuer's keys is [ErrKeysUnavailable], which is not a refusal. A
+// call that needs approval is an [*approval.RequiredError].
+//
+// [*approval.RequiredError]: https://pkg.go.dev/github.com/pontivehq/pontive-go/approval#RequiredError
 package resourceserver

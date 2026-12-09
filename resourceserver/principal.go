@@ -50,7 +50,18 @@ type Principal struct {
 	// intersected them (the delegator's roles the agent also holds).
 	Roles []string
 	// Permissions are the token's permissions, intersected the same way.
+	// A permission a rule requires approval for is not among them, but in
+	// ApprovalPermissions.
 	Permissions []string
+	// ApprovalPermissions are permissions the caller holds but a rule requires
+	// a person's approval for (pontive-spec 51 §10.1): approval_permissions.
+	// ResourceServer.HasPermission and BearerOptions.Permissions make the
+	// action check for them.
+	ApprovalPermissions []string
+	// ApprovalScopes are the token's scopes whose tools need a person's
+	// approval (pontive-spec 51 §10.2): approval_scopes. RequireToolScopes
+	// checks a call to such a tool with Pontive.
+	ApprovalScopes []string
 	// Scopes are the token's granted scopes.
 	Scopes []string
 	// AgentInstance is the agent instance, when the subject itself is an agent.
@@ -78,9 +89,17 @@ func (p *Principal) HasScope(scope string) bool { return slices.Contains(p.Scope
 // HasRole reports whether the token carries role.
 func (p *Principal) HasRole(role string) bool { return slices.Contains(p.Roles, role) }
 
-// HasPermission reports whether the token carries permission.
+// HasPermission reports whether the token carries permission, from its
+// claims alone. A permission in ApprovalPermissions is not carried: use
+// ResourceServer.HasPermission, which asks Pontive for the approval.
 func (p *Principal) HasPermission(permission string) bool {
 	return slices.Contains(p.Permissions, permission)
+}
+
+// NeedsApproval reports whether permission is held only with a person's
+// approval (it is in ApprovalPermissions).
+func (p *Principal) NeedsApproval(permission string) bool {
+	return slices.Contains(p.ApprovalPermissions, permission)
 }
 
 // ClaimString returns a string claim, and whether it was one.
