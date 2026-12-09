@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.0](https://github.com/pontivehq/pontive-go/compare/v0.8.0...v0.9.0) (2026-12-09)
+
+
+### Features
+
+* agent approvals, with approval-gated tools and permissions, ApprovalRequiredError and a CIBA helper ([66401b9](https://github.com/pontivehq/pontive-go/commit/66401b94d671e058fc4f643ff3b2cd64d46b48c3))
+
 ## [0.8.0](https://github.com/pontivehq/pontive-go/compare/v0.7.0...v0.8.0) (2026-12-05)
 
 
