@@ -3,7 +3,6 @@ package resourceserver
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -122,14 +121,18 @@ func (rs *ResourceServer) actionCheck(ctx context.Context, p *Principal, action,
 	}
 	var d authzen.Decision
 	if err := rs.approvals.api.Post(ctx, "/evaluation", body, &d); err != nil {
-		var refused *authzen.Refusal
-		if errors.As(err, &refused) {
-			// The credential lacks sys:authz:check, or the host refused the
-			// token it verified: the call cannot be approved here.
-			rs.logger.Warn(warnPrefix+"an approval check was refused", "action", action, "status", refused.Status, "code", refused.Code, "error", refused.Message)
-			return false, unavailable(refused.Error(), action, resourceType, resourceID, tool)
+		switch authzen.Classify(ctx, err) {
+		case authzen.Canceled:
+			return false, err
+		case authzen.InvalidToken:
+			return false, rs.unauthorized(nil, fmt.Errorf("pontive refused the token: %w", err))
+		case authzen.Refused:
+			return false, nil
 		}
-		return false, err
+		// The credential refused, the host failing or out of reach: the
+		// call cannot be approved here, so it is refused, never let through.
+		rs.logger.Warn(warnPrefix+"an approval check failed; the call is refused approval_unavailable", "action", action, "error", err)
+		return false, unavailable(err.Error(), action, resourceType, resourceID, tool)
 	}
 	if d.Decision {
 		return true, nil

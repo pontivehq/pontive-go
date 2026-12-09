@@ -207,7 +207,7 @@ rs, _ := resourceserver.New(resourceserver.Config{
 })
 ```
 
-Without a credential (or, for tools, the API id) a gated call is refused `approval_unavailable`: a rule is never optional.
+Without a credential (or, for tools, the API id), or when the authz host refuses the credential, fails, answers something unreadable or cannot be reached, a gated call is refused `approval_unavailable`: a rule is never optional. The same holds for `authz.Check` with `CheckOptions.Approval`; a token Pontive answers `invalid_token` for stays a 401.
 
 **Agents asking first (CIBA).** An agent that knows it needs approval asks in advance and gets a token once the person approves:
 

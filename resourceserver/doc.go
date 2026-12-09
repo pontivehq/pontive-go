@@ -53,8 +53,10 @@
 // naming the URL. The caller retries once the person approved.
 //
 // The checks need a credential holding sys:authz:check ([Config].Approvals,
-// or PONTIVE_SECRET_KEY), and a tool gate the API's id. Without them a gated
-// call is refused approval_unavailable: a rule is never skipped.
+// or PONTIVE_SECRET_KEY), and a tool gate the API's id. Without them, or when
+// the authz host refuses the credential, fails, answers something unreadable
+// or cannot be reached, a gated call is refused approval_unavailable: a rule
+// is never skipped. A token Pontive answers invalid_token for is a 401.
 //
 // # Errors
 //

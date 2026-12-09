@@ -49,9 +49,10 @@ const (
 	// ReasonLimitReached: the plan's approval requests are used up. The
 	// action is refused, never allowed without approval.
 	ReasonLimitReached = "approval_limit_reached"
-	// ReasonUnavailable: approval is needed and cannot be asked for, because
-	// the resource server has no credential to check with (or the check was
-	// refused). It fails closed: a rule is never optional.
+	// ReasonUnavailable: approval is needed and cannot be asked for: the
+	// resource server has no credential to check with, or the authz host
+	// refused the credential, failed, or could not be reached. It fails
+	// closed: a rule is never optional.
 	ReasonUnavailable = "approval_unavailable"
 )
 
@@ -137,6 +138,9 @@ type RequiredError struct {
 	ResourceID   string
 	// Tool is the MCP tool, for a tool gate.
 	Tool string
+	// RetryAfter is how long to wait before retrying, from the request or
+	// the answer's context.retry_after; zero when not said.
+	RetryAfter time.Duration
 	// Message says more, for logs; for ReasonUnavailable, why.
 	Message string
 }
@@ -177,14 +181,6 @@ func (e *RequiredError) URL() string {
 	return e.Request.URL
 }
 
-// RetryAfter is how long to wait before retrying, or zero.
-func (e *RequiredError) RetryAfter() time.Duration {
-	if e.Request == nil {
-		return 0
-	}
-	return e.Request.RetryAfter
-}
-
 // ResponseBody is the JSON an HTTP API answers its caller with
 // (pontive-spec 51 §7.2): {"error": {"code", "message", "approval_request_id",
 // "approval_url", "retry_after"}}, the last three when known.
@@ -200,9 +196,9 @@ func (e *RequiredError) ResponseBody() map[string]any {
 		if !r.ExpiresAt.IsZero() {
 			body["expires_at"] = r.ExpiresAt.UTC().Format(time.RFC3339)
 		}
-		if r.RetryAfter > 0 {
-			body["retry_after"] = int(r.RetryAfter.Seconds())
-		}
+	}
+	if e.RetryAfter > 0 {
+		body["retry_after"] = int(e.RetryAfter.Seconds())
 	}
 	return map[string]any{"error": body}
 }
@@ -213,7 +209,7 @@ func (e *RequiredError) WriteResponse(w http.ResponseWriter) {
 	h := w.Header()
 	h.Set("Content-Type", "application/json")
 	h.Set("Cache-Control", "no-store")
-	if s := int(e.RetryAfter().Seconds()); s > 0 {
+	if s := int(e.RetryAfter.Seconds()); s > 0 {
 		h.Set("Retry-After", strconv.Itoa(s))
 	}
 	w.WriteHeader(http.StatusForbidden)
@@ -250,7 +246,7 @@ func (e *RequiredError) message() string {
 	case ReasonLimitReached:
 		return what + " needs approval, but this instance's approval requests are used up for the period."
 	case ReasonUnavailable:
-		return what + " needs a person's approval, which this server cannot ask for: it has no credential to check approvals with."
+		return what + " needs a person's approval, which this server cannot ask for right now (approval_unavailable). It was not made."
 	}
 	return what + " was refused: " + e.Reason
 }

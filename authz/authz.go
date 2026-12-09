@@ -292,7 +292,10 @@ func New(cfg Config) (*Client, error) {
 
 // request POSTs a JSON body; a refusal is an *Error.
 func (c *Client) request(ctx context.Context, path string, body, out any) error {
-	err := c.api.Post(ctx, path, body, out)
+	return refusalError(c.api.Post(ctx, path, body, out))
+}
+
+func refusalError(err error) error {
 	var refused *authzen.Refusal
 	if errors.As(err, &refused) {
 		return &Error{Status: refused.Status, Code: refused.Code, Message: refused.Message}
@@ -369,6 +372,11 @@ func answer(p *resourceserver.Principal, byToken bool, d *authzen.Decision, item
 // for an HTTP API), and retry once the person approved. Pass
 // CheckOptions.Approval when the server is about to act: only such an action
 // check makes or spends an approval; any other check only reports it.
+//
+// An action check fails closed: when the authz host refuses the credential,
+// fails, answers something unreadable or cannot be reached, it is an
+// *ApprovalRequiredError matching approval.ErrUnavailable. Only invalid_token
+// (the principal's token), actor_invalid and actor_refused stay an *Error.
 func (c *Client) Check(ctx context.Context, p *resourceserver.Principal, permission string, resource Resource, opts ...CheckOptions) (bool, error) {
 	o := firstOptions(opts)
 	item := CheckItem{Permission: permission, Resource: resource}
@@ -380,8 +388,15 @@ func (c *Client) Check(ctx context.Context, p *resourceserver.Principal, permiss
 		body["context"] = authzen.ActionContext(*o.Approval, "")
 	}
 	var d authzen.Decision
-	if err := c.request(ctx, "/evaluation", body, &d); err != nil {
-		return false, err
+	if err := c.api.Post(ctx, "/evaluation", body, &d); err != nil {
+		if action && authzen.Classify(ctx, err) == authzen.Unavailable {
+			// An action check is an approval gate: it fails closed.
+			return false, &ApprovalRequiredError{
+				Reason: approval.ReasonUnavailable, Message: err.Error(),
+				Action: permission, ResourceType: resource.Type, ResourceID: resource.ID,
+			}
+		}
+		return false, refusalError(err)
 	}
 	return answer(p, byToken, &d, item, o.Scopes)
 }

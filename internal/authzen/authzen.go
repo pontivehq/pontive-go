@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -169,6 +170,8 @@ type Decision struct {
 		} `json:"principal"`
 		Reason          string       `json:"reason"`
 		ApprovalRequest *RequestJSON `json:"approval_request"`
+		// RetryAfter, in seconds, also when there is no request.
+		RetryAfter float64 `json:"retry_after"`
 	} `json:"context"`
 }
 
@@ -202,7 +205,7 @@ func (d *Decision) Approval(action, resourceType, resourceID, tool string) *appr
 	if d.Decision || !approval.IsReason(d.Context.Reason) {
 		return nil
 	}
-	return &approval.RequiredError{
+	e := &approval.RequiredError{
 		Reason:       d.Context.Reason,
 		Request:      d.Context.ApprovalRequest.Request(),
 		Action:       action,
@@ -210,4 +213,48 @@ func (d *Decision) Approval(action, resourceType, resourceID, tool string) *appr
 		ResourceID:   resourceID,
 		Tool:         tool,
 	}
+	if e.Request != nil {
+		e.RetryAfter = e.Request.RetryAfter
+	}
+	if e.RetryAfter == 0 && d.Context.RetryAfter > 0 {
+		e.RetryAfter = time.Duration(d.Context.RetryAfter * float64(time.Second))
+	}
+	return e
+}
+
+// Failure is how an action check that did not answer is treated
+// (pontive-spec 51 §10.2: a gate fails closed).
+type Failure int
+
+// The Failure kinds.
+const (
+	// Unavailable: the credential was refused, the host failed, answered
+	// something unreadable, or could not be reached. The gated call is
+	// refused approval_unavailable, never let through.
+	Unavailable Failure = iota
+	// InvalidToken: the host answered invalid_token for the subject token
+	// (400), not for the credential (401). The caller's token is bad.
+	InvalidToken
+	// Refused: the host refused the caller itself (actor_invalid,
+	// actor_refused): a deny.
+	Refused
+	// Canceled: the request's context ended.
+	Canceled
+)
+
+// Classify says what an error from Post on an action check means.
+func Classify(ctx context.Context, err error) Failure {
+	if ctx.Err() != nil {
+		return Canceled
+	}
+	var refused *Refusal
+	if errors.As(err, &refused) {
+		switch {
+		case refused.Code == "invalid_token" && refused.Status != http.StatusUnauthorized:
+			return InvalidToken
+		case refused.Code == "actor_invalid" || refused.Code == "actor_refused":
+			return Refused
+		}
+	}
+	return Unavailable
 }

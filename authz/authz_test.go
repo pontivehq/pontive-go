@@ -363,7 +363,7 @@ func TestApprovalRequired(t *testing.T) {
 	ok, err := c.Check(ctx, agent, "invoice_pay", inv)
 	var ar *ApprovalRequiredError
 	if ok || !errors.As(err, &ar) || !errors.Is(err, approval.ErrRequired) || ar.RequestID() != "apr_inv42" ||
-		ar.URL() != "https://auth.acme.com/approve?approval_request=apr_inv42" || ar.RetryAfter() != 5*time.Second ||
+		ar.URL() != "https://auth.acme.com/approve?approval_request=apr_inv42" || ar.RetryAfter != 5*time.Second ||
 		ar.Request.ExpiresAt.IsZero() || ar.Action != "invoice_pay" || ar.ResourceType != "invoice" || ar.ResourceID != "inv42" {
 		t.Fatalf("%v %+v", err, ar)
 	}

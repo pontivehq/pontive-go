@@ -12,12 +12,12 @@ import (
 
 func TestRequiredError(t *testing.T) {
 	e := &RequiredError{
-		Reason: ReasonRequired, Action: "invoice_pay",
+		Reason: ReasonRequired, Action: "invoice_pay", RetryAfter: 5 * time.Second,
 		Request: &Request{ID: "apr_1", Status: "pending", URL: "https://auth.acme.com/approve?approval_request=apr_1", RetryAfter: 5 * time.Second},
 	}
 	wrapped := fmt.Errorf("paying: %w", e)
 	var got *RequiredError
-	if !errors.As(wrapped, &got) || got.RequestID() != "apr_1" || got.URL() == "" || got.RetryAfter() != 5*time.Second {
+	if !errors.As(wrapped, &got) || got.RequestID() != "apr_1" || got.URL() == "" || got.RetryAfter != 5*time.Second {
 		t.Fatalf("As: %+v", got)
 	}
 	if !errors.Is(wrapped, ErrRequired) || errors.Is(wrapped, ErrDenied) {
@@ -42,7 +42,7 @@ func TestRequiredError(t *testing.T) {
 	}
 
 	none := &RequiredError{Reason: ReasonUnavailable}
-	if !errors.Is(none, ErrUnavailable) || none.RequestID() != "" || none.RetryAfter() != 0 {
+	if !errors.Is(none, ErrUnavailable) || none.RequestID() != "" || none.RetryAfter != 0 {
 		t.Fatal(none)
 	}
 	rec = httptest.NewRecorder()
