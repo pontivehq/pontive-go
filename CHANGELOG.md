@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.0](https://github.com/pontivehq/pontive-go/compare/v0.9.0...v0.10.0) (2026-12-09)
+
+
+### Features
+
+* management clients for approval rules and requests, make-default, and billing alerts, coupons and package migrations ([671720e](https://github.com/pontivehq/pontive-go/commit/671720ee6c5ae719d8bf23ba4a8036a2fb2b421e))
+
 ## [0.9.0](https://github.com/pontivehq/pontive-go/compare/v0.8.0...v0.9.0) (2026-12-09)
 
 
