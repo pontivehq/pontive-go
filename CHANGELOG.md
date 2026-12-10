@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.1](https://github.com/pontivehq/pontive-go/compare/v0.10.0...v0.10.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* approval gates fail closed as approval_unavailable whenever the authz host does not answer ([3da9a35](https://github.com/pontivehq/pontive-go/commit/3da9a35eda573b58e50b12415cf810a7d4ae5f5b))
+
 ## [0.10.0](https://github.com/pontivehq/pontive-go/compare/v0.9.0...v0.10.0) (2026-12-09)
 
 
