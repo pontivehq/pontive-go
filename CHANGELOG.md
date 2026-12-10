@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.1](https://github.com/pontivehq/pontive-go/compare/v0.12.0...v0.12.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* a gated MCP tool's own input rounds on 2026-07-28 spend its approval once ([78d92a6](https://github.com/pontivehq/pontive-go/commit/78d92a6c740e60b4d4afcf4b99b0ce39e0c60c1d))
+
 ## [0.12.0](https://github.com/pontivehq/pontive-go/compare/v0.11.0...v0.12.0) (2026-12-10)
 
 
