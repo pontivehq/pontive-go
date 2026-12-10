@@ -7,7 +7,9 @@
 //     server: it verifies the access tokens your Pontive instance issued for it,
 //     hands your handlers a [resourceserver.Principal], answers a missing or
 //     failing token with the challenge OAuth and MCP clients follow, and serves
-//     the API's protected resource metadata (RFC 9728).
+//     the API's protected resource metadata (RFC 9728). Its mcpsdk package
+//     connects it to the official MCP Go SDK, sending the approval page of a
+//     gated tool by URL-mode elicitation.
 //   - [github.com/pontivehq/pontive-go/serverauth] signs users in to a web app
 //     on its server: sign-in, callback, sign-out and organization switching
 //     routes, an encrypted session cookie, and a refresh that never spends a

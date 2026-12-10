@@ -1,0 +1,247 @@
+// Package mcpsdk connects a [resourceserver.ResourceServer] to the official
+// MCP Go SDK (github.com/modelcontextprotocol/go-sdk), the one package of
+// this module that imports it:
+//
+//   - [Bearer] and [TokenVerifier]: the SDK's bearer middleware over the
+//     resource server, whose TokenInfo carries the verified principal
+//     ([PrincipalFrom] reads it in a tool).
+//   - [ToolScopes]: receiving middleware that holds every tools/call to the
+//     scopes listing the tool (pontive-spec 44 §12) and to its approval gate
+//     (pontive-spec 51 §7.2, §10.2), inside the server, where it can ask the
+//     client to open the approval page by URL-mode elicitation.
+//
+// While a person must approve a call, a client that declared URL-mode
+// elicitation is asked to open the approval page, and once it answers the
+// check is made once more, pinned to the approval request: the tool runs if
+// the person approved by then. A client on MCP 2025-11-25 or earlier is sent
+// elicitation/create during the call; one on 2026-07-28 gets an
+// input-required result carrying the elicitation, and its retry carries the
+// answer. Otherwise, or when the retry still waits, the call's result is a
+// tool error naming the approval URL, and the client's next call goes ahead
+// once approved. A denial, an expiry and an approval that cannot be asked for
+// are tool errors too.
+//
+//	server := mcp.NewServer(&mcp.Implementation{Name: "acme-files", Version: "1.0.0"}, nil)
+//	server.AddReceivingMiddleware(mcpsdk.ToolScopes(rs))
+//	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil)
+//	scopes := rs.RequireToolScopes(resourceserver.ToolScopesOptions{Approvals: resourceserver.ToolApprovalsHandler})
+//	mux.Handle("/mcp", rs.RequireBearer()(scopes(mcpsdk.Bearer(rs)(handler))))
+package mcpsdk
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+
+	"github.com/modelcontextprotocol/go-sdk/auth"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/pontivehq/pontive-go/approval"
+	"github.com/pontivehq/pontive-go/resourceserver"
+)
+
+// PrincipalKey is the key of the verified *resourceserver.Principal in the
+// SDK's TokenInfo.Extra. A verifier of your own puts it there for ToolScopes.
+const PrincipalKey = "principal"
+
+// The input request a 2026-07-28 client is asked to fulfill, and the state
+// its retry echoes: the approval request's id.
+const (
+	inputKey    = "pontive_approval"
+	statePrefix = "pontive_approval:"
+)
+
+// protocolMRTR is the MCP revision from which a server asks for input with
+// an input-required result instead of a request of its own (SEP-2322).
+const protocolMRTR = "2026-07-28"
+
+// TokenVerifier is the SDK's token verifier over the resource server: a
+// valid Pontive access token becomes TokenInfo with the principal under
+// PrincipalKey; any other is auth.ErrInvalidToken, which the SDK answers 401.
+// Behind RequireBearer it takes the principal RequireBearer verified for the
+// same token, so a call RequireToolScopes let through is not asked about
+// again.
+func TokenVerifier(rs *resourceserver.ResourceServer) auth.TokenVerifier {
+	return func(ctx context.Context, token string, r *http.Request) (*auth.TokenInfo, error) {
+		var p *resourceserver.Principal
+		if r != nil {
+			if q := resourceserver.PrincipalFrom(r.Context()); q != nil && q.Token == token {
+				p = q
+			}
+		}
+		if p == nil {
+			var err error
+			p, err = rs.VerifyToken(ctx, token)
+			if errors.Is(err, resourceserver.ErrInvalidToken) {
+				return nil, fmt.Errorf("%w: %w", auth.ErrInvalidToken, err)
+			}
+			if err != nil {
+				return nil, err
+			}
+		}
+		return &auth.TokenInfo{Scopes: p.Scopes, Expiration: p.ExpiresAt, UserID: p.Sub, Extra: map[string]any{PrincipalKey: p}}, nil
+	}
+}
+
+// Bearer is the SDK's bearer middleware with TokenVerifier, naming the
+// resource server's metadata in its challenge and allowing its leeway.
+func Bearer(rs *resourceserver.ResourceServer) func(http.Handler) http.Handler {
+	return auth.RequireBearerToken(TokenVerifier(rs), &auth.RequireBearerTokenOptions{
+		ResourceMetadataURL: rs.MetadataURL(),
+		ClockSkew:           rs.Leeway(),
+	})
+}
+
+// PrincipalFrom is the principal TokenVerifier put in a request's TokenInfo,
+// or nil.
+func PrincipalFrom(req mcp.Request) *resourceserver.Principal {
+	if req == nil {
+		return nil
+	}
+	extra := req.GetExtra()
+	if extra == nil || extra.TokenInfo == nil {
+		return nil
+	}
+	p, _ := extra.TokenInfo.Extra[PrincipalKey].(*resourceserver.Principal)
+	return p
+}
+
+// ToolScopes is receiving middleware for an mcp.Server that holds every
+// tools/call to the scopes listing the tool and to its approval gate, as
+// ResourceServer.AuthorizeTool decides them with the call's arguments. A
+// refusal is the call's tool error result, never a JSON-RPC error; for the
+// 403 an MCP client steps up from, mount RequireToolScopes before the
+// transport too. Mount Bearer (or a verifier that sets PrincipalKey) on the
+// transport:
+//
+//	server.AddReceivingMiddleware(mcpsdk.ToolScopes(rs))
+//
+// With RequireToolScopes in its default ToolApprovalsHTTP layer the gate ran
+// there already: a call it let through is not asked about again, and one
+// waiting for approval was answered there, with no elicitation. Use
+// ToolApprovalsHandler to have the approval page sent by elicitation.
+func ToolScopes(rs *resourceserver.ResourceServer) mcp.Middleware {
+	return func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			call, ok := req.(*mcp.CallToolRequest)
+			if method != "tools/call" || !ok || call.Params == nil {
+				return next(ctx, method, req)
+			}
+			return gate(ctx, rs, call, func(r *mcp.CallToolRequest) (mcp.Result, error) { return next(ctx, method, r) })
+		}
+	}
+}
+
+func gate(ctx context.Context, rs *resourceserver.ResourceServer, call *mcp.CallToolRequest, run func(*mcp.CallToolRequest) (mcp.Result, error)) (mcp.Result, error) {
+	name := call.Params.Name
+	p := PrincipalFrom(call)
+	if p == nil {
+		return toolError(fmt.Sprintf("The tool %s needs a verified Pontive access token, which this server did not get.", name)), nil
+	}
+	args := call.Params.Arguments
+	if len(args) == 0 || string(args) == "null" {
+		args = json.RawMessage("{}")
+	}
+
+	// A 2026-07-28 client's retry, carrying its answer to the elicitation:
+	// the check once more, pinned to the request, and no second elicitation.
+	if answered, requestID, stripped := approvalAnswer(call); answered {
+		err := rs.AuthorizeTool(ctx, p, name, args, resourceserver.ToolCallOptions{RequestID: requestID})
+		if err != nil {
+			return refusal(err)
+		}
+		return run(stripped)
+	}
+
+	opts := resourceserver.ToolCallOptions{}
+	if call.ID.IsValid() {
+		if id, err := json.Marshal(call.ID.Raw()); err == nil {
+			opts.CallID = id
+		}
+	}
+	err := rs.AuthorizeTool(ctx, p, name, args, opts)
+	if err == nil {
+		return run(call)
+	}
+	var ae *approval.RequiredError
+	if !errors.As(err, &ae) || ae.Reason != approval.ReasonRequired || ae.URL() == "" || ae.RequestID() == "" || !elicitsURL(call) {
+		return refusal(err)
+	}
+
+	params := &mcp.ElicitParams{
+		Mode:          "url",
+		Message:       fmt.Sprintf("The call to %s needs a person's approval. Open the page to approve or deny it.", name),
+		URL:           ae.URL(),
+		ElicitationID: ae.RequestID(),
+	}
+	if call.ProtocolVersion() >= protocolMRTR {
+		return &mcp.CallToolResult{
+			InputRequests: mcp.InputRequestMap{inputKey: params},
+			RequestState:  statePrefix + ae.RequestID(),
+		}, nil
+	}
+	answer, err := call.Session.Elicit(ctx, params)
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if err != nil || answer == nil || answer.Action != "accept" {
+		// No back channel, the client failed, or the user would not open
+		// the page: the tool error still names the URL.
+		return refusal(ae)
+	}
+	if err := rs.AuthorizeTool(ctx, p, name, args, resourceserver.ToolCallOptions{RequestID: ae.RequestID()}); err != nil {
+		return refusal(err)
+	}
+	return run(call)
+}
+
+// elicitsURL reports whether the client declared URL-mode elicitation.
+func elicitsURL(call *mcp.CallToolRequest) bool {
+	caps := call.ClientCapabilities()
+	return caps != nil && caps.Elicitation != nil && caps.Elicitation.URL != nil
+}
+
+// approvalAnswer finds the client's answer to the approval elicitation in a
+// retried call, and the call as the tool sees it: without that answer and
+// the state that came with it.
+func approvalAnswer(call *mcp.CallToolRequest) (answered bool, requestID string, stripped *mcp.CallToolRequest) {
+	if _, ok := call.Params.InputResponses[inputKey]; !ok {
+		return false, "", call
+	}
+	params := *call.Params
+	params.InputResponses = make(mcp.InputResponseMap, len(call.Params.InputResponses))
+	for k, v := range call.Params.InputResponses {
+		if k != inputKey {
+			params.InputResponses[k] = v
+		}
+	}
+	if len(params.InputResponses) == 0 {
+		params.InputResponses = nil
+	}
+	if id, ok := strings.CutPrefix(params.RequestState, statePrefix); ok {
+		requestID = id
+		params.RequestState = ""
+	}
+	return true, requestID, &mcp.CallToolRequest{Session: call.Session, Params: &params, Extra: call.Extra, ID: call.ID}
+}
+
+// refusal is a refused call's tool error result; an error that is no
+// refusal (a canceled context, the tool map out of reach) is returned.
+func refusal(err error) (mcp.Result, error) {
+	var ae *approval.RequiredError
+	if errors.As(err, &ae) {
+		return toolError(ae.ToolResultText()), nil
+	}
+	var be *resourceserver.BearerError
+	if errors.As(err, &be) {
+		return toolError(be.Description), nil
+	}
+	return nil, err
+}
+
+func toolError(text string) *mcp.CallToolResult {
+	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}, IsError: true}
+}

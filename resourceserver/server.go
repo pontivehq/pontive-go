@@ -392,6 +392,7 @@ func principalOf(token string, claims map[string]any) (*Principal, error) {
 		ApprovalScopes:      stringList(claims["approval_scopes"]),
 		Token:               token,
 		Claims:              claims,
+		passed:              &passedCalls{},
 	}
 	if s, ok := claims["client_id"].(string); ok {
 		p.ClientID = s

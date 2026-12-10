@@ -1,8 +1,13 @@
 package resourceserver
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"math"
 	"slices"
+	"strconv"
+	"sync"
 	"time"
 )
 
@@ -81,6 +86,70 @@ type Principal struct {
 	// conduit of an undelegated one (profile (a): only the subject is
 	// evaluated). Nil without an act claim.
 	Actor *Actor
+
+	// passed are the tools/call messages AuthorizeToolCalls let through
+	// after an approval check: a handler gate does not ask about them again.
+	passed *passedCalls
+}
+
+// passedCalls are calls let through at the HTTP layer, by JSON-RPC id and
+// tool name, each forgotten once a handler gate has seen it.
+type passedCalls struct {
+	mu   sync.Mutex
+	keys map[string]bool
+}
+
+// callKey is a call's id and tool name; "" for an id that is not a string or
+// a number. The number 7 and 7.0 are one id, as an MCP SDK reads them.
+func callKey(id json.RawMessage, name string) string {
+	var v any
+	d := json.NewDecoder(bytes.NewReader(id))
+	d.UseNumber()
+	if d.Decode(&v) != nil {
+		return ""
+	}
+	switch v := v.(type) {
+	case string:
+		return "s:" + v + "\x00" + name
+	case json.Number:
+		if i, err := v.Int64(); err == nil {
+			return "n:" + strconv.FormatInt(i, 10) + "\x00" + name
+		}
+		if f, err := v.Float64(); err == nil && f == math.Trunc(f) && math.Abs(f) < 1<<63 {
+			return "n:" + strconv.FormatInt(int64(f), 10) + "\x00" + name
+		}
+		return "n:" + v.String() + "\x00" + name
+	}
+	return ""
+}
+
+func (p *Principal) markPassed(id json.RawMessage, name string) {
+	key := callKey(id, name)
+	if p.passed == nil || key == "" {
+		return
+	}
+	p.passed.mu.Lock()
+	defer p.passed.mu.Unlock()
+	if p.passed.keys == nil {
+		p.passed.keys = map[string]bool{}
+	}
+	p.passed.keys[key] = true
+}
+
+// takePassed reports whether the call was let through at the HTTP layer,
+// and forgets it: one HTTP pass excuses one handler check.
+func (p *Principal) takePassed(id json.RawMessage, name string) bool {
+	key := callKey(id, name)
+	if p.passed == nil || key == "" {
+		return false
+	}
+	p.passed.mu.Lock()
+	defer p.passed.mu.Unlock()
+	if !p.passed.keys[key] {
+		return false
+	}
+	delete(p.passed.keys, key)
+	return true
 }
 
 // HasScope reports whether the token was granted scope.

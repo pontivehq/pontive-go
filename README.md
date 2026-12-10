@@ -12,11 +12,12 @@ go get github.com/pontivehq/pontive-go/serverauth       # sign-in and sessions
 Get the package you import, not the module root: that also records go-jose in `go.sum`, so the first
 build works. After a bare `go get github.com/pontivehq/pontive-go`, run `go mod tidy` once your code imports it.
 
-Go 1.24 or later. One dependency, [`go-jose`](https://github.com/go-jose/go-jose).
+Go 1.25 or later. One dependency, [`go-jose`](https://github.com/go-jose/go-jose); `resourceserver/mcpsdk` adds the [official MCP Go SDK](https://github.com/modelcontextprotocol/go-sdk), which a program that does not import it never builds.
 
 | Package | For |
 | --- | --- |
 | [`resourceserver`](https://pkg.go.dev/github.com/pontivehq/pontive-go/resourceserver) | APIs and MCP servers that accept Pontive access tokens: `net/http` middleware, the verified `Principal`, scope/role/permission requirements, protected resource metadata (RFC 9728), per-tool MCP scopes. |
+| [`resourceserver/mcpsdk`](https://pkg.go.dev/github.com/pontivehq/pontive-go/resourceserver/mcpsdk) | MCP servers on the official MCP Go SDK: the bearer middleware with the principal in the tool's request, and every `tools/call` held to its scopes and approval gate, the approval page sent by URL-mode elicitation. |
 | [`serverauth`](https://pkg.go.dev/github.com/pontivehq/pontive-go/serverauth) | Web apps: sign-in, callback, sign-out and organization switching routes, an encrypted session cookie, safe token refresh. |
 | [`authz`](https://pkg.go.dev/github.com/pontivehq/pontive-go/authz) | Permission checks and listings for a verified principal, delegated agents included (AuthZEN). |
 | [`approval`](https://pkg.go.dev/github.com/pontivehq/pontive-go/approval) | Agent approvals: the "approval required" error, the details digest, and CIBA for agents that ask a person in advance. |
@@ -82,7 +83,7 @@ r.GET("/files", ginMiddleware(rs.RequireBearer()), func(c *gin.Context) {
 
 ### MCP servers
 
-With the official [MCP Go SDK](https://github.com/modelcontextprotocol/go-sdk), mount `rs.RequireBearer()` first, then `rs.RequireToolScopes()` to hold every `tools/call` to the scopes that list the tool (pontive-spec 44 §12), then the MCP SDK's bearer middleware with a verifier over `rs.VerifyToken`, which hands the tools the principal:
+With the official [MCP Go SDK](https://github.com/modelcontextprotocol/go-sdk), mount `rs.RequireBearer()` first, then `rs.RequireToolScopes()` to refuse a `tools/call` the token holds no scope listing the tool for (pontive-spec 44 §12), then `mcpsdk.Bearer(rs)`, the MCP SDK's bearer middleware over the resource server, which hands the tools the principal. `mcpsdk.ToolScopes(rs)` holds every call to the same scopes and to its approval gate inside the server (see [Approvals](#approvals)):
 
 ```go
 rs, _ := resourceserver.New(resourceserver.Config{
@@ -94,33 +95,24 @@ rs, _ := resourceserver.New(resourceserver.Config{
 	},
 })
 
-verifier := func(ctx context.Context, token string, _ *http.Request) (*auth.TokenInfo, error) {
-	p, err := rs.VerifyToken(ctx, token)
-	if errors.Is(err, resourceserver.ErrInvalidToken) {
-		return nil, fmt.Errorf("%w: %v", auth.ErrInvalidToken, err)
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &auth.TokenInfo{Scopes: p.Scopes, Expiration: p.ExpiresAt, UserID: p.Sub, Extra: map[string]any{"principal": p}}, nil
-}
-bearer := auth.RequireBearerToken(verifier, &auth.RequireBearerTokenOptions{
-	ResourceMetadataURL: rs.MetadataURL(),
-	ClockSkew:           rs.Leeway(),
-})
+server := mcp.NewServer(&mcp.Implementation{Name: "acme-files", Version: "1.0.0"}, nil)
+server.AddReceivingMiddleware(mcpsdk.ToolScopes(rs))
+// server.AddTool / mcp.AddTool …
 
 handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil)
-mux := http.NewServeMux()
 // RequireBearer verifies the token and answers 401 itself; RequireToolScopes then refuses a
 // tools/call the token holds no listing scope for (403 insufficient_scope, before the transport,
-// which a client steps up from); bearer hands the tools the principal.
-mux.Handle("/mcp", rs.RequireBearer()(rs.RequireToolScopes()(bearer(handler))))
+// which a client steps up from), leaving the approval gate to ToolScopes; mcpsdk.Bearer hands
+// the tools the principal.
+scopes := rs.RequireToolScopes(resourceserver.ToolScopesOptions{Approvals: resourceserver.ToolApprovalsHandler})
+mux := http.NewServeMux()
+mux.Handle("/mcp", rs.RequireBearer()(scopes(mcpsdk.Bearer(rs)(handler))))
 http.ListenAndServe(":8080", rs.WellKnown(mux))
 
-// In a tool: req.Extra.TokenInfo.Extra["principal"].(*resourceserver.Principal)
+// In a tool: mcpsdk.PrincipalFrom(req)
 ```
 
-`RequireToolScopes` reads the principal `RequireBearer` puts in the request's context; the MCP SDK's middleware never puts it there, so behind that middleware alone `RequireToolScopes` answers every call `500`. [`examples/mcp`](examples/mcp) is this server, with a test that runs it.
+`RequireToolScopes` reads the principal `RequireBearer` puts in the request's context; the MCP SDK's middleware never puts it there, so behind that middleware alone `RequireToolScopes` answers every call `500`. A verifier of your own works with `ToolScopes` when it puts the principal in `TokenInfo.Extra[mcpsdk.PrincipalKey]`. [`examples/mcp`](examples/mcp) is this server, with a test that runs it.
 
 `MetadataFetch` reads the metadata and the tool map from Pontive instead (`GET /v1/apis/{api_id}`), and `AuthorizationServerMetadataProxy` serves `/.well-known/oauth-authorization-server` for older MCP clients.
 
@@ -193,7 +185,12 @@ if errors.As(err, &ar) {
 
 `errors.Is` tells the reason: `approval.ErrRequired`, `ErrDenied`, `ErrExpired` (a retry asks again), `ErrQueueFull`, `ErrRateLimited`, `ErrLimitReached`, `ErrUnavailable`. Only a check with `CheckOptions.Approval` makes or spends a request: a plain check, `CheckBatch` (per item, `Decision.Err`) and listings only report one, and `FilterAccessible` leaves such items out (`FailOnApprovalRequired` to get the error instead).
 
-**MCP tools.** A tool reached through a scope in the token's `approval_scopes` is gated: `RequireToolScopes` makes one action check by token, naming the scope on the API (`sys_api`), with the SHA-256 digest of the call's canonical arguments and a summary ("Call {tool title}" unless `ToolSummaries` writes one). Until the person approves, the agent gets a tool error result naming the approval URL; its next identical call goes through. Every other tool call stays local.
+**MCP tools.** A tool reached through a scope in the token's `approval_scopes` is gated: one action check by token, naming the scope on the API (`sys_api`), with the SHA-256 digest of the call's canonical arguments and a summary ("Call {tool title}" unless `ToolSummaries` writes one). Every other tool call stays local.
+
+- **In the server** (`mcpsdk.ToolScopes`, with `RequireToolScopes` in its `ToolApprovalsHandler` layer, as [above](#mcp-servers)): while the person must approve, a client that declared URL-mode elicitation is asked to open the approval page, and once it answers the check is made once more, pinned to the approval request (`ToolCallOptions.RequestID`); the tool runs if the person approved by then. A client on MCP 2025-11-25 or earlier is sent `elicitation/create` (`mode: "url"`) during the call; one on 2026-07-28 gets an input-required result carrying it, and its retry carries the answer. Otherwise, or when the retry still waits, the call's result is a tool error naming the approval URL, and the agent's next identical call goes through once approved.
+- **Before the transport** (`RequireToolScopes` in its default layer): the agent gets a tool error result naming the approval URL, with no elicitation; a call let through there is not asked about again by `ToolScopes`.
+
+A denial, an expiry, a limit (with `retry_after` when Pontive sent one) and an approval that cannot be asked for are tool errors too.
 
 ```go
 rs, _ := resourceserver.New(resourceserver.Config{
@@ -272,11 +269,11 @@ key, err := client.Instances.CreateSecretKey(ctx, instance.ID, &platform.CreateS
 
 ## Examples
 
-[`examples/`](examples) is a separate module (so chi and the MCP SDK never reach your `go.sum`):
+[`examples/`](examples) is a separate module (so chi never reaches your `go.sum`):
 
 - [`examples/api`](examples/api): an API on `net/http`.
 - [`examples/api-chi`](examples/api-chi): the same API on chi, with a test against a local mock issuer.
-- [`examples/mcp`](examples/mcp): an MCP server on the official MCP Go SDK, with per-tool scopes and a test.
+- [`examples/mcp`](examples/mcp): an MCP server on the official MCP Go SDK, with per-tool scopes, the approval gate and a test.
 - [`examples/webapp`](examples/webapp): a web app with sign-in.
 
 ## Design notes
@@ -288,7 +285,7 @@ key, err := client.Instances.CreateSecretKey(ctx, instance.ID, &platform.CreateS
 
 ## Scope
 
-Everything `@pontive/server` does on a server, the management API client included, except URL-mode elicitation for gated MCP tools (a tool error naming the approval URL instead), keyless provisioning from inside a dev server (use `npx pontive@latest init`) and the React provider's props.
+Everything `@pontive/server` does on a server, the management API client included, except keyless provisioning from inside a dev server (use `npx pontive@latest init`) and the React provider's props.
 
 ## License
 

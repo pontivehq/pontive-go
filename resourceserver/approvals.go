@@ -186,8 +186,9 @@ func (rs *ResourceServer) HasPermission(ctx context.Context, p *Principal, permi
 // gateTool asks Pontive about a tool call when a scope the principal reaches
 // the tool through is in approval_scopes (pontive-spec 51 §10.2). held are the
 // token's scopes that list the tool. arguments nil means the call's details
-// are unknown: no digest is sent.
-func (rs *ResourceServer) gateTool(ctx context.Context, p *Principal, name string, held []string, arguments json.RawMessage) error {
+// are unknown: no digest is sent. checked is true when it asked Pontive and
+// the call was allowed.
+func (rs *ResourceServer) gateTool(ctx context.Context, p *Principal, name string, held []string, arguments json.RawMessage, o ToolCallOptions) (checked bool, err error) {
 	gated := ""
 	for _, s := range held {
 		if slices.Contains(p.ApprovalScopes, s) {
@@ -196,28 +197,32 @@ func (rs *ResourceServer) gateTool(ctx context.Context, p *Principal, name strin
 		}
 	}
 	if gated == "" {
-		return nil
+		return false, nil
+	}
+	// A call the HTTP layer already let through is not asked about again.
+	if len(o.CallID) > 0 && p.takePassed(o.CallID, name) {
+		return false, nil
 	}
 	if rs.approvals.apiID == "" && rs.approvals.api != nil {
 		rs.warnOnce("approvals-api", "a tool call needs a person's approval, but no API id is configured (Approvals.APIID); it is refused approval_unavailable")
-		return unavailable("no API id is configured (Approvals.APIID)", gated, ResourceTypeAPI, "", name)
+		return false, unavailable("no API id is configured (Approvals.APIID)", gated, ResourceTypeAPI, "", name)
 	}
 
 	call := ToolCall{Name: name, Title: rs.toolTitle(ctx, name), Arguments: arguments}
-	var details approval.Context
+	details := approval.Context{RequestID: o.RequestID}
 	if arguments != nil {
 		digested := arguments
 		if rs.approvals.details != nil {
 			var err error
 			if digested, err = rs.approvals.details(ctx, call); err != nil {
-				return fmt.Errorf("the details of a call to %s: %w", name, err)
+				return false, fmt.Errorf("the details of a call to %s: %w", name, err)
 			}
 		}
 		digest, err := approval.DigestJSON(digested)
 		if err != nil {
 			// Duplicate member names, say: details read two ways must not
 			// bind one approval.
-			return rs.insufficientPermission(fmt.Sprintf("the arguments of the call to the tool %q cannot be digested: %v", name, err))
+			return false, rs.insufficientPermission(fmt.Sprintf("the arguments of the call to the tool %q cannot be digested: %v", name, err))
 		}
 		details.DetailsDigest = digest
 	}
@@ -230,12 +235,12 @@ func (rs *ResourceServer) gateTool(ctx context.Context, p *Principal, name strin
 
 	ok, err := rs.actionCheck(ctx, p, gated, ResourceTypeAPI, rs.approvals.apiID, name, details)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if !ok {
-		return rs.insufficientPermission(fmt.Sprintf("Pontive refused the call to the tool %q", name))
+		return false, rs.insufficientPermission(fmt.Sprintf("Pontive refused the call to the tool %q", name))
 	}
-	return nil
+	return true, nil
 }
 
 func (rs *ResourceServer) warnOnce(key, msg string) {

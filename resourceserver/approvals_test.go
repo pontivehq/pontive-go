@@ -397,3 +397,51 @@ func TestToolGateRefusesArgumentsItCannotDigest(t *testing.T) {
 		t.Fatalf("%v, %d checks", err, h.calls())
 	}
 }
+
+func TestToolGateLayers(t *testing.T) {
+	is := testissuer.New(t)
+	h := newApprovalHost(t)
+	rs, _ := newRS(t, is, func(c *Config) { c.Scopes = gatedScopes }, withApprovals(h))
+	ctx := context.Background()
+	token := is.AccessToken(resource, testissuer.Claims{"scope": "files:write", "approval_scopes": []string{"files:write"}})
+	handlerLayer := ToolScopesOptions{Approvals: ToolApprovalsHandler}
+
+	// The handler layer tests scopes only: no check, and a missing scope is still refused.
+	p := mustVerify(t, rs, token)
+	if err := rs.AuthorizeToolCalls(ctx, p, []byte(toolCall(1, "write_file", `{}`)), handlerLayer); err != nil || h.calls() != 0 {
+		t.Fatalf("handler layer: %v, %d checks", err, h.calls())
+	}
+	reader := mustVerify(t, rs, is.AccessToken(resource, testissuer.Claims{"scope": "files:read"}))
+	if err := rs.AuthorizeToolCalls(ctx, reader, []byte(toolCall(1, "write_file", `{}`)), handlerLayer); !errors.Is(err, ErrInsufficientScope) {
+		t.Fatalf("handler layer scope: %v", err)
+	}
+
+	// A retry pins the request it is for.
+	h.answers = []map[string]any{approvalAnswer("approval_required")}
+	if err := rs.AuthorizeTool(ctx, p, "write_file", json.RawMessage(`{}`), ToolCallOptions{RequestID: "apr_1"}); !errors.Is(err, approval.ErrRequired) {
+		t.Fatal(err)
+	}
+	if path(h.last(t), "context", "approval_request_id") != "apr_1" {
+		t.Fatalf("pinned: %v", h.last(t)["context"])
+	}
+
+	// A call the HTTP layer let through after a check is not asked about
+	// again by its id, once; another id, tool or principal is.
+	p = mustVerify(t, rs, token)
+	if err := rs.AuthorizeToolCalls(ctx, p, []byte(toolCall(7, "write_file", `{}`))); err != nil || h.calls() != 2 {
+		t.Fatalf("http layer: %v, %d checks", err, h.calls())
+	}
+	if err := rs.AuthorizeTool(ctx, p, "write_file", json.RawMessage(`{}`), ToolCallOptions{CallID: json.RawMessage("7.0")}); err != nil || h.calls() != 2 {
+		t.Fatalf("passed: %v, %d checks", err, h.calls())
+	}
+	if err := rs.AuthorizeTool(ctx, p, "write_file", json.RawMessage(`{}`), ToolCallOptions{CallID: json.RawMessage("7")}); err != nil || h.calls() != 3 {
+		t.Fatalf("passed once: %v, %d checks", err, h.calls())
+	}
+	_ = rs.AuthorizeToolCalls(ctx, p, []byte(toolCall(8, "write_file", `{}`)))
+	other := mustVerify(t, rs, token)
+	_ = rs.AuthorizeTool(ctx, other, "write_file", json.RawMessage(`{}`), ToolCallOptions{CallID: json.RawMessage("8")})
+	_ = rs.AuthorizeTool(ctx, p, "write_file", json.RawMessage(`{}`), ToolCallOptions{CallID: json.RawMessage(`"8"`)})
+	if h.calls() != 6 {
+		t.Fatalf("another principal or id: %d checks", h.calls())
+	}
+}

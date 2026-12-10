@@ -59,4 +59,13 @@ func TestRequiredError(t *testing.T) {
 	if IsReason("") || IsReason("forbidden") {
 		t.Fatal("IsReason")
 	}
+
+	// A limit says when to try again, when the answer did.
+	limited := &RequiredError{Reason: ReasonRateLimited, Tool: "write_file", RetryAfter: 30 * time.Second}
+	if text := limited.ToolResultText(); !strings.HasSuffix(text, " Try again in 30 seconds.") || !strings.Contains(text, "write_file") {
+		t.Fatal(text)
+	}
+	if text := (&RequiredError{Reason: ReasonQueueFull}).ToolResultText(); strings.Contains(text, "Try again in") {
+		t.Fatal(text)
+	}
 }

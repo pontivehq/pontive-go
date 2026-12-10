@@ -11,6 +11,7 @@ import (
 
 	"github.com/pontivehq/pontive-go/internal/testissuer"
 	"github.com/pontivehq/pontive-go/resourceserver"
+	"github.com/pontivehq/pontive-go/resourceserver/mcpsdk"
 )
 
 const resource = "http://localhost:8080/mcp"
@@ -49,11 +50,12 @@ const (
 )
 
 // TestMCPServer runs the README's MCP wiring: RequireBearer, then
-// RequireToolScopes, then the MCP SDK's bearer middleware and transport.
+// RequireToolScopes, then mcpsdk.Bearer and the transport, with ToolScopes
+// in the server.
 func TestMCPServer(t *testing.T) {
 	is := testissuer.New(t)
 	rs := newResourceServer(t, is)
-	h := rs.WellKnown(routes(rs, newServer()))
+	h := rs.WellKnown(routes(rs, newServer(rs)))
 	reader := is.AccessToken(resource, testissuer.Claims{"scope": "files:read"})
 
 	// A session, as a client opens one.
@@ -102,7 +104,7 @@ func TestMCPServer(t *testing.T) {
 func TestMCPServerWithTheSDKClient(t *testing.T) {
 	is := testissuer.New(t)
 	rs := newResourceServer(t, is)
-	srv := httptest.NewServer(rs.WellKnown(routes(rs, newServer())))
+	srv := httptest.NewServer(rs.WellKnown(routes(rs, newServer(rs))))
 	t.Cleanup(srv.Close)
 
 	token := is.AccessToken(resource, testissuer.Claims{"scope": "files:read"})
@@ -142,8 +144,8 @@ func (t withToken) RoundTrip(r *http.Request) (*http.Response, error) {
 func TestRequireToolScopesNeedsRequireBearer(t *testing.T) {
 	is := testissuer.New(t)
 	rs := newResourceServer(t, is)
-	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return newServer() }, nil)
-	broken := bearer(rs)(rs.RequireToolScopes()(handler))
+	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return newServer(rs) }, nil)
+	broken := mcpsdk.Bearer(rs)(rs.RequireToolScopes()(handler))
 
 	reader := is.AccessToken(resource, testissuer.Claims{"scope": "files:read"})
 	if rec := post(t, broken, reader, "", initialize); rec.Code != http.StatusInternalServerError {

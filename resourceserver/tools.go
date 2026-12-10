@@ -82,6 +82,43 @@ func (rs *ResourceServer) toolTitle(ctx context.Context, name string) string {
 	return name
 }
 
+// ToolCallOptions are what AuthorizeTool knows of a call beyond its name and
+// arguments.
+type ToolCallOptions struct {
+	// RequestID pins the approval request a retry is for
+	// (context.approval_request_id): the one an elicitation or a tool error
+	// named. A request that does not match the call is ignored.
+	RequestID string
+	// CallID is the call's JSON-RPC id. A call AuthorizeToolCalls (or
+	// RequireToolScopes) already let through after an approval check is not
+	// asked about again for the same principal, so a one-call approval is
+	// never spent twice.
+	CallID json.RawMessage
+}
+
+// ToolApprovals says where RequireToolScopes runs a tool call's approval
+// gate (pontive-spec 51 §10.2).
+type ToolApprovals string
+
+const (
+	// ToolApprovalsHTTP, the default: RequireToolScopes and
+	// AuthorizeToolCalls gate the call before the transport, and answer a
+	// refused single call with an MCP tool error naming the approval URL.
+	ToolApprovalsHTTP ToolApprovals = "http"
+	// ToolApprovalsHandler: they test scopes only and leave the gate to the
+	// MCP server, where mcpsdk.ToolScopes can send a client that declared
+	// URL-mode elicitation the approval page. Use it only with a handler
+	// gate, or approval rules go unenforced.
+	ToolApprovalsHandler ToolApprovals = "handler"
+)
+
+// ToolScopesOptions are the options of RequireToolScopes and
+// AuthorizeToolCalls.
+type ToolScopesOptions struct {
+	// Approvals is where the approval gate runs; default ToolApprovalsHTTP.
+	Approvals ToolApprovals
+}
+
 // AuthorizeTool refuses a principal that holds none of the scopes listing the
 // tool: a *BearerError 403 insufficient_scope naming every scope that lists
 // it, any one of which would do. A tool no scope lists follows UnlistedTools.
@@ -91,11 +128,28 @@ func (rs *ResourceServer) toolTitle(ctx context.Context, name string) string {
 // makes one action check by token, with the digest of arguments and the
 // tool's summary, and answers an *approval.RequiredError until the person
 // approved. arguments are the call's arguments as sent ({} for none); nil
-// sends no digest, for a caller that does not know them.
-func (rs *ResourceServer) AuthorizeTool(ctx context.Context, p *Principal, name string, arguments json.RawMessage) error {
+// sends no digest, for a caller that does not know them. opts pin the
+// approval request a retry is for, and name the call's JSON-RPC id.
+func (rs *ResourceServer) AuthorizeTool(ctx context.Context, p *Principal, name string, arguments json.RawMessage, opts ...ToolCallOptions) error {
+	held, err := rs.toolScopes(ctx, p, name)
+	if err != nil || len(held) == 0 {
+		return err
+	}
+	var o ToolCallOptions
+	if len(opts) > 0 {
+		o = opts[0]
+	}
+	_, err = rs.gateTool(ctx, p, name, held, arguments, o)
+	return err
+}
+
+// toolScopes are the token's scopes that list the tool, or the refusal of a
+// token that holds none. None and no error: an unlisted tool UnlistedTools
+// allows.
+func (rs *ResourceServer) toolScopes(ctx context.Context, p *Principal, name string) ([]string, error) {
 	scopes, err := rs.ScopesForTool(ctx, name)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if len(scopes) == 0 {
 		if _, seen := rs.warnedTools.LoadOrStore(name, true); !seen {
@@ -106,14 +160,14 @@ func (rs *ResourceServer) AuthorizeTool(ctx context.Context, p *Principal, name 
 			rs.logger.Warn(warnPrefix+msg, "resource", rs.resource, "tool", name)
 		}
 		if rs.unlistedTools == UnlistedToolsAllow {
-			return nil
+			return nil, nil
 		}
 		// No scope could allow it, so the challenge names none and asks for no step-up.
 		challenge := "Bearer"
 		if rs.location != nil {
 			challenge += " resource_metadata=" + quote(rs.location.url)
 		}
-		return &BearerError{
+		return nil, &BearerError{
 			Status:          http.StatusForbidden,
 			Code:            CodeInsufficientScope,
 			WWWAuthenticate: challenge,
@@ -127,24 +181,25 @@ func (rs *ResourceServer) AuthorizeTool(ctx context.Context, p *Principal, name 
 		}
 	}
 	if len(held) > 0 {
-		return rs.gateTool(ctx, p, name, held, arguments)
+		return held, nil
 	}
-	return rs.insufficientScope(scopes, fmt.Sprintf("the token holds none of the scopes that list the tool %q: %s", name, strings.Join(scopes, ", ")))
+	return nil, rs.insufficientScope(scopes, fmt.Sprintf("the token holds none of the scopes that list the tool %q: %s", name, strings.Join(scopes, ", ")))
 }
 
 // AuthorizeToolCalls runs AuthorizeTool for every tools/call in a JSON-RPC
 // message or batch, as an MCP client posts it; any other message passes, and
 // so does a body that is not JSON (the MCP server refuses it itself). It
 // returns the first refusal. Run it on the body before the MCP transport sees
-// it, so a scope refusal is an HTTP 403 the client can step up from.
-func (rs *ResourceServer) AuthorizeToolCalls(ctx context.Context, p *Principal, body []byte) error {
-	_, _, err := rs.authorizeToolCalls(ctx, p, body)
+// it, so a scope refusal is an HTTP 403 the client can step up from. With
+// ToolApprovalsHandler it tests scopes only.
+func (rs *ResourceServer) AuthorizeToolCalls(ctx context.Context, p *Principal, body []byte, opts ...ToolScopesOptions) error {
+	_, _, err := rs.authorizeToolCalls(ctx, p, body, opts)
 	return err
 }
 
 // authorizeToolCalls is AuthorizeToolCalls, also returning the refused
 // message's id and whether the body was a batch.
-func (rs *ResourceServer) authorizeToolCalls(ctx context.Context, p *Principal, body []byte) (json.RawMessage, bool, error) {
+func (rs *ResourceServer) authorizeToolCalls(ctx context.Context, p *Principal, body []byte, opts []ToolScopesOptions) (json.RawMessage, bool, error) {
 	type message struct {
 		ID     json.RawMessage `json:"id"`
 		Method string          `json:"method"`
@@ -152,6 +207,10 @@ func (rs *ResourceServer) authorizeToolCalls(ctx context.Context, p *Principal, 
 			Name      any             `json:"name"`
 			Arguments json.RawMessage `json:"arguments"`
 		} `json:"params"`
+	}
+	layer := ToolApprovalsHTTP
+	if len(opts) > 0 && opts[0].Approvals != "" {
+		layer = opts[0].Approvals
 	}
 	var batch []json.RawMessage
 	trimmed := bytes.TrimSpace(body)
@@ -172,12 +231,23 @@ func (rs *ResourceServer) authorizeToolCalls(ctx context.Context, p *Principal, 
 		if m.Method != "tools/call" || !ok {
 			continue
 		}
+		held, err := rs.toolScopes(ctx, p, name)
+		if err != nil {
+			return m.ID, isBatch, err
+		}
+		if len(held) == 0 || layer == ToolApprovalsHandler {
+			continue
+		}
 		args := m.Params.Arguments
 		if len(args) == 0 || string(args) == "null" {
 			args = json.RawMessage("{}")
 		}
-		if err := rs.AuthorizeTool(ctx, p, name, args); err != nil {
+		checked, err := rs.gateTool(ctx, p, name, held, args, ToolCallOptions{})
+		if err != nil {
 			return m.ID, isBatch, err
+		}
+		if checked {
+			p.markPassed(m.ID, name)
 		}
 	}
 	return nil, isBatch, nil
@@ -192,10 +262,15 @@ func (rs *ResourceServer) authorizeToolCalls(ctx context.Context, p *Principal, 
 // answered here, without reaching next, with an MCP tool error result whose
 // text names the approval URL (pontive-spec 51 §7.2); the agent calls the
 // tool again once the person approved, and that call goes through. In a
-// batch it is a 403 with the approval in the body instead.
+// batch it is a 403 with the approval in the body instead. A call let
+// through here is not asked about again by mcpsdk.ToolScopes.
+//
+// With ToolApprovalsHandler it tests scopes only and leaves the gate to
+// mcpsdk.ToolScopes in the MCP server, which can send a client that declared
+// URL-mode elicitation the approval page; use it only with that gate.
 //
 //	mux.Handle("POST /mcp", rs.RequireBearer()(rs.RequireToolScopes()(mcpHandler)))
-func (rs *ResourceServer) RequireToolScopes() func(http.Handler) http.Handler {
+func (rs *ResourceServer) RequireToolScopes(opts ...ToolScopesOptions) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			p := PrincipalFrom(r.Context())
@@ -219,7 +294,7 @@ func (rs *ResourceServer) RequireToolScopes() func(http.Handler) http.Handler {
 				return
 			}
 			r.Body = io.NopCloser(bytes.NewReader(body))
-			if id, batch, err := rs.authorizeToolCalls(r.Context(), p, body); err != nil {
+			if id, batch, err := rs.authorizeToolCalls(r.Context(), p, body, opts); err != nil {
 				var ae *approval.RequiredError
 				if errors.As(err, &ae) && !batch && len(id) > 0 && string(id) != "null" {
 					writeToolError(w, id, ae)

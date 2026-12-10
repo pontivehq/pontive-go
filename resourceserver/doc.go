@@ -50,7 +50,11 @@
 // [*approval.RequiredError] carrying the approval URL. An HTTP route answers
 // it 403 {"error": {"code": "approval_required", "approval_request_id",
 // "approval_url", "retry_after"}}; a tools/call gets an MCP tool error result
-// naming the URL. The caller retries once the person approved.
+// naming the URL. The caller retries once the person approved. In an MCP
+// server on the official MCP Go SDK, the mcpsdk package gates the call inside
+// the server instead ([ToolApprovalsHandler]), where it asks a client that
+// declared URL-mode elicitation to open the approval page, then checks once
+// more, pinned to the request ([ToolCallOptions].RequestID).
 //
 // The checks need a credential holding sys:authz:check ([Config].Approvals,
 // or PONTIVE_SECRET_KEY), and a tool gate the API's id. Without them, or when

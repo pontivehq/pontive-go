@@ -240,13 +240,25 @@ func (e *RequiredError) message() string {
 	case ReasonExpired:
 		return what + "'s approval request expired. Making it again asks for a new approval."
 	case ReasonQueueFull:
-		return what + " needs approval, but too many approval requests are pending. Wait for some to be decided."
+		return what + " needs approval, but too many approval requests are pending. Wait for some to be decided." + e.retryIn()
 	case ReasonRateLimited:
-		return what + " needs approval, but too many approval requests were made just now. Retry later."
+		return what + " needs approval, but too many approval requests were made just now. Retry later." + e.retryIn()
 	case ReasonLimitReached:
 		return what + " needs approval, but this instance's approval requests are used up for the period."
 	case ReasonUnavailable:
 		return what + " needs a person's approval, which this server cannot ask for right now (approval_unavailable). It was not made."
 	}
 	return what + " was refused: " + e.Reason
+}
+
+// retryIn says when to retry, when the answer said: " Try again in 30 seconds."
+func (e *RequiredError) retryIn() string {
+	s := int(e.RetryAfter.Seconds())
+	if s <= 0 {
+		return ""
+	}
+	if s == 1 {
+		return " Try again in 1 second."
+	}
+	return fmt.Sprintf(" Try again in %d seconds.", s)
 }
