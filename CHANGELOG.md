@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.11.0](https://github.com/pontivehq/pontive-go/compare/v0.10.1...v0.11.0) (2026-12-10)
+
+
+### Features
+
+* approval rules take callers, agent_ids and acting, regenerated from management-api aba2388 ([303509f](https://github.com/pontivehq/pontive-go/commit/303509fa668b866c099faf2ae8cc9ee9b724e8b0))
+
 ## [0.10.1](https://github.com/pontivehq/pontive-go/compare/v0.10.0...v0.10.1) (2026-12-10)
 
 
