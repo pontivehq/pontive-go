@@ -56,6 +56,18 @@
 // declared URL-mode elicitation to open the approval page, then checks once
 // more, pinned to the request ([ToolCallOptions].RequestID).
 //
+// A tool call is gated once, however many rounds it takes. On MCP 2026-07-28
+// a tool that needs the client's input answers input required and the client
+// calls again, a new request each round. [ResourceServer.ContinueToolCall]
+// seals the tool's requestState in a continuation, an HMAC binding this API,
+// the principal, the tool and the digest of its arguments, good for
+// [ContinuationTTL] and one round; the next round echoes it
+// ([ToolCallOptions].RequestState) and is let through with no second check,
+// so a one-call approval is not spent twice. The key is derived from the
+// approvals credential, so replicas sharing the secret key open each other's
+// continuations; [Approvals].Continuations is where each is marked used,
+// this process's memory unless you give a store the replicas share.
+//
 // The checks need a credential holding sys:authz:check ([Config].Approvals,
 // or PONTIVE_SECRET_KEY), and a tool gate the API's id. Without them, or when
 // the authz host refuses the credential, fails, answers something unreadable

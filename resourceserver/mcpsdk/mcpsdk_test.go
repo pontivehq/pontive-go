@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -86,7 +88,7 @@ func newFixture(t *testing.T, version string, withCredential bool, chain func(*r
 		Resource: resource,
 		Scopes: []resourceserver.Scope{
 			{Key: "files:read", Tools: []resourceserver.Tool{{Name: "read_file"}}},
-			{Key: "files:write", Tools: []resourceserver.Tool{{Name: "write_file", Title: "Write a file"}}},
+			{Key: "files:write", Tools: []resourceserver.Tool{{Name: "write_file", Title: "Write a file"}, {Name: "deploy"}}},
 		},
 	}
 	if withCredential {
@@ -111,6 +113,27 @@ func newFixture(t *testing.T, version string, withCredential bool, chain func(*r
 	}
 	mcp.AddTool(server, &mcp.Tool{Name: "write_file", Description: "Write a file"}, handler)
 	mcp.AddTool(server, &mcp.Tool{Name: "read_file", Description: "Read a file"}, handler)
+	// deploy has the client confirm twice by input-required rounds of its
+	// own, its step in requestState.
+	mcp.AddTool(server, &mcp.Tool{Name: "deploy", Description: "Deploy"}, func(_ context.Context, req *mcp.CallToolRequest, _ map[string]any) (*mcp.CallToolResult, any, error) {
+		f.mu.Lock()
+		f.calls = append(f.calls, req.Params)
+		f.mu.Unlock()
+		confirm := func(step string) *mcp.CallToolResult {
+			return &mcp.CallToolResult{RequestState: step, InputRequests: mcp.InputRequestMap{"confirm": &mcp.ElicitParams{
+				Mode: "form", Message: "Deploy, " + step + "?", RequestedSchema: map[string]any{"type": "object", "properties": map[string]any{}},
+			}}}
+		}
+		switch req.Params.RequestState {
+		case "":
+			return confirm("step=1"), nil, nil
+		case "step=1":
+			return confirm("step=2"), nil, nil
+		case "step=2":
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "deployed for " + mcpsdk.PrincipalFrom(req).Sub}}}, nil, nil
+		}
+		return nil, nil, fmt.Errorf("deploy: unknown state %q", req.Params.RequestState)
+	})
 	server.AddReceivingMiddleware(mcpsdk.ToolScopes(rs))
 
 	transport := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: version == ""})
@@ -163,7 +186,7 @@ func (f *fixture) connect(t *testing.T, token, answer string) *client {
 	c := &client{}
 	opts := &mcp.ClientOptions{}
 	if answer != "" {
-		opts.Capabilities = &mcp.ClientCapabilities{Elicitation: &mcp.ElicitationCapabilities{URL: &mcp.URLElicitationCapabilities{}}}
+		opts.Capabilities = &mcp.ClientCapabilities{Elicitation: &mcp.ElicitationCapabilities{Form: &mcp.FormElicitationCapabilities{}, URL: &mcp.URLElicitationCapabilities{}}}
 		opts.ElicitationHandler = func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
 			c.mu.Lock()
 			c.elicited = append(c.elicited, req.Params)
@@ -190,9 +213,12 @@ func (f *fixture) connect(t *testing.T, token, answer string) *client {
 
 func (c *client) write(t *testing.T) (text string, isError bool) {
 	t.Helper()
-	res, err := c.session.CallTool(context.Background(), &mcp.CallToolParams{
-		Name: "write_file", Arguments: map[string]any{"path": "src/app.ts", "content": "hi"},
-	})
+	return c.call(t, "write_file", map[string]any{"path": "src/app.ts", "content": "hi"})
+}
+
+func (c *client) call(t *testing.T, name string, args map[string]any) (text string, isError bool) {
+	t.Helper()
+	res, err := c.session.CallTool(context.Background(), &mcp.CallToolParams{Name: name, Arguments: args})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -357,5 +383,128 @@ func TestWithoutAPrincipal(t *testing.T) {
 	res, err := session.CallTool(context.Background(), &mcp.CallToolParams{Name: "write_file", Arguments: map[string]any{}})
 	if err != nil || !res.IsError || !strings.Contains(res.Content[0].(*mcp.TextContent).Text, "verified Pontive access token") {
 		t.Fatalf("%v %+v", err, res)
+	}
+}
+
+func httpLayer(rs *resourceserver.ResourceServer, h http.Handler) http.Handler {
+	return rs.RequireBearer()(rs.RequireToolScopes()(mcpsdk.Bearer(rs)(h)))
+}
+
+// requiredAfter answers allowed once, then approval required: an approval
+// spent on the first check is never there for a second.
+func requiredAfter(first ...map[string]any) []map[string]any {
+	answers := slices.Concat(first, []map[string]any{{"decision": true}})
+	for range 10 {
+		answers = append(answers, required)
+	}
+	return answers
+}
+
+func TestAToolsOwnRoundsSpendOneApproval(t *testing.T) {
+	// deploy asks the client twice by its own rounds. On 2026-07-28 each is
+	// a new request; its continuation lets it through, with no second check.
+	for _, tc := range []struct {
+		name, version string
+		chain         func(*resourceserver.ResourceServer, http.Handler) http.Handler
+		elicited      int
+	}{
+		{"in the server, 2026-07-28", "", handlerLayer, 3},
+		{"in the server, 2025-11-25", legacy, handlerLayer, 3},
+		{"before the transport, 2026-07-28", "", httpLayer, 2},
+		{"before the transport, 2025-11-25", legacy, httpLayer, 2},
+	} {
+		f := newFixture(t, tc.version, true, tc.chain)
+		f.authz.answers = requiredAfter(required)
+		c := f.connect(t, f.agentToken("files:write"), "accept")
+		if tc.elicited == 2 {
+			// No elicitation there: the agent calls again once approved.
+			if text, isError := c.call(t, "deploy", map[string]any{"env": "prod"}); !isError || !strings.Contains(text, approvalURL) {
+				t.Fatalf("%s: %v %q", tc.name, isError, text)
+			}
+		}
+		text, isError := c.call(t, "deploy", map[string]any{"env": "prod"})
+		if isError || text != "deployed for user_alice" || len(f.authz.contexts()) != 2 || len(c.elicited) != tc.elicited {
+			t.Fatalf("%s: %v %q, checks %d, elicited %d", tc.name, isError, text, len(f.authz.contexts()), len(c.elicited))
+		}
+		// The tool ran three rounds with its own state and answers, never
+		// the approval's.
+		f.mu.Lock()
+		calls := f.calls
+		f.mu.Unlock()
+		if len(calls) != 3 {
+			t.Fatalf("%s: ran %d", tc.name, len(calls))
+		}
+		for i, want := range []string{"", "step=1", "step=2"} {
+			_, confirmed := calls[i].InputResponses["confirm"]
+			if calls[i].RequestState != want || confirmed != (i > 0) || len(calls[i].InputResponses) != min(i, 1) {
+				t.Fatalf("%s: round %d: %+v", tc.name, i, calls[i])
+			}
+		}
+	}
+}
+
+func TestAContinuationForAnotherCallIsGated(t *testing.T) {
+	f := newFixture(t, "", true, handlerLayer)
+	f.authz.answers = requiredAfter()
+	ctx := context.Background()
+	// Clients that drive the rounds themselves, with no elicitation: a gated
+	// call is the tool error naming the approval URL.
+	raw := func(token string) *mcp.ClientSession {
+		transport := &mcp.StreamableClientTransport{Endpoint: f.url, HTTPClient: &http.Client{Transport: bearerTransport{token}}, MaxRetries: -1}
+		s, err := mcp.NewClient(&mcp.Implementation{Name: "agent", Version: "1.0.0"}, &mcp.ClientOptions{MultiRoundTrip: &mcp.MultiRoundTripOptions{Disabled: true}}).
+			Connect(ctx, transport, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = s.Close() })
+		return s
+	}
+	agent := raw(f.agentToken("files:write"))
+	call := func(s *mcp.ClientSession, name, env, state string) *mcp.CallToolResult {
+		t.Helper()
+		params := &mcp.CallToolParams{Name: name, Arguments: map[string]any{"env": env}, RequestState: state}
+		if state != "" {
+			params.InputResponses = mcp.InputResponseMap{"confirm": &mcp.ElicitResult{Action: "accept"}}
+		}
+		res, err := s.CallTool(ctx, params)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+
+	// Allowed, the approval spent: deploy asks to confirm, its state sealed.
+	first := call(agent, "deploy", "prod", "")
+	if !first.NeedsInput() || !strings.HasPrefix(first.RequestState, "pontive_call.") || resourceserver.ToolCallState(first.RequestState) != "step=1" || len(f.authz.contexts()) != 1 {
+		t.Fatalf("first: %+v, checks %d", first, len(f.authz.contexts()))
+	}
+
+	gated := func(why string, res *mcp.CallToolResult, checks int) {
+		t.Helper()
+		if !res.IsError || len(res.Content) != 1 || !strings.Contains(res.Content[0].(*mcp.TextContent).Text, approvalURL) || f.ran() != 1 || len(f.authz.contexts()) != checks {
+			t.Fatalf("%s: %+v, ran %d, checks %d", why, res, f.ran(), len(f.authz.contexts()))
+		}
+	}
+	gated("other arguments", call(agent, "deploy", "dev", first.RequestState), 2)
+	gated("another tool", call(agent, "write_file", "prod", first.RequestState), 3)
+	bob := raw(f.is.AccessToken(resource, testissuer.Claims{"sub": "user_bob", "scope": "files:write", "approval_scopes": []string{"files:write"}, "act": map[string]any{"sub": "agt_1"}}))
+	gated("another principal", call(bob, "deploy", "prod", first.RequestState), 4)
+	gated("its state altered", call(agent, "deploy", "prod", strings.TrimSuffix(first.RequestState, "step=1")+"step=2"), 5)
+	gated("forged", call(agent, "deploy", "prod", "pontive_call.4102444800.AAAAAAAAAAAAAAAAAAAAAA.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA.step=1"), 6)
+
+	// The same call's next round goes through unchecked, once.
+	next := call(agent, "deploy", "prod", first.RequestState)
+	if !next.NeedsInput() || resourceserver.ToolCallState(next.RequestState) != "step=2" || f.ran() != 2 || len(f.authz.contexts()) != 6 {
+		t.Fatalf("next: %+v, ran %d, checks %d", next, f.ran(), len(f.authz.contexts()))
+	}
+	f.mu.Lock()
+	seen := f.calls[1].RequestState
+	f.mu.Unlock()
+	if seen != "step=1" {
+		t.Fatalf("the tool saw %q", seen)
+	}
+	replayed := call(agent, "deploy", "prod", first.RequestState)
+	if !replayed.IsError || f.ran() != 2 || len(f.authz.contexts()) != 7 {
+		t.Fatalf("replayed: %+v, ran %d, checks %d", replayed, f.ran(), len(f.authz.contexts()))
 	}
 }

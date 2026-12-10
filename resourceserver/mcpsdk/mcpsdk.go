@@ -21,6 +21,18 @@
 // once approved. A denial, an expiry and an approval that cannot be asked for
 // are tool errors too.
 //
+// A call is gated once, however many rounds its tool takes. On 2026-07-28 a
+// tool that asks the client for input answers input required, and each
+// round after is a new request; once the gate let the call through, the
+// tool's requestState is sealed in a continuation (see
+// [resourceserver.ResourceServer.ContinueToolCall]) that lets the next round,
+// for the same principal, tool and arguments, through without another check,
+// so a one-call approval is spent once. The tool gets its own state back. A
+// continuation is good for five minutes and one round; a stale, replayed or
+// altered one, or one for another call, is checked as a new call. On earlier
+// revisions the SDK asks the client during the call, which is gated once
+// already.
+//
 //	server := mcp.NewServer(&mcp.Implementation{Name: "acme-files", Version: "1.0.0"}, nil)
 //	server.AddReceivingMiddleware(mcpsdk.ToolScopes(rs))
 //	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, nil)
@@ -123,6 +135,12 @@ func PrincipalFrom(req mcp.Request) *resourceserver.Principal {
 // there already: a call it let through is not asked about again, and one
 // waiting for approval was answered there, with no elicitation. Use
 // ToolApprovalsHandler to have the approval page sent by elicitation.
+//
+// When a tool the gate let through answers input required (MCP 2026-07-28),
+// its requestState carries the call's continuation, and the next round,
+// checked in either layer, is let through without spending an approval
+// again; the tool sees its own requestState. Do not use the input request
+// key "pontive_approval" in a tool.
 func ToolScopes(rs *resourceserver.ResourceServer) mcp.Middleware {
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
@@ -153,10 +171,12 @@ func gate(ctx context.Context, rs *resourceserver.ResourceServer, call *mcp.Call
 		if err != nil {
 			return refusal(err)
 		}
-		return run(stripped)
+		return runRound(ctx, rs, p, name, args, withState(stripped, resourceserver.ToolCallState(stripped.Params.RequestState)), run)
 	}
 
-	opts := resourceserver.ToolCallOptions{}
+	// A later round of a call the gate let through echoes its continuation,
+	// which lets it through once; the tool gets its own state back.
+	opts := resourceserver.ToolCallOptions{RequestState: call.Params.RequestState}
 	if call.ID.IsValid() {
 		if id, err := json.Marshal(call.ID.Raw()); err == nil {
 			opts.CallID = id
@@ -164,7 +184,7 @@ func gate(ctx context.Context, rs *resourceserver.ResourceServer, call *mcp.Call
 	}
 	err := rs.AuthorizeTool(ctx, p, name, args, opts)
 	if err == nil {
-		return run(call)
+		return runRound(ctx, rs, p, name, args, withState(call, resourceserver.ToolCallState(call.Params.RequestState)), run)
 	}
 	var ae *approval.RequiredError
 	if !errors.As(err, &ae) || ae.Reason != approval.ReasonRequired || ae.URL() == "" || ae.RequestID() == "" || !elicitsURL(call) {
@@ -195,7 +215,35 @@ func gate(ctx context.Context, rs *resourceserver.ResourceServer, call *mcp.Call
 	if err := rs.AuthorizeTool(ctx, p, name, args, resourceserver.ToolCallOptions{RequestID: ae.RequestID()}); err != nil {
 		return refusal(err)
 	}
-	return run(call)
+	return runRound(ctx, rs, p, name, args, call, run)
+}
+
+// runRound runs a call the gate let through. When the tool answers input
+// required (2026-07-28: on earlier revisions the SDK asks the client during
+// the call, and the tool's answer is final here), its requestState carries
+// the call's continuation, so the client's next round is not gated again.
+func runRound(ctx context.Context, rs *resourceserver.ResourceServer, p *resourceserver.Principal, name string, args json.RawMessage, call *mcp.CallToolRequest, run func(*mcp.CallToolRequest) (mcp.Result, error)) (mcp.Result, error) {
+	res, err := run(call)
+	r, ok := res.(*mcp.CallToolResult)
+	if err != nil || !ok || r == nil || (r.InputRequests == nil && r.RequestState == "") {
+		return res, err
+	}
+	state, err := rs.ContinueToolCall(ctx, p, name, args, r.RequestState)
+	if err != nil {
+		return nil, err
+	}
+	r.RequestState = state
+	return r, nil
+}
+
+// withState is the call as the tool sees it, with its own requestState.
+func withState(call *mcp.CallToolRequest, state string) *mcp.CallToolRequest {
+	if state == call.Params.RequestState {
+		return call
+	}
+	params := *call.Params
+	params.RequestState = state
+	return &mcp.CallToolRequest{Session: call.Session, Params: &params, Extra: call.Extra, ID: call.ID}
 }
 
 // elicitsURL reports whether the client declared URL-mode elicitation.

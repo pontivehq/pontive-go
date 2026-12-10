@@ -94,6 +94,13 @@ type ToolCallOptions struct {
 	// asked about again for the same principal, so a one-call approval is
 	// never spent twice.
 	CallID json.RawMessage
+	// RequestState is the requestState an MCP 2026-07-28 call echoes when it
+	// is the next round of a call that answered input required. A
+	// continuation ContinueToolCall sealed for the same principal, tool and
+	// arguments, unexpired and not used before, lets the call through the
+	// approval gate with no check (its scopes are still tested). Anything
+	// else is ignored, and the call is checked as a new one.
+	RequestState string
 }
 
 // ToolApprovals says where RequireToolScopes runs a tool call's approval
@@ -129,7 +136,9 @@ type ToolScopesOptions struct {
 // tool's summary, and answers an *approval.RequiredError until the person
 // approved. arguments are the call's arguments as sent ({} for none); nil
 // sends no digest, for a caller that does not know them. opts pin the
-// approval request a retry is for, and name the call's JSON-RPC id.
+// approval request a retry is for, name the call's JSON-RPC id, and carry the
+// requestState a later round of an MCP 2026-07-28 call echoes, whose
+// continuation lets it through the gate once (ContinueToolCall).
 func (rs *ResourceServer) AuthorizeTool(ctx context.Context, p *Principal, name string, arguments json.RawMessage, opts ...ToolCallOptions) error {
 	held, err := rs.toolScopes(ctx, p, name)
 	if err != nil || len(held) == 0 {
@@ -204,8 +213,9 @@ func (rs *ResourceServer) authorizeToolCalls(ctx context.Context, p *Principal, 
 		ID     json.RawMessage `json:"id"`
 		Method string          `json:"method"`
 		Params struct {
-			Name      any             `json:"name"`
-			Arguments json.RawMessage `json:"arguments"`
+			Name         any             `json:"name"`
+			Arguments    json.RawMessage `json:"arguments"`
+			RequestState json.RawMessage `json:"requestState"`
 		} `json:"params"`
 	}
 	layer := ToolApprovalsHTTP
@@ -242,11 +252,14 @@ func (rs *ResourceServer) authorizeToolCalls(ctx context.Context, p *Principal, 
 		if len(args) == 0 || string(args) == "null" {
 			args = json.RawMessage("{}")
 		}
-		checked, err := rs.gateTool(ctx, p, name, held, args, ToolCallOptions{})
+		// A requestState that is not a string is no continuation.
+		var state string
+		_ = json.Unmarshal(m.Params.RequestState, &state)
+		passed, err := rs.gateTool(ctx, p, name, held, args, ToolCallOptions{RequestState: state})
 		if err != nil {
 			return m.ID, isBatch, err
 		}
-		if checked {
+		if passed {
 			p.markPassed(m.ID, name)
 		}
 	}
@@ -263,7 +276,10 @@ func (rs *ResourceServer) authorizeToolCalls(ctx context.Context, p *Principal, 
 // text names the approval URL (pontive-spec 51 §7.2); the agent calls the
 // tool again once the person approved, and that call goes through. In a
 // batch it is a 403 with the approval in the body instead. A call let
-// through here is not asked about again by mcpsdk.ToolScopes.
+// through here is not asked about again by mcpsdk.ToolScopes. A later round
+// of an MCP 2026-07-28 call let through, whose params.requestState is the
+// continuation ContinueToolCall sealed (mcpsdk.ToolScopes does), goes through
+// without another check, once.
 //
 // With ToolApprovalsHandler it tests scopes only and leaves the gate to
 // mcpsdk.ToolScopes in the MCP server, which can send a client that declared

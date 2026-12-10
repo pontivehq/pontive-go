@@ -87,8 +87,9 @@ type Principal struct {
 	// evaluated). Nil without an act claim.
 	Actor *Actor
 
-	// passed are the tools/call messages AuthorizeToolCalls let through
-	// after an approval check: a handler gate does not ask about them again.
+	// passed are the tools/call messages AuthorizeToolCalls let through on
+	// the approval gate, after a check or by a continuation: a handler gate
+	// does not ask about them again.
 	passed *passedCalls
 }
 

@@ -111,6 +111,13 @@ type Approvals struct {
 	// it returns the JSON to digest. Default: the call's arguments, which is
 	// what every Pontive SDK digests.
 	ToolDetails func(ctx context.Context, call ToolCall) (json.RawMessage, error)
+	// Continuations records the continuations of gated MCP tool calls that
+	// have been used, so each lets one round of its call through
+	// (ResourceServer.ContinueToolCall). Default: this process's memory,
+	// where a continuation replayed to another replica within its
+	// ContinuationTTL goes unnoticed; behind a load balancer, give a store
+	// every replica shares.
+	Continuations ContinuationStore
 }
 
 // ToolSummary writes the summary the approver is shown for a call:

@@ -36,6 +36,8 @@ type approvals struct {
 	apiID     string
 	summaries map[string]ToolSummary
 	details   func(context.Context, ToolCall) (json.RawMessage, error)
+	// continuations carry a gated MCP tool call across its rounds.
+	continuations continuations
 }
 
 func (rs *ResourceServer) newApprovals(cfg Config) error {
@@ -54,6 +56,7 @@ func (rs *ResourceServer) newApprovals(cfg Config) error {
 			credential = pontive.SecretKey(key)
 		}
 	}
+	rs.approvals.continuations = newContinuations(credential, a.Continuations, rs.now)
 	if credential == nil {
 		rs.approvals.missing = "no credential is configured (Approvals.Credential or " + pontive.EnvSecretKey + ")"
 		return nil
@@ -183,25 +186,34 @@ func (rs *ResourceServer) HasPermission(ctx context.Context, p *Principal, permi
 	return rs.actionCheck(ctx, p, permission, resourceType, resourceID, "", c)
 }
 
+// gatedScope is the first of held, the token's scopes that list a tool, in
+// its approval_scopes: the scope a call to the tool is gated by, or "".
+func gatedScope(p *Principal, held []string) string {
+	for _, s := range held {
+		if slices.Contains(p.ApprovalScopes, s) {
+			return s
+		}
+	}
+	return ""
+}
+
 // gateTool asks Pontive about a tool call when a scope the principal reaches
 // the tool through is in approval_scopes (pontive-spec 51 §10.2). held are the
 // token's scopes that list the tool. arguments nil means the call's details
-// are unknown: no digest is sent. checked is true when it asked Pontive and
-// the call was allowed.
-func (rs *ResourceServer) gateTool(ctx context.Context, p *Principal, name string, held []string, arguments json.RawMessage, o ToolCallOptions) (checked bool, err error) {
-	gated := ""
-	for _, s := range held {
-		if slices.Contains(p.ApprovalScopes, s) {
-			gated = s
-			break
-		}
-	}
+// are unknown: no digest is sent. passed is true when the gate let the call
+// through here: Pontive allowed it, or it continues a call that was.
+func (rs *ResourceServer) gateTool(ctx context.Context, p *Principal, name string, held []string, arguments json.RawMessage, o ToolCallOptions) (passed bool, err error) {
+	gated := gatedScope(p, held)
 	if gated == "" {
 		return false, nil
 	}
 	// A call the HTTP layer already let through is not asked about again.
 	if len(o.CallID) > 0 && p.takePassed(o.CallID, name) {
 		return false, nil
+	}
+	// Nor is a later round of a call the gate let through (MCP 2026-07-28).
+	if o.RequestState != "" && rs.continues(ctx, p, name, arguments, o.RequestState) {
+		return true, nil
 	}
 	if rs.approvals.apiID == "" && rs.approvals.api != nil {
 		rs.warnOnce("approvals-api", "a tool call needs a person's approval, but no API id is configured (Approvals.APIID); it is refused approval_unavailable")
