@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.12.0](https://github.com/pontivehq/pontive-go/compare/v0.11.0...v0.12.0) (2026-12-10)
+
+
+### Features
+
+* gated MCP tools send the approval page by URL-mode elicitation ([0d6e97d](https://github.com/pontivehq/pontive-go/commit/0d6e97da8a38e45a5856c19420c352623c4a9fe2))
+
 ## [0.11.0](https://github.com/pontivehq/pontive-go/compare/v0.10.1...v0.11.0) (2026-12-10)
 
 
