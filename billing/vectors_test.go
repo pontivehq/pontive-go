@@ -84,6 +84,14 @@ const sharedVectors = `{
       "customer": "org"
     },
     {
+      "name": "a token delegated to an agent names no third-party client, even when it carries the claim",
+      "row": 4,
+      "claims": {"sub": "user_alice", "client_id": "agt_research", "org_id": "org_acme", "third_party_client": {"id": "app_mcpclient", "origin": "cimd"}, "act": {"sub": "agt_research"}},
+      "options": {},
+      "attribution": {"actor": {"type": "agent", "id": "agt_research"}, "on_behalf_of": {"type": "user", "id": "user_alice"}, "third_party_client_id": null, "via": null},
+      "customer": "org"
+    },
+    {
       "name": "a call a service account relayed is the user via the service account, through the third-party client the exchange copied",
       "row": 5,
       "claims": {"sub": "user_alice", "client_id": "sa_backend", "org_id": "org_acme", "act": {"sub": "sa_backend"}, "third_party_client": {"id": "app_mcpclient", "origin": "cimd"}},
@@ -151,8 +159,8 @@ func readVectors(t *testing.T) []vector {
 	if err := dec.Decode(&doc); err != nil {
 		t.Fatalf("the shared vectors: %v", err)
 	}
-	if len(doc.Vectors) != 13 {
-		t.Fatalf("the shared vectors: %d, want 13", len(doc.Vectors))
+	if len(doc.Vectors) != 14 {
+		t.Fatalf("the shared vectors: %d, want 14", len(doc.Vectors))
 	}
 	return doc.Vectors
 }
