@@ -1,0 +1,72 @@
+package billing_test
+
+import (
+	"context"
+	"errors"
+	"log"
+	"net/http"
+	"time"
+
+	"github.com/pontivehq/pontive-go/billing"
+	"github.com/pontivehq/pontive-go/resourceserver"
+)
+
+// Bill an API call's usage to the caller's organization, attributed to the
+// caller: the user, the agent acting for them, or the third-party client
+// they came through.
+func Example() {
+	b, err := billing.New(billing.Config{}) // PONTIVE_SECRET_KEY: a secret key with the usage_consume role
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = b.Close(ctx) // sends what is pending
+	}()
+
+	handler := func(w http.ResponseWriter, r *http.Request) {
+		p := resourceserver.PrincipalFrom(r.Context())
+		requestID := r.Header.Get("X-Request-ID")
+
+		res, err := b.Entitlements.FromToken(p).Consume(r.Context(), billing.ConsumeRequest{
+			Feature: "ai_credits", Quantity: "12", TransactionID: requestID,
+		})
+		switch {
+		case errors.Is(err, billing.ErrCustomerUnresolved):
+			http.Error(w, "no billing account for this caller", http.StatusPaymentRequired)
+			return
+		case err != nil:
+			http.Error(w, "billing unavailable", http.StatusServiceUnavailable)
+			return
+		case !res.Allowed:
+			http.Error(w, "limit reached: "+res.Reason, http.StatusPaymentRequired)
+			return
+		}
+
+		// … do the work, then record what it used.
+		err = b.Usage.FromToken(p).Track(r.Context(), billing.Event{
+			TransactionID: requestID,
+			EventType:     "llm_completion",
+			Properties:    map[string]any{"model": "gpt-5", "input_tokens": 1830, "output_tokens": 412},
+		})
+		if err != nil {
+			log.Printf("usage not tracked: %v", err)
+		}
+	}
+	_ = handler
+}
+
+// An agent's own token outside any organization names the Customer that
+// pays; the attribution still comes from the token.
+func ExampleUsage_FromToken() {
+	b, _ := billing.New(billing.Config{})
+	handler := func(w http.ResponseWriter, r *http.Request) {
+		p := resourceserver.PrincipalFrom(r.Context())
+		_ = b.Usage.FromToken(p, billing.TokenOptions{CustomerID: "cus_…"}).Track(r.Context(), billing.Event{
+			TransactionID: r.Header.Get("X-Request-ID"),
+			EventType:     "search",
+		})
+	}
+	_ = handler
+}

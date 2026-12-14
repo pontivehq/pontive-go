@@ -2,7 +2,7 @@
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/pontivehq/pontive-go.svg)](https://pkg.go.dev/github.com/pontivehq/pontive-go)
 
-Server-side [Pontive](https://www.pontive.com) for Go: protect an API or an MCP server with Pontive access tokens, sign users in to a web app on its server, check permissions for a verified caller, and manage your instance through the management API.
+Server-side [Pontive](https://www.pontive.com) for Go: protect an API or an MCP server with Pontive access tokens, sign users in to a web app on its server, check permissions for a verified caller, bill its usage to the right Customer, and manage your instance through the management API.
 
 ```sh
 go get github.com/pontivehq/pontive-go/resourceserver   # an API or MCP server
@@ -21,6 +21,7 @@ Go 1.25 or later. One dependency, [`go-jose`](https://github.com/go-jose/go-jose
 | [`serverauth`](https://pkg.go.dev/github.com/pontivehq/pontive-go/serverauth) | Web apps: sign-in, callback, sign-out and organization switching routes, an encrypted session cookie, safe token refresh. |
 | [`authz`](https://pkg.go.dev/github.com/pontivehq/pontive-go/authz) | Permission checks and listings for a verified principal, delegated agents included (AuthZEN). |
 | [`approval`](https://pkg.go.dev/github.com/pontivehq/pontive-go/approval) | Agent approvals: the "approval required" error, the details digest, and CIBA for agents that ask a person in advance. |
+| [`billing`](https://pkg.go.dev/github.com/pontivehq/pontive-go/billing) | Usage billed to a verified caller's organization and attributed to who used, the user, the agent acting for them or the third-party client they came through: batched usage events, entitlement checks and consumes. |
 | [`management`](https://pkg.go.dev/github.com/pontivehq/pontive-go/management) | The management API client: users, organizations, apps, roles, webhooks, billing and the rest, one method per operation. |
 
 It is the Go counterpart of [`@pontive/server`](https://www.npmjs.com/package/@pontive/server): the same options, the same `PONTIVE_*` environment variables, the same error codes and the same session cookie format.
@@ -224,6 +225,34 @@ token, err := ciba.RequestApproval(ctx, approval.BackchannelRequest{
 ```
 
 `RequestApproval` is `Start` (`/oauth2/bc-authorize`) then `Poll` (the token endpoint's CIBA grant, honouring `authorization_pending` and `slow_down`); a denial matches `approval.ErrDenied`, a timeout `approval.ErrExpired`, and a caller that gives up cancels its request. The approval is spent by the resource server's check, not by holding the token.
+
+## Bill usage to the caller
+
+`billing` sends usage and decides entitlements for the principal a resource server verified. `FromToken` fills who used from the token and finds who pays, so per-member and per-agent breakdowns and limits need no extra code.
+
+```go
+b, err := billing.New(billing.Config{}) // PONTIVE_SECRET_KEY: a secret key with the usage_consume role
+if err != nil {
+	log.Fatal(err)
+}
+defer b.Close(shutdownCtx) // sends what is pending
+
+p := resourceserver.PrincipalFrom(r.Context())
+res, err := b.Entitlements.FromToken(p).Consume(ctx, billing.ConsumeRequest{Feature: "ai_credits", Quantity: "12", TransactionID: requestID})
+// res.Allowed, res.Reason, res.Warnings
+
+err = b.Usage.FromToken(p).Track(ctx, billing.Event{
+	TransactionID: requestID, // yours, fixed when the usage happens, the same on every resend
+	EventType:     "llm_completion",
+	Properties:    map[string]any{"model": "gpt-5", "input_tokens": 1830},
+})
+```
+
+- **Who used.** A user's token is the user, with the third-party client it was issued to (`Principal.ThirdPartyClient`, from the `third_party_client` claim, an `app_` id, never a CIMD URL); an agent's own token is the agent and its running copy; a service account's own token the service account; a token delegated to an agent is the agent, on behalf of the user; a call a service account relayed is the user, `via` the service account, keeping the third-party client. Any other token is sent unattributed. `billing.AttributionOf(p)` is the mapping alone.
+- **Who pays.** The Customer you pass, `billing.TokenOptions{CustomerID: "cus_…"}`, whatever the token carries; else the token's organization's, looked up on the authz host (`GET /v1/entitlements/customer`) and cached for five minutes; else `billing.ErrCustomerUnresolved`, with nothing sent: a token outside any organization, such as an agent's own, or an organization with no Customer. The SDK never creates Customers.
+- **Delivery.** `Track` queues the event and returns. Batches of up to 500 events go at least every second; a 429, a 5xx or a network failure is retried with the same transaction ids, honouring `Retry-After`. An event ingest rejects (`customer_not_found`, `duplicate_mismatch`, …) and a batch that could not be delivered reach `Config.OnError` as a `*billing.RejectedError` or `*billing.DeliveryError`. `Flush` sends what is pending now; `Close` does on shutdown, bounded by its context.
+- **Checks and consumes.** `Check` and `Consume` name the same Customer and actor, and answer the API's `Warnings`; a denial is `Allowed: false` with a `Reason`, not an error. A consume is idempotent on its transaction id, so a `429 consume_busy` is retried after its `Retry-After`, as a 5xx is.
+- **Without a token.** `b.Usage.Track(ctx, billing.Event{CustomerID: "cus_…", …})` names the Customer itself, and sends `Attribution` as you assert it, for an `external` actor of your own; a key with only the `usage_ingest` role can do this and nothing more.
 
 ## Manage your instance
 

@@ -1,0 +1,80 @@
+// Package billing bills usage to the caller a resource server verified, and
+// says who used (pontive-spec 33, SDK; 53): usage events, sent in batches to
+// the ingest host, and entitlement checks and consumes on the authz host.
+//
+//	b, err := billing.New(billing.Config{}) // PONTIVE_SECRET_KEY: a secret key with the usage_consume role
+//	if err != nil {
+//		log.Fatal(err)
+//	}
+//	defer b.Close(context.Background()) // sends what is pending
+//
+//	// In a handler behind resourceserver's middleware:
+//	p := resourceserver.PrincipalFrom(r.Context())
+//	err = b.Usage.FromToken(p).Track(ctx, billing.Event{
+//		TransactionID: requestID, // yours, fixed when the usage happens
+//		EventType:     "llm_completion",
+//		Properties:    map[string]any{"model": "gpt-5", "input_tokens": 1830},
+//	})
+//	res, err := b.Entitlements.FromToken(p).Consume(ctx, billing.ConsumeRequest{
+//		Feature: "ai_credits", Quantity: "12", TransactionID: requestID,
+//	})
+//	if err == nil && !res.Allowed {
+//		// res.Reason says why
+//	}
+//
+// # Who used
+//
+// FromToken fills each event's, check's and consume's attribution from the
+// verified [resourceserver.Principal], never from a raw token, by
+// pontive-spec 33's table ([AttributionOf]):
+//
+//   - a user's token: the user, with the third-party client it was issued
+//     to, from its third_party_client claim ([resourceserver.Principal].ThirdPartyClient);
+//   - an agent's own token: the agent and its running copy;
+//   - a service account's own token: the service account;
+//   - a token delegated to an agent: the agent and act's running copy, on
+//     behalf of the user;
+//   - a call a service account relayed: the user, via the service account,
+//     with the third-party client the exchange copied.
+//
+// Any other token is sent unattributed.
+//
+// # Who pays
+//
+// The Customer [TokenOptions].CustomerID names, whatever the token carries.
+// Otherwise the token's organization's (org_id), looked up once with GET
+// /v1/entitlements/customer on the authz host and cached
+// ([Config].CustomerTTL). Otherwise [ErrCustomerUnresolved], with nothing
+// sent: a token outside any organization, such as an agent's own, or an
+// organization with no Customer. The SDK never creates Customers.
+//
+// # Delivery
+//
+// Track checks the event, queues it and returns. Events are sent in batches
+// of up to 500, each waiting at most a second ([Config].BatchSize,
+// [Config].FlushInterval). A batch that meets a 429, a 5xx or a network
+// failure is retried whole, with the same transaction ids, after the
+// answer's Retry-After or a backoff; the ingest host deduplicates them. An
+// event the ingest host rejects, such as customer_not_found, and a batch
+// that could not be delivered reach [Config].OnError. [Client.Close] sends
+// what is pending; call it on shutdown, with a context that bounds the wait:
+//
+//	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+//	defer stop()
+//	// … serve until ctx is done, then:
+//	shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+//	defer cancel()
+//	_ = b.Close(shutdown)
+//
+// A consume is idempotent on its transaction id, so it is retried the same
+// way: a 429 consume_busy, which billing answers while the Customer's
+// counters are busy, after its Retry-After.
+//
+// # The key
+//
+// FromToken sends usage, checks and consumes, and looks up who pays, so its
+// secret key holds the usage_consume role: sys:meter:ingest,
+// sys:billing:check and instance:read (pontive-spec 42). A key with
+// usage_ingest can [Usage.Track] with an explicit CustomerID and nothing
+// more.
+package billing
