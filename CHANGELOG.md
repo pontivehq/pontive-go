@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.14.0](https://github.com/pontivehq/pontive-go/compare/v0.13.0...v0.14.0) (2026-12-14)
+
+
+### Features
+
+* the principal names the third-party client its token was issued to ([36490c7](https://github.com/pontivehq/pontive-go/commit/36490c7e90861808375cce38d0b2a088270db8ff))
+* usage and entitlements from a verified token, in the billing package ([767ba94](https://github.com/pontivehq/pontive-go/commit/767ba9408f726fe77e8866ac86467c14d998606b))
+
 ## [0.13.0](https://github.com/pontivehq/pontive-go/compare/v0.12.1...v0.13.0) (2026-12-14)
 
 
