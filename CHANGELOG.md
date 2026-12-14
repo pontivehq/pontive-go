@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.0](https://github.com/pontivehq/pontive-go/compare/v0.12.1...v0.13.0) (2026-12-14)
+
+
+### Features
+
+* usage attribution on ingest, check and consume, and the paying Customer lookup, regenerated from management-api b7fe2e2 ([c63ab2d](https://github.com/pontivehq/pontive-go/commit/c63ab2d81501850a30f7e250dc678ff59ecde2ff))
+
 ## [0.12.1](https://github.com/pontivehq/pontive-go/compare/v0.12.0...v0.12.1) (2026-12-10)
 
 
