@@ -36,6 +36,12 @@
 // authority is the intersection of both. Never read or write your own data by
 // Sub alone for one; check by token with the authz package.
 //
+// A token issued to a third-party app, an MCP client admitted by its metadata
+// document (CIMD) or one that registered itself (DCR), names the app in its
+// third_party_client claim: [Principal].ThirdPartyClient, its app_… id and
+// origin. A token a service account relayed carries the one the exchange
+// copied from the subject token. The billing package attributes usage to it.
+//
 // # Approvals
 //
 // A customer can require a person's approval before an agent or a

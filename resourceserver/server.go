@@ -408,6 +408,7 @@ func principalOf(token string, claims map[string]any) (*Principal, error) {
 	if s, ok := claims["agent_instance"].(string); ok && kind == KindAgent {
 		p.AgentInstance = s
 	}
+	p.ThirdPartyClient = thirdPartyClientOf(claims["third_party_client"])
 	if exp, ok := jwtverify.NumericDate(claims["exp"]); ok {
 		p.ExpiresAt = exp
 	}
@@ -429,6 +430,18 @@ func principalOf(token string, claims map[string]any) (*Principal, error) {
 		return nil, ErrActor
 	}
 	return p, nil
+}
+
+// thirdPartyClientOf reads the third_party_client claim, { id, origin }; nil
+// when the token carries none, or one without an id.
+func thirdPartyClientOf(v any) *ThirdPartyClient {
+	claim, _ := v.(map[string]any)
+	id, _ := claim["id"].(string)
+	if id == "" {
+		return nil
+	}
+	origin, _ := claim["origin"].(string)
+	return &ThirdPartyClient{ID: id, Origin: origin}
 }
 
 func stringArray(v any) []string {

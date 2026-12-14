@@ -34,6 +34,25 @@ type Actor struct {
 	AgentInstance string
 }
 
+// The origins of a third-party client (pontive-spec 44 §8).
+const (
+	// OriginCIMD is a client admitted by its Client ID Metadata Document.
+	OriginCIMD = "cimd"
+	// OriginDCR is a client that registered itself (Dynamic Client Registration).
+	OriginDCR = "dcr"
+)
+
+// ThirdPartyClient is the third-party app a token was issued to, from its
+// third_party_client claim (pontive-spec 44 §8, §11).
+type ThirdPartyClient struct {
+	// ID is the app's app_… id. Usage is attributed to it, never to the
+	// token's client_id, which for a CIMD client is its metadata document's
+	// URL.
+	ID string
+	// Origin is how the client was admitted: OriginCIMD or OriginDCR.
+	Origin string
+}
+
 // Principal is the verified caller, as a handler sees it.
 //
 // Branch on IsDelegated. A delegated principal is an agent acting for a user:
@@ -71,6 +90,11 @@ type Principal struct {
 	Scopes []string
 	// AgentInstance is the agent instance, when the subject itself is an agent.
 	AgentInstance string
+	// ThirdPartyClient is the third-party app the token was issued to, from
+	// its third_party_client claim; nil for a first-party app's token. A
+	// token a service account relayed carries the one the exchange copied
+	// from the subject token.
+	ThirdPartyClient *ThirdPartyClient
 	// Token is the raw access token, to check permissions by token or call
 	// downstream.
 	Token string

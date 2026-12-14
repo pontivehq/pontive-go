@@ -131,6 +131,48 @@ func TestVerifyKindsAndDelegation(t *testing.T) {
 	}
 }
 
+func TestVerifyReadsTheThirdPartyClient(t *testing.T) {
+	is := testissuer.New(t)
+	rs, _ := newRS(t, is)
+
+	firstParty := mustVerify(t, rs, is.AccessToken(resource, nil))
+	if firstParty.ThirdPartyClient != nil {
+		t.Fatalf("a first-party app's token: %+v", firstParty.ThirdPartyClient)
+	}
+
+	cimd := mustVerify(t, rs, is.AccessToken(resource, testissuer.Claims{
+		"client_id":          "https://client.example.com/oauth/metadata.json",
+		"third_party_client": map[string]any{"id": "app_mcpclient", "origin": "cimd"},
+	}))
+	if c := cimd.ThirdPartyClient; c == nil || c.ID != "app_mcpclient" || c.Origin != OriginCIMD {
+		t.Fatalf("a CIMD client's token: %+v", c)
+	}
+	if cimd.ClientID != "https://client.example.com/oauth/metadata.json" {
+		t.Fatalf("client_id: %q", cimd.ClientID)
+	}
+
+	// A token a service account relayed carries the claim the exchange
+	// copied from the subject token.
+	relayed := mustVerify(t, rs, is.AccessToken(resource, testissuer.Claims{
+		"client_id":          "sa_backend",
+		"act":                map[string]any{"sub": "sa_backend"},
+		"third_party_client": map[string]any{"id": "app_dcrclient", "origin": "dcr"},
+	}))
+	if c := relayed.ThirdPartyClient; c == nil || c.ID != "app_dcrclient" || c.Origin != OriginDCR {
+		t.Fatalf("a relayed token: %+v", c)
+	}
+	if relayed.Actor == nil || relayed.Actor.Kind != KindServiceAccount {
+		t.Fatalf("relayed actor: %+v", relayed.Actor)
+	}
+
+	for _, claim := range []any{"app_x", map[string]any{"origin": "cimd"}, map[string]any{"id": 7}, []any{"app_x"}} {
+		p := mustVerify(t, rs, is.AccessToken(resource, testissuer.Claims{"third_party_client": claim}))
+		if p.ThirdPartyClient != nil {
+			t.Fatalf("a malformed claim %v: %+v", claim, p.ThirdPartyClient)
+		}
+	}
+}
+
 func TestVerifyIssuers(t *testing.T) {
 	is := testissuer.New(t)
 	other := testissuer.New(t)
