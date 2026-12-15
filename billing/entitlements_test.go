@@ -91,7 +91,7 @@ func TestCheckAndConsumeAnswerWarnings(t *testing.T) {
 			Feature: "ai_credits", TransactionID: "txn_1", EventType: "llm_completion",
 			Properties: map[string]any{"model": "gpt-5"},
 		})
-		if err != nil || consume.Allowed || consume.Reason != "allowance_exhausted" || len(consume.Warnings) != 1 {
+		if err != nil || consume.Allowed || deref(consume.Reason) != "allowance_exhausted" || len(consume.Warnings) != 1 {
 			t.Fatalf("a denial is an answer, not an error: %+v, %v", consume, err)
 		}
 
@@ -136,10 +136,10 @@ func TestAnActorLimitsDenialNamesTheLimitThatRefused(t *testing.T) {
 		delegated := &resourceserver.Principal{Sub: "user_alice", Kind: resourceserver.KindUser, OrgID: "org_acme", Actor: &resourceserver.Actor{Sub: "agt_research"}}
 		e := b.Entitlements.FromToken(delegated)
 		check, err := e.Check(t.Context(), CheckRequest{Feature: "ai_credits", Quantity: "5"})
-		if err != nil || check.Allowed || check.Reason != management.ReasonActorLimitReached {
+		if err != nil || check.Allowed || deref(check.Reason) != management.ReasonActorLimitReached {
 			t.Fatalf("Check: %+v, %v", check, err)
 		}
-		if l := check.ActorLimitReached(); l == nil || l.ActorLimitID != "alim_01" || l.Source != "customer" || l.Used != "96" || l.Target.ActorID != "agt_research" {
+		if l := check.ActorLimitReached(); l == nil || l.ActorLimitID != "alim_01" || l.Source != "customer" || deref(l.Used) != "96" || deref(l.Target.ActorID) != "agt_research" {
 			t.Fatalf("check's limit: %+v", l)
 		}
 		consume, err := e.Consume(t.Context(), ConsumeRequest{Feature: "ai_credits", Quantity: "5", TransactionID: "txn_1"})

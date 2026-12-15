@@ -10,7 +10,9 @@
 //
 // A workspace secret key or personal access token reaches one workspace, with
 // its role there. Retries, idempotency keys, typed errors and paging work as
-// in package management.
+// in package management, and so does null: a request field the API lets you
+// set to null is a [Nullable], left out by its zero value, null with [Null],
+// a value with [Value].
 //
 // A b2c project is upgraded to b2b once, never back: PreviewUpgrade states the
 // new charges and returns a token, and Upgrade takes it back. Its refusals

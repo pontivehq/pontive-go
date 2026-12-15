@@ -186,7 +186,7 @@ type CreateProjectRequest struct {
 // CreateSecretKeyRequest is a create secret key request.
 type CreateSecretKeyRequest struct {
 	// What the key is for (0–500 characters); null or absent for none
-	Description *string `json:"description,omitempty"`
+	Description Nullable[string] `json:"description,omitzero"`
 	// When the key stops working; null for never. Must be in the future.
 	ExpiresAt *string `json:"expires_at,omitempty"`
 	// Names the caller, e.g. billing-worker (1–100 characters) required: true
@@ -946,7 +946,7 @@ type ProjectUpgradeCharges struct {
 	B2bProjectProrated string `json:"b2b_project_prorated,omitempty"`
 	// The end of the current billing period, where b2b_project_prorated stops; null where nothing is
 	// prorated: no uplift on the contract, or a trial.
-	B2bProjectProratedUntil string `json:"b2b_project_prorated_until,omitempty"`
+	B2bProjectProratedUntil *string `json:"b2b_project_prorated_until,omitempty"`
 	// The uplift each billing period after the current one, at the contract's prices: a month's on a
 	// monthly contract, a year's on an annual one; zero where the contract carries no uplift.
 	B2bProjectRecurring string `json:"b2b_project_recurring,omitempty"`
@@ -1060,9 +1060,9 @@ type SecretKey struct {
 
 // SecretKeyCreator: Who created it
 type SecretKeyCreator struct {
-	Email string `json:"email,omitempty"`
-	ID    string `json:"id,omitempty"`
-	Name  string `json:"name,omitempty"`
+	Email string  `json:"email,omitempty"`
+	ID    *string `json:"id,omitempty"`
+	Name  string  `json:"name,omitempty"`
 }
 
 // SecretKeyLeak: Set while a leaked value still works
@@ -1179,7 +1179,7 @@ type UpdateProjectRequest struct {
 // UpdateSecretKeyRequest is a update secret key request.
 type UpdateSecretKeyRequest struct {
 	// A new description; null clears it, and leaving it out keeps it
-	Description *string `json:"description,omitempty"`
+	Description Nullable[string] `json:"description,omitzero"`
 	// A new name (1–100 characters)
 	Name *string `json:"name,omitempty"`
 	// A new role enum: admin,developer,support,viewer,usage_ingest,usage_consume One of: admin, developer,

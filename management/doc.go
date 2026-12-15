@@ -34,10 +34,15 @@
 // # Requests
 //
 // Request bodies are the generated structs; their optional fields are
-// pointers, set with [Ptr]. A list or map is left out when nil; an empty one
-// is sent as [] or {}, which clears what the API replaces whole, such as an
-// actor limit's warn_at. Query and header parameters are a Params struct
-// whose zero values are left out.
+// pointers, set with [Ptr]. A field the API lets you set to null is a
+// [Nullable]: its zero value leaves the field out, so the API keeps what it
+// has, [Null] sends null, which clears it, and [Value] sends a value. A list
+// or map is left out when nil; an empty one is sent as [] or {}, which clears
+// what the API replaces whole, such as an agent's metadata. Query and header
+// parameters are a Params struct whose zero values are left out.
+//
+// An answer's field that may be null is a pointer, nil when null, such as an
+// actor limit's Used.
 //
 // A call is retried on a 429, a 5xx or a network failure when it is safe to
 // repeat: any method but POST, or a POST that takes an X-Idempotency-Key,

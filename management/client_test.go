@@ -363,21 +363,21 @@ func TestRetryAfterIsReadOffTheRefusal(t *testing.T) {
 	}
 }
 
-// A request's list is left out only when nil: an empty one is sent, and
-// clears what the API replaces whole.
+// A request's list is left out when nil or, where it may be null, unset: an
+// empty one is sent, and clears what the API replaces whole.
 func TestAnEmptyRequestListIsSent(t *testing.T) {
 	f := newFakeAPI(t, func(w http.ResponseWriter, r *http.Request, _ int) {
 		writeJSON(w, 200, map[string]any{"object": "actor_limit", "id": "alim_1"})
 	})
 	c := newTestClient(t, f, Config{})
 	ctx := context.Background()
-	if _, err := c.Billing.ActorLimits.Update(ctx, "alim_1", &UpdateActorLimitRequest{WarnAt: []int64{}}); err != nil {
+	if _, err := c.Billing.ActorLimits.Update(ctx, "alim_1", &UpdateActorLimitRequest{WarnAt: Value([]int64{})}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := c.Billing.ActorLimits.Update(ctx, "alim_1", &UpdateActorLimitRequest{Allowance: Ptr("10")}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.Billing.Settings.Update(ctx, &UpdateBillingSettingsRequest{DefaultActorLimits: []ActorLimitParamsInput{}}, nil); err != nil {
+	if _, err := c.Billing.Settings.Update(ctx, &UpdateBillingSettingsRequest{DefaultActorLimits: Value([]ActorLimitParamsInput{})}, nil); err != nil {
 		t.Fatal(err)
 	}
 	calls := f.Calls()
@@ -406,8 +406,8 @@ func TestADecisionsLimitIsTypedByItsReason(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if l := check.ActorLimitReached(); l == nil || l.ActorLimitID != "alim_01" || l.Source != "customer" || l.Used != "96" ||
-		l.Target.ActorID != "agt_research" || l.Measure.Feature != "ai_credits" || check.MeteredLimit() != nil {
+	if l := check.ActorLimitReached(); l == nil || l.ActorLimitID != "alim_01" || l.Source != "customer" || valueOr(l.Used, "") != "96" ||
+		valueOr(l.Target.ActorID, "") != "agt_research" || valueOr(l.Measure.Feature, "") != "ai_credits" || check.MeteredLimit() != nil {
 		t.Errorf("check: %+v", l)
 	}
 	answer = `{"object":"entitlement_consumption","allowed":false,"value":"1000","reason":"actor_limit_reached","limit":` + refused + `,"event_id":null,"replayed":false,"warnings":[]}`
@@ -587,7 +587,7 @@ func TestBillingIsTypedAndTheAuthzAndIngestHosts(t *testing.T) {
 	})
 	c := newTestClient(t, f, Config{AuthzURL: f.server.URL, IngestURL: f.server.URL})
 	cust, err := c.Billing.Customers.Create(context.Background(), &CreateCustomerRequest{Name: Ptr("Acme")})
-	if err != nil || cust.Name != "Acme" || cust.Object != "customer" {
+	if err != nil || valueOr(cust.Name, "") != "Acme" || cust.Object != "customer" {
 		t.Fatalf("customer %v %v", cust, err)
 	}
 	if _, err := c.Authz.EvaluateAccess(context.Background(), &AuthZENEvaluation{}); err != nil {
@@ -616,7 +616,7 @@ func TestEntitlementsAreCheckedForAnOrganizationWithNoContextOrganization(t *tes
 		writeJSON(w, 200, map[string]any{"object": "entitlement_check", "allowed": true})
 	})
 	c := newTestClient(t, f, Config{AuthzURL: f.server.URL})
-	subject := &EntitlementSubjectInput{Type: Ptr("organization"), ID: Ptr("org_1")}
+	subject := Value(EntitlementSubjectInput{Type: Ptr("organization"), ID: Ptr("org_1")})
 	if _, err := c.Billing.Entitlements.Check(context.Background(), &CheckEntitlementRequest{Subject: subject, Feature: Ptr("sso")}); err != nil {
 		t.Fatal(err)
 	}

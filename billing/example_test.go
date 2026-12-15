@@ -53,10 +53,15 @@ func Example() {
 			// A limit on this member, agent or third-party client, not the
 			// organization's own allowance.
 			l := res.ActorLimitReached()
-			http.Error(w, "the "+l.Source+" limit for "+l.Target.Type+" is reached: "+l.Used+" of "+l.Allowance, http.StatusTooManyRequests)
+			msg := "the " + l.Source + " limit for " + l.Target.Type + " is reached"
+			if l.Used != nil { // null when the limit's meter no longer counts
+				msg += ": " + *l.Used + " of " + l.Allowance
+			}
+			http.Error(w, msg, http.StatusTooManyRequests)
 			return
 		case !res.Allowed:
-			http.Error(w, "limit reached: "+res.Reason, http.StatusPaymentRequired)
+			// A denial always names its reason; an allowed answer's is null.
+			http.Error(w, "limit reached: "+*res.Reason, http.StatusPaymentRequired)
 			return
 		}
 

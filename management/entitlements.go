@@ -78,15 +78,16 @@ func (r *CheckMyEntitlementResponse) MeteredLimit() *MeteredEntitlement {
 	return meteredLimit(r.Reason, r.Limit)
 }
 
-func actorLimitReached(reason string, limit json.RawMessage) *ActorLimitReached {
-	if reason != ReasonActorLimitReached {
+// reason is a decision's Reason, null when it is allowed.
+func actorLimitReached(reason *string, limit json.RawMessage) *ActorLimitReached {
+	if valueOr(reason, "") != ReasonActorLimitReached {
 		return nil
 	}
 	return decodeLimit[ActorLimitReached](limit)
 }
 
-func meteredLimit(reason string, limit json.RawMessage) *MeteredEntitlement {
-	if reason == ReasonActorLimitReached {
+func meteredLimit(reason *string, limit json.RawMessage) *MeteredEntitlement {
+	if valueOr(reason, "") == ReasonActorLimitReached {
 		return nil
 	}
 	return decodeLimit[MeteredEntitlement](limit)

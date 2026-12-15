@@ -56,10 +56,10 @@ func (q queued) input() management.SentUsageEventInput {
 		TransactionID:      management.Ptr(ev.TransactionID),
 		CustomerID:         management.Ptr(ev.CustomerID),
 		EventType:          management.Ptr(ev.EventType),
-		Timestamp:          management.Ptr(ev.Timestamp.UTC().Format(time.RFC3339Nano)),
+		Timestamp:          management.Value(ev.Timestamp.UTC().Format(time.RFC3339Nano)),
 		Actor:              ev.Attribution.Actor.input(),
 		OnBehalfOf:         ev.Attribution.OnBehalfOf.input(),
-		ThirdPartyClientID: optional(ev.Attribution.ThirdPartyClientID),
+		ThirdPartyClientID: nullable(ev.Attribution.ThirdPartyClientID),
 		Via:                ev.Attribution.Via.input(),
 	}
 	if q.properties != nil {
@@ -358,7 +358,7 @@ func (c *Client) send(ctx context.Context, batch []queued) {
 		}
 		switch {
 		case r.Status == "rejected":
-			c.report(&RejectedError{Event: batch[i].event, Code: r.Code, Message: r.Message, Violations: r.Violations})
+			c.report(&RejectedError{Event: batch[i].event, Code: deref(r.Code), Message: deref(r.Message), Violations: r.Violations})
 		case len(r.Warnings) > 0:
 			c.logger.Warn(warnPrefix+"an accepted usage event has warnings",
 				"transaction_id", batch[i].event.TransactionID, "event_type", batch[i].event.EventType, "warnings", r.Warnings)
