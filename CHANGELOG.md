@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.18.0](https://github.com/pontivehq/pontive-go/compare/v0.17.0...v0.18.0) (2026-12-15)
+
+
+### Features
+
+* actor limits' refusals match their own sentinels, and a check or consume answers the actor limit that refused ([d78f234](https://github.com/pontivehq/pontive-go/commit/d78f234786351af6977d72f7a1c93ac826b82bf7))
+
 ## [0.17.0](https://github.com/pontivehq/pontive-go/compare/v0.16.0...v0.17.0) (2026-12-15)
 
 
