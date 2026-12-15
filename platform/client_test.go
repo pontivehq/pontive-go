@@ -76,3 +76,73 @@ func TestConfig(t *testing.T) {
 		t.Fatalf("a personal access token from the environment: %v", err)
 	}
 }
+
+// A project's upgrade to b2b: the preview's figures and token, the upgrade
+// taking the token back, and each of its 409s matched by its own sentinel
+// (pontive-spec 54 §5.7, D14).
+func TestProjectUpgrade(t *testing.T) {
+	var refusal string
+	var body map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/projects/proj_1/upgrade":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"object": "project_upgrade_preview", "project_id": "proj_1", "plan": "pro", "irreversible": true,
+				"charges": map[string]any{
+					"currency": "USD", "b2b_project": "90.00", "b2b_project_prorated": "45.00",
+					"b2b_project_prorated_until": "2027-01-01T00:00:00Z", "b2b_project_recurring": "90.00",
+				},
+				"token": "1765790400.abc", "expires_at": "2026-12-15T09:45:00Z",
+			})
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/projects/proj_1/upgrade":
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if refusal != "" {
+				w.WriteHeader(http.StatusConflict)
+				_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"type": "conflict_error", "code": refusal, "message": "no"}})
+
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"object": "project", "id": "proj_1", "tenancy_mode": "b2b"})
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	client, err := platform.New(platform.Config{Credential: pontive.SecretKey("pontive_wsk_abc"), URL: srv.URL + "/v1", MaxRetries: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx := context.Background()
+
+	preview, err := client.Projects.PreviewUpgrade(ctx, "proj_1")
+	if err != nil || preview.Token != "1765790400.abc" || preview.Charges == nil ||
+		preview.Charges.B2bProjectProrated != "45.00" || preview.Charges.B2bProjectRecurring != "90.00" {
+		t.Fatalf("PreviewUpgrade %+v, %v", preview, err)
+	}
+
+	project, err := client.Projects.Upgrade(ctx, "proj_1", &platform.UpgradeProjectRequest{Token: platform.Ptr(preview.Token)})
+	if err != nil || project.TenancyMode != "b2b" || body["token"] != preview.Token {
+		t.Fatalf("Upgrade %+v, %v, sent %v", project, err, body)
+	}
+
+	sentinels := map[string]error{
+		platform.CodePreviewStale:              platform.ErrPreviewStale,
+		platform.CodeOrganizationLimitExceeded: platform.ErrOrganizationLimitExceeded,
+		platform.CodeTenancyModeB2B:            platform.ErrTenancyModeB2B,
+	}
+	for code, want := range sentinels {
+		refusal = code
+
+		_, err := client.Projects.Upgrade(ctx, "proj_1", &platform.UpgradeProjectRequest{Token: platform.Ptr(preview.Token)})
+		if !errors.Is(err, want) || !errors.Is(err, platform.ErrConflict) {
+			t.Errorf("%s: %v is not %v", code, err, want)
+		}
+
+		for other, sentinel := range sentinels {
+			if other != code && errors.Is(err, sentinel) {
+				t.Errorf("%s also matches %v", code, sentinel)
+			}
+		}
+	}
+}

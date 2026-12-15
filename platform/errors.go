@@ -77,9 +77,39 @@ var (
 	ErrServer             = errors.New("pontive: server error")         // 5xx
 )
 
-// Is matches the sentinel for the error's status.
+// The refusals of a project's upgrade to b2b, ProjectsService.Upgrade: each a
+// 409 with its own code, matched by errors.Is beside ErrConflict.
+var (
+	// ErrPreviewStale: the token is missing, expired or not the current
+	// preview's, or its figures no longer hold. Call PreviewUpgrade again,
+	// show the new figures, and upgrade with its token.
+	ErrPreviewStale = errors.New("pontive: preview_stale")
+	// ErrOrganizationLimitExceeded: an instance of the project holds more
+	// organizations than the workspace's plan allows. Change the plan first,
+	// then preview again.
+	ErrOrganizationLimitExceeded = errors.New("pontive: organization_limit_exceeded")
+	// ErrTenancyModeB2B: the project is already b2b. A project is upgraded
+	// once and never back.
+	ErrTenancyModeB2B = errors.New("pontive: tenancy_mode_b2b")
+)
+
+// The codes of the refusals above, as APIError.Code carries them.
+const (
+	CodePreviewStale              = "preview_stale"
+	CodeOrganizationLimitExceeded = "organization_limit_exceeded"
+	CodeTenancyModeB2B            = "tenancy_mode_b2b"
+)
+
+// Is matches the sentinel for the error's status, and for a 409 with one of
+// the upgrade's codes, that code's sentinel.
 func (e *APIError) Is(target error) bool {
 	switch target {
+	case ErrPreviewStale:
+		return e.StatusCode == http.StatusConflict && e.Code == CodePreviewStale
+	case ErrOrganizationLimitExceeded:
+		return e.StatusCode == http.StatusConflict && e.Code == CodeOrganizationLimitExceeded
+	case ErrTenancyModeB2B:
+		return e.StatusCode == http.StatusConflict && e.Code == CodeTenancyModeB2B
 	case ErrBadRequest:
 		return e.StatusCode == http.StatusBadRequest
 	case ErrUnauthorized:

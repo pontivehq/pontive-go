@@ -300,6 +300,20 @@ key, err := client.Instances.CreateSecretKey(ctx, instance.ID, &platform.CreateS
 
 `Config.URL` / `PONTIVE_PLATFORM_URL` points it at another installation.
 
+**Upgrading a project to b2b.** A `b2c` project is upgraded to `b2b` once, never back, by a workspace owner or admin. `PreviewUpgrade` returns the new charges in figures and a token valid 15 minutes; show them, then `Upgrade` with that token. A refusal is a 409 with its own sentinel:
+
+```go
+preview, err := client.Projects.PreviewUpgrade(ctx, "proj_…")
+// preview.Charges: B2bProject a month, B2bProjectProrated for the rest of the
+// billing period to B2bProjectProratedUntil, B2bProjectRecurring each period after.
+project, err := client.Projects.Upgrade(ctx, "proj_…", &platform.UpgradeProjectRequest{Token: platform.Ptr(preview.Token)})
+switch {
+case errors.Is(err, platform.ErrPreviewStale): // the figures moved or the token expired: preview again
+case errors.Is(err, platform.ErrOrganizationLimitExceeded): // an instance is over the plan's organization cap: change plan first
+case errors.Is(err, platform.ErrTenancyModeB2B): // already b2b
+}
+```
+
 ## Examples
 
 [`examples/`](examples) is a separate module (so chi never reaches your `go.sum`):

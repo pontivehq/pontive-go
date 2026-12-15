@@ -11,4 +11,15 @@
 // A workspace secret key or personal access token reaches one workspace, with
 // its role there. Retries, idempotency keys, typed errors and paging work as
 // in package management.
+//
+// A b2c project is upgraded to b2b once, never back: PreviewUpgrade states the
+// new charges and returns a token, and Upgrade takes it back. Its refusals
+// match ErrPreviewStale, preview again; ErrOrganizationLimitExceeded, change
+// plan first; and ErrTenancyModeB2B, already b2b.
+//
+//	preview, err := client.Projects.PreviewUpgrade(ctx, "proj_…")
+//	project, err := client.Projects.Upgrade(ctx, "proj_…", &platform.UpgradeProjectRequest{Token: platform.Ptr(preview.Token)})
+//	if errors.Is(err, platform.ErrPreviewStale) {
+//		…
+//	}
 package platform
