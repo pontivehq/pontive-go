@@ -14,7 +14,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"strconv"
 	"strings"
 	"time"
 
@@ -387,13 +386,8 @@ func retryable(status int, repeatable bool) bool {
 // else waits 0.5s doubling per attempt, at most 8s, with jitter.
 func backoff(attempt int, h http.Header) time.Duration {
 	if h != nil {
-		if ra := strings.TrimSpace(h.Get("Retry-After")); ra != "" {
-			if secs, err := strconv.ParseFloat(ra, 64); err == nil && secs >= 0 {
-				return min(time.Duration(secs*float64(time.Second)), maxRetryWait)
-			}
-			if t, err := http.ParseTime(ra); err == nil {
-				return min(max(time.Until(t), 0), maxRetryWait)
-			}
+		if d, ok := retryAfter(h); ok {
+			return min(d, maxRetryWait)
 		}
 	}
 	d := 0.5 * math.Pow(2, float64(attempt))

@@ -19,7 +19,8 @@
 //		Feature: "ai_credits", Quantity: "12", TransactionID: requestID,
 //	})
 //	if err == nil && !res.Allowed {
-//		// res.Reason says why
+//		// res.Reason says why; on actor_limit_reached,
+//		// res.ActorLimitReached() is the actor limit that refused
 //	}
 //
 // # Who used
@@ -68,7 +69,20 @@
 //
 // A consume is idempotent on its transaction id, so it is retried the same
 // way: a 429 consume_busy, which billing answers while the Customer's
-// counters are busy, after its Retry-After.
+// counters are busy, after its Retry-After. One still busy after the retries
+// matches management.ErrConsumeBusy, and its RetryAfter says when to try
+// again with the same transaction id.
+//
+// # Actor limits
+//
+// A limit on a member, an agent or third-party clients denies with Reason
+// actor_limit_reached, never an error. The answer's ActorLimitReached method
+// is then the actor limit that refused, the first in the order plan, manual,
+// customer: its id, source, target, counts, measure, allowance and Used
+// before the request. Otherwise MeteredLimit is the metered feature's limit.
+// The vendor's limits are managed with the management client's
+// Billing.ActorLimits; its refusals match management.ErrActorLimitConflict
+// and the other ErrActorLimit sentinels.
 //
 // # The key
 //

@@ -284,6 +284,170 @@ func TestErrorsCarryTheEnvelope(t *testing.T) {
 	}
 }
 
+// pontive-spec 39, Error Handling: each actor-limit refusal and consume_busy
+// matches its own sentinel beside its status's.
+func TestActorLimitRefusalsMatchTheirSentinels(t *testing.T) {
+	for _, tc := range []struct {
+		code      string
+		status    int
+		sentinel  error
+		forStatus error
+	}{
+		{CodeActorLimitConflict, 409, ErrActorLimitConflict, ErrConflict},
+		{CodeActorLimitQuotaReached, 409, ErrActorLimitQuotaReached, ErrConflict},
+		{CodeActorLimitFromPlan, 409, ErrActorLimitFromPlan, ErrConflict},
+		{CodeActorLimitNotAllowed, 403, ErrActorLimitNotAllowed, ErrForbidden},
+		{CodeActorLimitNotEditable, 403, ErrActorLimitNotEditable, ErrForbidden},
+		{CodeActorLimitTargetInvalid, 422, ErrActorLimitTargetInvalid, ErrUnprocessable},
+		{CodeActorLimitMeasureUnsupported, 422, ErrActorLimitMeasureUnsupported, ErrUnprocessable},
+		{CodeConsumeBusy, 429, ErrConsumeBusy, ErrRateLimited},
+	} {
+		t.Run(tc.code, func(t *testing.T) {
+			f := newFakeAPI(t, func(w http.ResponseWriter, r *http.Request, _ int) {
+				w.Header().Set("Retry-After", "0")
+				writeJSON(w, tc.status, map[string]any{"error": map[string]any{"code": tc.code, "param": "target.actor_id"}})
+			})
+			c := newTestClient(t, f, Config{})
+			_, err := c.Billing.ActorLimits.Update(context.Background(), "alim_1", &UpdateActorLimitRequest{Allowance: Ptr("10")})
+			var apiErr *APIError
+			if !errors.Is(err, tc.sentinel) || !errors.Is(err, tc.forStatus) || !errors.As(err, &apiErr) || apiErr.Param != "target.actor_id" {
+				t.Fatalf("%v", err)
+			}
+			matched := 0
+			for _, sentinel := range []error{
+				ErrActorLimitConflict, ErrActorLimitQuotaReached, ErrActorLimitFromPlan, ErrActorLimitNotAllowed,
+				ErrActorLimitNotEditable, ErrActorLimitTargetInvalid, ErrActorLimitMeasureUnsupported, ErrConsumeBusy,
+			} {
+				if errors.Is(err, sentinel) {
+					matched++
+				}
+			}
+			if matched != 1 {
+				t.Errorf("matches %d code sentinels, want 1", matched)
+			}
+		})
+	}
+	// A code matches its sentinel only at the status it is documented at.
+	wrong := &APIError{StatusCode: 422, Code: CodeActorLimitConflict}
+	if errors.Is(wrong, ErrActorLimitConflict) || !errors.Is(wrong, ErrUnprocessable) {
+		t.Errorf("a 422 actor_limit_conflict: %v", wrong)
+	}
+}
+
+func TestRetryAfterIsReadOffTheRefusal(t *testing.T) {
+	for _, tc := range []struct {
+		header string
+		want   time.Duration
+		ok     bool
+	}{
+		{"3", 3 * time.Second, true},
+		{"0.5", 500 * time.Millisecond, true},
+		{"", 0, false},
+		{"-1", 0, false},
+		{"NaN", 0, false},
+		{"soon", 0, false},
+		{"1e30", 24 * time.Hour, true},
+	} {
+		h := http.Header{}
+		if tc.header != "" {
+			h.Set("Retry-After", tc.header)
+		}
+		if d, ok := (&APIError{Header: h}).RetryAfter(); d != tc.want || ok != tc.ok {
+			t.Errorf("Retry-After %q: %v %v", tc.header, d, ok)
+		}
+	}
+	h := http.Header{}
+	h.Set("Retry-After", time.Now().Add(30*time.Second).UTC().Format(http.TimeFormat))
+	if d, ok := (&APIError{Header: h}).RetryAfter(); !ok || d <= 25*time.Second || d > 30*time.Second {
+		t.Errorf("an HTTP date: %v %v", d, ok)
+	}
+}
+
+// A request's list is left out only when nil: an empty one is sent, and
+// clears what the API replaces whole.
+func TestAnEmptyRequestListIsSent(t *testing.T) {
+	f := newFakeAPI(t, func(w http.ResponseWriter, r *http.Request, _ int) {
+		writeJSON(w, 200, map[string]any{"object": "actor_limit", "id": "alim_1"})
+	})
+	c := newTestClient(t, f, Config{})
+	ctx := context.Background()
+	if _, err := c.Billing.ActorLimits.Update(ctx, "alim_1", &UpdateActorLimitRequest{WarnAt: []int64{}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Billing.ActorLimits.Update(ctx, "alim_1", &UpdateActorLimitRequest{Allowance: Ptr("10")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Billing.Settings.Update(ctx, &UpdateBillingSettingsRequest{DefaultActorLimits: []ActorLimitParamsInput{}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	calls := f.Calls()
+	for i, want := range []string{`{"warn_at":[]}`, `{"allowance":"10"}`, `{"default_actor_limits":[]}`} {
+		if strings.TrimSpace(calls[i].Body) != want {
+			t.Errorf("call %d: %s, want %s", i, calls[i].Body, want)
+		}
+	}
+}
+
+// pontive-spec 39, Actor limits, Decision: on actor_limit_reached a
+// decision's limit is the actor limit that refused, never the feature's.
+func TestADecisionsLimitIsTypedByItsReason(t *testing.T) {
+	refused := `{"actor_limit_id":"alim_01","source":"customer","target":{"type":"actor","actor_type":"agent","actor_id":"agt_research","per":null},"counts":null,"measure":{"feature":"ai_credits","pricing_unit":null},"allowance":"100","used":"96"}`
+	metered := `{"allowance":"1000","used":"12","remaining":"988","limit":"hard","overage":"block","meter_id":"mtr_1"}`
+	var answer string
+	f := newFakeAPI(t, func(w http.ResponseWriter, r *http.Request, _ int) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, answer)
+	})
+	c := newTestClient(t, f, Config{AuthzURL: f.server.URL})
+	ctx := context.Background()
+
+	answer = `{"object":"entitlement_check","allowed":false,"value":"1000","reason":"actor_limit_reached","limit":` + refused + `,"warnings":[]}`
+	check, err := c.Billing.Entitlements.Check(ctx, &CheckEntitlementRequest{CustomerID: Ptr("cus_1"), Feature: Ptr("ai_credits")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l := check.ActorLimitReached(); l == nil || l.ActorLimitID != "alim_01" || l.Source != "customer" || l.Used != "96" ||
+		l.Target.ActorID != "agt_research" || l.Measure.Feature != "ai_credits" || check.MeteredLimit() != nil {
+		t.Errorf("check: %+v", l)
+	}
+	answer = `{"object":"entitlement_consumption","allowed":false,"value":"1000","reason":"actor_limit_reached","limit":` + refused + `,"event_id":null,"replayed":false,"warnings":[]}`
+	consume, err := c.Billing.Entitlements.Consume(ctx, &ConsumeEntitlementRequest{CustomerID: Ptr("cus_1"), Feature: Ptr("ai_credits"), TransactionID: Ptr("t")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l := consume.ActorLimitReached(); l == nil || l.Allowance != "100" || consume.MeteredLimit() != nil {
+		t.Errorf("consume: %+v", l)
+	}
+	var mine CheckMyEntitlementResponse
+	if err := json.Unmarshal([]byte(`{"allowed":false,"reason":"actor_limit_reached","limit":`+refused+`}`), &mine); err != nil {
+		t.Fatal(err)
+	}
+	if l := mine.ActorLimitReached(); l == nil || l.ActorLimitID != "alim_01" {
+		t.Errorf("the end user's check: %+v", l)
+	}
+
+	answer = `{"object":"entitlement_check","allowed":false,"value":"1000","reason":"allowance_exhausted","limit":` + metered + `,"warnings":[]}`
+	check, err = c.Billing.Entitlements.Check(ctx, &CheckEntitlementRequest{CustomerID: Ptr("cus_1"), Feature: Ptr("ai_credits")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := check.MeteredLimit(); m == nil || m.Remaining != "988" || check.ActorLimitReached() != nil {
+		t.Errorf("metered: %+v", m)
+	}
+	answer = `{"object":"entitlement_check","allowed":true,"value":true,"reason":null,"limit":null,"warnings":[]}`
+	check, err = c.Billing.Entitlements.Check(ctx, &CheckEntitlementRequest{CustomerID: Ptr("cus_1"), Feature: Ptr("sso")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if check.MeteredLimit() != nil || check.ActorLimitReached() != nil {
+		t.Errorf("a boolean feature has no limit")
+	}
+	var none *CheckEntitlementResponse
+	if none.ActorLimitReached() != nil || none.MeteredLimit() != nil {
+		t.Errorf("a nil answer")
+	}
+}
+
 func TestPagesAreWalked(t *testing.T) {
 	f := newFakeAPI(t, func(w http.ResponseWriter, r *http.Request, _ int) {
 		page := r.URL.Query().Get("page")

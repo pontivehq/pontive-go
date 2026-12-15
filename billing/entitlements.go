@@ -64,10 +64,12 @@ type ConsumeRequest struct {
 }
 
 // Check asks whether the principal's Customer may use the feature, naming
-// who would use. A denial is Allowed false with a Reason, not an error; the
-// answer's Warnings list attribution the API dropped (invalid_actor). Nothing
-// is consumed. It answers ErrCustomerUnresolved, and asks nothing, when no
-// Customer pays.
+// who would use. A denial is Allowed false with a Reason, not an error; on
+// actor_limit_reached the answer's ActorLimitReached method is the actor
+// limit that refused, and otherwise MeteredLimit is the feature's. The
+// answer's Warnings list attribution the API dropped (invalid_actor).
+// Nothing is consumed. It answers ErrCustomerUnresolved, and asks nothing,
+// when no Customer pays.
 func (t *TokenEntitlements) Check(ctx context.Context, req CheckRequest) (*management.CheckEntitlementResponse, error) {
 	if req.Feature == "" {
 		return nil, fmt.Errorf("%w: Feature is required", ErrInvalidRequest)
@@ -100,11 +102,13 @@ func (t *TokenEntitlements) Check(ctx context.Context, req CheckRequest) (*manag
 
 // Consume uses the feature for the principal's Customer and, when allowed,
 // records the usage event, attributed to who used. A denial is Allowed false
-// with a Reason, not an error. The answer's Warnings list attribution the API
-// dropped (invalid_actor) and how the event does not fit its event type. A
-// 429 consume_busy is retried after its Retry-After with the same
-// transaction id, as a 5xx is. It answers ErrCustomerUnresolved, and consumes
-// nothing, when no Customer pays.
+// with a Reason, not an error; on actor_limit_reached the answer's
+// ActorLimitReached method is the actor limit that refused. The answer's
+// Warnings list attribution the API dropped (invalid_actor) and how the
+// event does not fit its event type. A 429 consume_busy is retried after its
+// Retry-After with the same transaction id, as a 5xx is; one still busy
+// after the retries matches management.ErrConsumeBusy. It answers
+// ErrCustomerUnresolved, and consumes nothing, when no Customer pays.
 func (t *TokenEntitlements) Consume(ctx context.Context, req ConsumeRequest) (*management.ConsumeEntitlementResponse, error) {
 	if req.Feature == "" {
 		return nil, fmt.Errorf("%w: Feature is required", ErrInvalidRequest)

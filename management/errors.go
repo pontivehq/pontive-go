@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // APIError is a refusal from the API: a non-2xx answer, with the API's error
@@ -77,8 +79,84 @@ var (
 	ErrServer             = errors.New("pontive: server error")         // 5xx
 )
 
-// Is matches the sentinel for the error's status.
+// The actor limits' refusals and consume_busy (pontive-spec 39, Error
+// Handling): each matched by errors.Is beside its status's sentinel.
+var (
+	// ErrActorLimitConflict, a 409: the Customer already has an actor limit
+	// in this source for the same target, counts and measure. Change that one
+	// instead.
+	ErrActorLimitConflict = errors.New("pontive: actor_limit_conflict")
+	// ErrActorLimitQuotaReached, a 409: the limit would pass a cap: the
+	// Customer's 100 in its source, the instance's limits.actor_limits, a
+	// package's 20 or billing settings' 20 defaults.
+	ErrActorLimitQuotaReached = errors.New("pontive: actor_limit_quota_reached")
+	// ErrActorLimitFromPlan, a 409: an update or delete through
+	// Billing.ActorLimits of a plan limit, a default included. A plan limit
+	// changes by a contract edit, set_actor_limit or unset_actor_limit, or in
+	// billing settings' default_actor_limits.
+	ErrActorLimitFromPlan = errors.New("pontive: actor_limit_from_plan")
+	// ErrActorLimitNotAllowed, a 403: an end customer set a customer-layer
+	// limit while the package's self_service.actor_limits is off. A delete is
+	// still allowed, and the limits already set stay in force.
+	ErrActorLimitNotAllowed = errors.New("pontive: actor_limit_not_allowed")
+	// ErrActorLimitNotEditable, a 403: an end customer changed a plan or
+	// manual limit, or the client updated a customer one. Only the source
+	// that set a limit changes it.
+	ErrActorLimitNotEditable = errors.New("pontive: actor_limit_not_editable")
+	// ErrActorLimitTargetInvalid, a 422: a target the limit's source does not
+	// take: a named one in a package or a default; in the customer layer one
+	// that is not the Customer's own member, agent or service account, a
+	// named secret_key or external one, or each with service_account; or
+	// counts on a target that is not a person. Param and Details name the
+	// field.
+	ErrActorLimitTargetInvalid = errors.New("pontive: actor_limit_target_invalid")
+	// ErrActorLimitMeasureUnsupported, a 422: a feature measure on a feature
+	// that is not consumable, or a pricing_unit measure over a product priced
+	// in the unit by a graduated, volume or package rate, or on a max, latest
+	// or unique_count meter.
+	ErrActorLimitMeasureUnsupported = errors.New("pontive: actor_limit_measure_unsupported")
+	// ErrConsumeBusy, a 429: a consume could not take its lock in time. The
+	// client already retried it after each Retry-After with the same
+	// transaction id; this is what is left after the retries. Try again later
+	// with the same transaction id, which never consumes twice;
+	// [APIError.RetryAfter] says when.
+	ErrConsumeBusy = errors.New("pontive: consume_busy")
+)
+
+// The codes of the refusals above, as APIError.Code carries them.
+const (
+	CodeActorLimitConflict           = "actor_limit_conflict"
+	CodeActorLimitQuotaReached       = "actor_limit_quota_reached"
+	CodeActorLimitFromPlan           = "actor_limit_from_plan"
+	CodeActorLimitNotAllowed         = "actor_limit_not_allowed"
+	CodeActorLimitNotEditable        = "actor_limit_not_editable"
+	CodeActorLimitTargetInvalid      = "actor_limit_target_invalid"
+	CodeActorLimitMeasureUnsupported = "actor_limit_measure_unsupported"
+	CodeConsumeBusy                  = "consume_busy"
+)
+
+// coded is each code sentinel's status and code: a code matches only with
+// the status it is documented at.
+var coded = map[error]struct {
+	status int
+	code   string
+}{
+	ErrActorLimitConflict:           {http.StatusConflict, CodeActorLimitConflict},
+	ErrActorLimitQuotaReached:       {http.StatusConflict, CodeActorLimitQuotaReached},
+	ErrActorLimitFromPlan:           {http.StatusConflict, CodeActorLimitFromPlan},
+	ErrActorLimitNotAllowed:         {http.StatusForbidden, CodeActorLimitNotAllowed},
+	ErrActorLimitNotEditable:        {http.StatusForbidden, CodeActorLimitNotEditable},
+	ErrActorLimitTargetInvalid:      {http.StatusUnprocessableEntity, CodeActorLimitTargetInvalid},
+	ErrActorLimitMeasureUnsupported: {http.StatusUnprocessableEntity, CodeActorLimitMeasureUnsupported},
+	ErrConsumeBusy:                  {http.StatusTooManyRequests, CodeConsumeBusy},
+}
+
+// Is matches the sentinel for the error's status, and for a code with a
+// sentinel of its own, that code's at its status.
 func (e *APIError) Is(target error) bool {
+	if c, ok := coded[target]; ok {
+		return e.StatusCode == c.status && e.Code == c.code
+	}
 	switch target {
 	case ErrBadRequest:
 		return e.StatusCode == http.StatusBadRequest
@@ -101,6 +179,35 @@ func (e *APIError) Is(target error) bool {
 	}
 	return false
 }
+
+// RetryAfter is how long the API asked to wait before trying again, from
+// its Retry-After header: seconds, or an HTTP date counted from now. ok is
+// false when it named none, as most refusals do; a 429 and a 503 may.
+func (e *APIError) RetryAfter() (d time.Duration, ok bool) {
+	return retryAfter(e.Header)
+}
+
+// retryAfter reads a Retry-After header: seconds, or an HTTP date counted
+// from now.
+func retryAfter(h http.Header) (time.Duration, bool) {
+	ra := strings.TrimSpace(h.Get("Retry-After"))
+	if ra == "" {
+		return 0, false
+	}
+	if secs, err := strconv.ParseFloat(ra, 64); err == nil {
+		if !(secs >= 0) { // negative, or NaN
+			return 0, false
+		}
+		return time.Duration(min(secs, maxRetryAfter.Seconds()) * float64(time.Second)), true
+	}
+	if t, err := http.ParseTime(ra); err == nil {
+		return max(time.Until(t), 0), true
+	}
+	return 0, false
+}
+
+// maxRetryAfter caps a Retry-After read as seconds, so it fits a Duration.
+const maxRetryAfter = 24 * time.Hour
 
 func newAPIError(res *http.Response, raw []byte) *APIError {
 	e := &APIError{StatusCode: res.StatusCode, Header: res.Header, Body: raw, RequestID: res.Header.Get("X-Request-ID")}

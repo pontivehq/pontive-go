@@ -34,7 +34,9 @@
 // # Requests
 //
 // Request bodies are the generated structs; their optional fields are
-// pointers, set with [Ptr]. Query and header parameters are a Params struct
+// pointers, set with [Ptr]. A list or map is left out when nil; an empty one
+// is sent as [] or {}, which clears what the API replaces whole, such as an
+// actor limit's warn_at. Query and header parameters are a Params struct
 // whose zero values are left out.
 //
 // A call is retried on a 429, a 5xx or a network failure when it is safe to
@@ -46,7 +48,25 @@
 //
 // A refusal is an [*APIError] with the API's code, message and request id;
 // match its kind with errors.Is and [ErrNotFound], [ErrConflict], … A call
-// that got no answer is a [*ConnectionError].
+// that got no answer is a [*ConnectionError]. Actor limits' refusals match
+// their own sentinels beside their status's: [ErrActorLimitConflict],
+// [ErrActorLimitQuotaReached], [ErrActorLimitFromPlan],
+// [ErrActorLimitNotAllowed], [ErrActorLimitNotEditable],
+// [ErrActorLimitTargetInvalid] and [ErrActorLimitMeasureUnsupported]; a
+// consume still busy after the retries matches [ErrConsumeBusy], and
+// [APIError.RetryAfter] says when to try again.
+//
+// # Entitlement decisions
+//
+// A check or consume that is denied answers Allowed false with a Reason, one
+// of the Reason constants, never an error. Its Limit depends on the reason:
+// on [ReasonActorLimitReached], ActorLimitReached is the actor limit that
+// refused; otherwise MeteredLimit is the metered feature's, or nil.
+//
+//	res, err := client.Billing.Entitlements.Consume(ctx, &management.ConsumeEntitlementRequest{…})
+//	if l := res.ActorLimitReached(); l != nil {
+//		// l.ActorLimitID, l.Source, l.Target, l.Used
+//	}
 //
 // [pontive.SecretKey]: https://pkg.go.dev/github.com/pontivehq/pontive-go#SecretKey
 // [pontive.TokenFunc]: https://pkg.go.dev/github.com/pontivehq/pontive-go#TokenFunc

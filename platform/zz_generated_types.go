@@ -32,7 +32,7 @@ type ActivityBucket struct {
 // AddInstanceMemberRequest is a add instance member request.
 type AddInstanceMemberRequest struct {
 	// The roles to hold on the instance required: true enum: admin,developer,support,viewer
-	Roles []string `json:"roles,omitempty"`
+	Roles []string `json:"roles,omitzero"`
 	// The user to add. They must already be a member of the instance's workspace; anyone else is invited
 	// to the workspace or project first. required: true
 	UserID *string `json:"user_id,omitempty"`
@@ -41,7 +41,7 @@ type AddInstanceMemberRequest struct {
 // AddProjectMemberRequest is a add project member request.
 type AddProjectMemberRequest struct {
 	// The roles to hold on the project required: true enum: admin,developer,viewer
-	Roles []string `json:"roles,omitempty"`
+	Roles []string `json:"roles,omitzero"`
 	// The user to add. They must already be a member of the project's workspace; anyone else is invited
 	// instead. required: true
 	UserID *string `json:"user_id,omitempty"`
@@ -155,7 +155,7 @@ type CreateInstanceRequest struct {
 	// The environment of the instance. A project holds at most one production instance. One of:
 	// production, sandbox.
 	Environment string            `json:"environment"`
-	Metadata    map[string]string `json:"metadata,omitempty"`
+	Metadata    map[string]string `json:"metadata,omitzero"`
 	// The name of the instance (1-100 chars). Required for sandbox; must be omitted for production
 	// (instance_name_not_settable).
 	Name *string `json:"name,omitempty"`
@@ -170,7 +170,7 @@ type CreateInstanceRequest struct {
 type CreateProjectRequest struct {
 	// The description of the project (0-500 chars)
 	Description *string           `json:"description,omitempty"`
-	Metadata    map[string]string `json:"metadata,omitempty"`
+	Metadata    map[string]string `json:"metadata,omitzero"`
 	// The name of the project (1-100 chars)
 	Name string `json:"name"`
 	// The region where the project is deployed One of: us, eu, au.
@@ -202,9 +202,9 @@ type CreateSecretKeyRequest struct {
 // CreateSubscriptionRequest is a create subscription request.
 type CreateSubscriptionRequest struct {
 	Description *string           `json:"description,omitempty"`
-	EventTypes  []string          `json:"event_types,omitempty"`
-	Headers     map[string]string `json:"headers,omitempty"`
-	Metadata    map[string]string `json:"metadata,omitempty"`
+	EventTypes  []string          `json:"event_types,omitzero"`
+	Headers     map[string]string `json:"headers,omitzero"`
+	Metadata    map[string]string `json:"metadata,omitzero"`
 	URL         *string           `json:"url,omitempty"`
 }
 
@@ -586,12 +586,12 @@ type InvitationProject struct {
 // InviteMembersRequest is a invite members request.
 type InviteMembersRequest struct {
 	// The email addresses to invite required: true
-	Emails []string `json:"emails,omitempty"`
+	Emails []string `json:"emails,omitzero"`
 	// An optional message included in the invitation email
 	Message *string `json:"message,omitempty"`
 	// The roles the invitees will hold once they accept. `owner` cannot be granted by invitation —
 	// ownership moves through transfer-ownership. enum: admin,billing,developer
-	Roles []string `json:"roles,omitempty"`
+	Roles []string `json:"roles,omitzero"`
 }
 
 // InviteMembersResponse is a invite members response.
@@ -609,12 +609,12 @@ type InviteMembersResponse struct {
 // InviteProjectMembersRequest is a invite project members request.
 type InviteProjectMembersRequest struct {
 	// The email addresses to invite required: true
-	Emails []string `json:"emails,omitempty"`
+	Emails []string `json:"emails,omitzero"`
 	// An optional message included in the invitation email
 	Message *string `json:"message,omitempty"`
 	// The roles the invitees will hold on the project once they accept. They join the project's workspace
 	// too, with no role there. required: true enum: admin,developer,viewer
-	Roles []string `json:"roles,omitempty"`
+	Roles []string `json:"roles,omitzero"`
 }
 
 // ListAuditLogsResponseDoc is a list audit logs response doc.
@@ -1140,14 +1140,14 @@ type SubscriptionStatsLast24h struct {
 type UpdateInstanceMemberRolesRequest struct {
 	// The roles to hold on the instance, replacing the member's current ones required: true enum:
 	// admin,developer,support,viewer
-	Roles []string `json:"roles,omitempty"`
+	Roles []string `json:"roles,omitzero"`
 }
 
 // UpdateInstanceRequest is a update instance request.
 type UpdateInstanceRequest struct {
 	// The new description
 	Description *string           `json:"description,omitempty"`
-	Metadata    map[string]string `json:"metadata,omitempty"`
+	Metadata    map[string]string `json:"metadata,omitzero"`
 	// The new name. sandbox only; renaming the production instance returns instance_name_not_settable.
 	Name *string `json:"name,omitempty"`
 }
@@ -1157,21 +1157,21 @@ type UpdateMemberRolesRequest struct {
 	// The roles to grant, replacing the member's current ones. An empty list leaves them a member holding
 	// no role: belonging to the workspace for the sake of what they hold on its projects and instances.
 	// required: true enum: owner,admin,billing,developer
-	Roles []string `json:"roles,omitempty"`
+	Roles []string `json:"roles,omitzero"`
 }
 
 // UpdateProjectMemberRolesRequest is a update project member roles request.
 type UpdateProjectMemberRolesRequest struct {
 	// The roles to hold on the project, replacing the member's current ones required: true enum:
 	// admin,developer,viewer
-	Roles []string `json:"roles,omitempty"`
+	Roles []string `json:"roles,omitzero"`
 }
 
 // UpdateProjectRequest is a update project request.
 type UpdateProjectRequest struct {
 	// The new description for the project
 	Description *string           `json:"description,omitempty"`
-	Metadata    map[string]string `json:"metadata,omitempty"`
+	Metadata    map[string]string `json:"metadata,omitzero"`
 	// The new name for the project minLength: 1 maxLength: 255
 	Name *string `json:"name,omitempty"`
 }
@@ -1190,9 +1190,9 @@ type UpdateSecretKeyRequest struct {
 // UpdateSubscriptionRequest is a update subscription request.
 type UpdateSubscriptionRequest struct {
 	Description *string           `json:"description,omitempty"`
-	EventTypes  []string          `json:"event_types,omitempty"`
-	Headers     map[string]string `json:"headers,omitempty"`
-	Metadata    map[string]string `json:"metadata,omitempty"`
+	EventTypes  []string          `json:"event_types,omitzero"`
+	Headers     map[string]string `json:"headers,omitzero"`
+	Metadata    map[string]string `json:"metadata,omitzero"`
 	URL         *string           `json:"url,omitempty"`
 }
 
@@ -1201,7 +1201,7 @@ type UpdateWorkspaceRequest struct {
 	BillingContact *BillingContact `json:"billing_contact,omitempty"`
 	// The new description for the workspace
 	Description *string           `json:"description,omitempty"`
-	Metadata    map[string]string `json:"metadata,omitempty"`
+	Metadata    map[string]string `json:"metadata,omitzero"`
 	// The new name for the workspace minLength: 1 maxLength: 255
 	Name *string `json:"name,omitempty"`
 }

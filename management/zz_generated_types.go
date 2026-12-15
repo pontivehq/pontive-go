@@ -89,7 +89,7 @@ type AccessTokenConfig struct {
 	// A value that is exactly one expression keeps its type; a null value drops its key. Claims the token
 	// already sets (sub, sid, org_id, roles, permissions...) cannot be named, and a render over 3072 bytes
 	// fails the issuance. Null or omitted: no template. Rendered afresh on every refresh.
-	ClaimsTemplate   map[string]any `json:"claims_template,omitempty"`
+	ClaimsTemplate   map[string]any `json:"claims_template,omitzero"`
 	LifetimeSeconds  *int64         `json:"lifetime_seconds,omitempty"`
 	PermissionsClaim *ClaimFilter   `json:"permissions_claim,omitempty"`
 	RolesClaim       *ClaimFilter   `json:"roles_claim,omitempty"`
@@ -219,7 +219,7 @@ type ActorLimitParamsInput struct {
 	Measure *ActorLimitMeasureInput `json:"measure,omitempty"`
 	Target  *ActorLimitTargetInput  `json:"target,omitempty"`
 	// Up to three percentages, 1 to 99, ascending.
-	WarnAt []int64 `json:"warn_at,omitempty"`
+	WarnAt []int64 `json:"warn_at,omitzero"`
 }
 
 // ActorLimitReached: The first actor limit that refused, on reason actor_limit_reached: plan, then
@@ -623,7 +623,7 @@ type AlertParamsInput struct {
 	// A feature's "feat_" id or key; answered as its key. A policy leaves it out for every metered
 	// feature.
 	Feature     *string           `json:"feature,omitempty"`
-	GroupValues map[string]string `json:"group_values,omitempty"`
+	GroupValues map[string]string `json:"group_values,omitzero"`
 	// A meter's "mtr_" id or key; answered as its id.
 	MeterID  *string `json:"meter_id,omitempty"`
 	Percent  *string `json:"percent,omitempty"`
@@ -655,7 +655,7 @@ type AlertPolicyAppliesTo struct {
 // AlertPolicyAppliesToInput: AlertPolicyAppliesTo is which Customers a policy applies to: those with a
 // contract on one of packages (keys), or every Customer with a contract.
 type AlertPolicyAppliesToInput struct {
-	Packages []string `json:"packages,omitempty"`
+	Packages []string `json:"packages,omitzero"`
 }
 
 // AlertPolicyUnpagedList is a alert policy unpaged list.
@@ -715,9 +715,9 @@ type AndroidAttestation struct {
 // AndroidConfig is a android config.
 type AndroidConfig struct {
 	Attestation        *AndroidAttestation `json:"attestation,omitempty"`
-	PackageNames       []string            `json:"package_names,omitempty"`
+	PackageNames       []string            `json:"package_names,omitzero"`
 	SecurityLevel      *string             `json:"security_level,omitempty"`
-	Sha256Fingerprints []string            `json:"sha256_fingerprints,omitempty"`
+	Sha256Fingerprints []string            `json:"sha256_fingerprints,omitzero"`
 }
 
 // AnonymizeCustomerRequest is POST /v1/customers/{id}/anonymize: the Customer's personal data removed
@@ -871,7 +871,7 @@ type AppScope struct {
 
 // AppScopePayload is a app scope payload.
 type AppScopePayload struct {
-	AllowedScopes []string `json:"allowed_scopes,omitempty"`
+	AllowedScopes []string `json:"allowed_scopes,omitzero"`
 }
 
 // AppSecurityLevel is a app security level.
@@ -937,9 +937,9 @@ type AppliesTo struct {
 // AppliesToInput: AppliesTo names the lines a grant may pay. Product ids, tags and specifiers are
 // ORed; empty pays every line in the grant's unit.
 type AppliesToInput struct {
-	ProductIDs []string               `json:"product_ids,omitempty"`
-	Specifiers []LedgerSpecifierInput `json:"specifiers,omitempty"`
-	Tags       []string               `json:"tags,omitempty"`
+	ProductIDs []string               `json:"product_ids,omitzero"`
+	Specifiers []LedgerSpecifierInput `json:"specifiers,omitzero"`
+	Tags       []string               `json:"tags,omitzero"`
 }
 
 // ApprovalAction is a approval action.
@@ -1055,7 +1055,7 @@ type ApprovalRule struct {
 
 // ApproveInstallationRequest is a approve installation request.
 type ApproveInstallationRequest struct {
-	Roles   []string `json:"roles,omitempty"`
+	Roles   []string `json:"roles,omitzero"`
 	Version int64    `json:"version"`
 }
 
@@ -1156,7 +1156,7 @@ type AuthZENAction struct {
 	Name *string `json:"name,omitempty"`
 	// Properties are accepted and not read in a question. In an action search's answer, approval_required:
 	// true marks an action a gated caller holds but needs an approval for (pontive-spec 51 §7.1).
-	Properties map[string]any `json:"properties,omitempty"`
+	Properties map[string]any `json:"properties,omitzero"`
 }
 
 // AuthZENActionSearchResponse is a auth zen action search response.
@@ -1195,7 +1195,7 @@ type AuthZENEvaluation struct {
 	// request a retry pins, used when it matches the call; tool, the MCP tool behind a tool gate on
 	// resource type sys_api (51 §10.2). In an evaluations request approval is not read: a batch never
 	// spends or makes an approval request (51 §7.1).
-	Context  map[string]any   `json:"context,omitempty"`
+	Context  map[string]any   `json:"context,omitzero"`
 	Resource *AuthZENResource `json:"resource,omitempty"`
 	Subject  *AuthZENSubject  `json:"subject,omitempty"`
 }
@@ -1209,8 +1209,8 @@ type AuthZENEvaluationsRequest struct {
 	// request a retry pins, used when it matches the call; tool, the MCP tool behind a tool gate on
 	// resource type sys_api (51 §10.2). In an evaluations request approval is not read: a batch never
 	// spends or makes an approval request (51 §7.1).
-	Context     map[string]any      `json:"context,omitempty"`
-	Evaluations []AuthZENEvaluation `json:"evaluations,omitempty"`
+	Context     map[string]any      `json:"context,omitzero"`
+	Evaluations []AuthZENEvaluation `json:"evaluations,omitzero"`
 	Options     *AuthZENOptions     `json:"options,omitempty"`
 	Resource    *AuthZENResource    `json:"resource,omitempty"`
 	Subject     *AuthZENSubject     `json:"subject,omitempty"`
@@ -1231,7 +1231,7 @@ type AuthZENOptions struct {
 // AuthZENPage is a auth zen page.
 type AuthZENPage struct {
 	Limit      *int64         `json:"limit,omitempty"`
-	Properties map[string]any `json:"properties,omitempty"`
+	Properties map[string]any `json:"properties,omitzero"`
 	Token      *string        `json:"token,omitempty"`
 }
 
@@ -1245,7 +1245,7 @@ type AuthZENPageResult struct {
 // AuthZENResource is a auth zen resource.
 type AuthZENResource struct {
 	ID         *string        `json:"id,omitempty"`
-	Properties map[string]any `json:"properties,omitempty"`
+	Properties map[string]any `json:"properties,omitzero"`
 	Type       *string        `json:"type,omitempty"`
 }
 
@@ -1261,7 +1261,7 @@ type AuthZENSearchRequest struct {
 	// Context carries Pontive's extras: actor; for a resource search organization_id, parent_id,
 	// direct_only and include_ancestors; for an action search actions, the action names to ask about
 	// (required for the caller's own token, at most 32).
-	Context  map[string]any   `json:"context,omitempty"`
+	Context  map[string]any   `json:"context,omitzero"`
 	Page     *AuthZENPage     `json:"page,omitempty"`
 	Resource *AuthZENResource `json:"resource,omitempty"`
 	Subject  *AuthZENSubject  `json:"subject,omitempty"`
@@ -1271,7 +1271,7 @@ type AuthZENSearchRequest struct {
 type AuthZENSubject struct {
 	ID *string `json:"id,omitempty"`
 	// Properties are accepted and not read.
-	Properties map[string]any `json:"properties,omitempty"`
+	Properties map[string]any `json:"properties,omitzero"`
 	// Type is user, service_account, agent, or token (an access token of this instance as the id). One of:
 	// user, service_account, agent, token.
 	Type *string `json:"type,omitempty"`
@@ -1305,7 +1305,7 @@ type AuthflowImportPlan struct {
 // AuthflowsDocument: Document is an authflows/v1 document, passed to identity-svc as the bytes it was
 // sent. At most 5 MB.
 type AuthflowsDocument struct {
-	Authflows []AuthflowsDocumentFlow `json:"authflows,omitempty"`
+	Authflows []AuthflowsDocumentFlow `json:"authflows,omitzero"`
 	// PontiveDocument is the document type. An import reads the current and the previous major version.
 	// One of: authflows/v1.
 	PontiveDocument *string `json:"pontive_document,omitempty"`
@@ -1315,24 +1315,24 @@ type AuthflowsDocument struct {
 	// WidgetDefinitions are the instance's own definitions the flows show, never a built-in. A published
 	// definition never changes, so this copy is the branding document's: a key the target lacks is created
 	// and published, identical markup is unchanged, other markup is a conflict.
-	WidgetDefinitions []DocumentWidgetDefinition `json:"widget_definitions,omitempty"`
+	WidgetDefinitions []DocumentWidgetDefinition `json:"widget_definitions,omitzero"`
 }
 
 // AuthflowsDocumentFlow is a authflows document flow.
 type AuthflowsDocumentFlow struct {
 	Description *string           `json:"description,omitempty"`
-	Edges       []Edge            `json:"edges,omitempty"`
+	Edges       []Edge            `json:"edges,omitzero"`
 	EntryNode   *string           `json:"entry_node,omitempty"`
 	ID          *string           `json:"id,omitempty"`
-	Intents     []string          `json:"intents,omitempty"`
+	Intents     []string          `json:"intents,omitzero"`
 	Metadata    *DocumentMetadata `json:"metadata,omitempty"`
 	Name        *string           `json:"name,omitempty"`
-	Nodes       []Node            `json:"nodes,omitempty"`
+	Nodes       []Node            `json:"nodes,omitzero"`
 	// One of: entry, subflow.
 	Role *string `json:"role,omitempty"`
 	// Widgets are the flow's own widgets by ref: the widget's key, suffixed -2, -3 in node order when the
 	// flow owns several copies of one definition.
-	Widgets map[string]AuthflowsDocumentFlowWidget `json:"widgets,omitempty"`
+	Widgets map[string]AuthflowsDocumentFlowWidget `json:"widgets,omitzero"`
 }
 
 // AuthflowsDocumentFlowWidget is a authflows document flow widget.
@@ -1416,7 +1416,7 @@ type AvailabilityInput struct {
 	Public      *bool             `json:"public,omitempty"`
 	SelfService *SelfServiceInput `json:"self_service,omitempty"`
 	// organization; empty admits every subject type.
-	SubjectTypes []string `json:"subject_types,omitempty"`
+	SubjectTypes []string `json:"subject_types,omitzero"`
 }
 
 // Balance is one balance of a Customer: its account credit in one currency, or the wallet of its
@@ -1611,9 +1611,9 @@ type Block struct {
 type BrandingDocument struct {
 	// Assets are the uploaded files the tokens reference as asset:sha256-<hex>, keyed sha256-<hex>. A URL
 	// the customer hosts stays a URL.
-	Assets map[string]BrandingDocumentAsset `json:"assets,omitempty"`
+	Assets map[string]BrandingDocumentAsset `json:"assets,omitzero"`
 	// Blueprints are the instance's custom blueprints, by id.
-	Blueprints   []BrandingDocumentBlueprint   `json:"blueprints,omitempty"`
+	Blueprints   []BrandingDocumentBlueprint   `json:"blueprints,omitzero"`
 	Brand        *BrandingDocumentBrand        `json:"brand,omitempty"`
 	Localization *BrandingDocumentLocalization `json:"localization,omitempty"`
 	// PontiveDocument is the document type. An import reads the current and the previous major version.
@@ -1624,10 +1624,10 @@ type BrandingDocument struct {
 	Pontkit *string `json:"pontkit,omitempty"`
 	// WidgetCustomizations are the brand's per-widget layouts, styles and copy, by the definition's key.
 	// The brand is a singleton: an import resets a customization the target has and the document lacks.
-	WidgetCustomizations []BrandingDocumentCustomization `json:"widget_customizations,omitempty"`
+	WidgetCustomizations []BrandingDocumentCustomization `json:"widget_customizations,omitzero"`
 	// Widgets are the instance's own published widget definitions (keys starting custom_). Built-ins are
 	// the same everywhere and never travel.
-	Widgets []DocumentWidgetDefinition `json:"widgets,omitempty"`
+	Widgets []DocumentWidgetDefinition `json:"widgets,omitzero"`
 }
 
 // BrandingDocumentAsset is a branding document asset.
@@ -1641,20 +1641,20 @@ type BrandingDocumentAsset struct {
 type BrandingDocumentBlueprint struct {
 	Description *string `json:"description,omitempty"`
 	// Document is the fragment: its nodes and edges, the widgets named by blueprint-local refs.
-	Document   map[string]any        `json:"document,omitempty"`
+	Document   map[string]any        `json:"document,omitzero"`
 	ID         *string               `json:"id,omitempty"`
 	Name       *string               `json:"name,omitempty"`
-	OpenEvents []string              `json:"open_events,omitempty"`
-	Widgets    map[string]WidgetSpec `json:"widgets,omitempty"`
+	OpenEvents []string              `json:"open_events,omitzero"`
+	Widgets    map[string]WidgetSpec `json:"widgets,omitzero"`
 }
 
 // BrandingDocumentBrand is a branding document brand.
 type BrandingDocumentBrand struct {
 	// Theme is the published pont theme, its shape pontkit-core's, in the key order it was saved with.
-	Theme map[string]any `json:"theme,omitempty"`
+	Theme map[string]any `json:"theme,omitzero"`
 	// Tokens is the token tree: reference ramps, semantic roles, component overrides and assets. Fonts are
 	// font catalog keys; an uploaded file is asset:sha256-<hex>.
-	Tokens map[string]any `json:"tokens,omitempty"`
+	Tokens map[string]any `json:"tokens,omitzero"`
 }
 
 // BrandingDocumentCustomization is a branding document customization.
@@ -1663,7 +1663,7 @@ type BrandingDocumentCustomization struct {
 	Layout *string                 `json:"layout,omitempty"`
 	Styles *BrandingDocumentStyles `json:"styles,omitempty"`
 	// Translations maps a locale to the copy overlay's entries, <element id>.<attribute> to text.
-	Translations map[string]map[string]string `json:"translations,omitempty"`
+	Translations map[string]map[string]string `json:"translations,omitzero"`
 	// WidgetKey is the definition's key: a built-in's (signin) or the instance's (custom_…).
 	WidgetKey *string `json:"widget_key,omitempty"`
 }
@@ -1671,13 +1671,13 @@ type BrandingDocumentCustomization struct {
 // BrandingDocumentLocalization is a branding document localization.
 type BrandingDocumentLocalization struct {
 	DefaultLocale  *string  `json:"default_locale,omitempty"`
-	EnabledLocales []string `json:"enabled_locales,omitempty"`
+	EnabledLocales []string `json:"enabled_locales,omitzero"`
 }
 
 // BrandingDocumentStyles is a branding document styles.
 type BrandingDocumentStyles struct {
-	Instances map[string]map[string]any `json:"instances,omitempty"`
-	Tokens    map[string]any            `json:"tokens,omitempty"`
+	Instances map[string]map[string]any `json:"instances,omitzero"`
+	Tokens    map[string]any            `json:"tokens,omitzero"`
 }
 
 // BrandingImportPlan is a branding import plan.
@@ -1901,9 +1901,9 @@ type CatalogSpecifier struct {
 
 // CatalogSpecifierInput: Specifier is one target shaped like an override target: its fields are ANDed.
 type CatalogSpecifierInput struct {
-	PricingGroupValues map[string]string `json:"pricing_group_values,omitempty"`
+	PricingGroupValues map[string]string `json:"pricing_group_values,omitzero"`
 	ProductID          *string           `json:"product_id,omitempty"`
-	Tags               []string          `json:"tags,omitempty"`
+	Tags               []string          `json:"tags,omitzero"`
 }
 
 // CatalogSubscriptionQuantityInput: SubscriptionQuantity is a subscription's quantity rule.
@@ -2113,7 +2113,7 @@ type CheckoutPackage struct {
 // CheckoutPackageInput is one package a new session offers, as the create names it. Empty
 // billing_frequencies offers the package's own.
 type CheckoutPackageInput struct {
-	BillingFrequencies []string `json:"billing_frequencies,omitempty"`
+	BillingFrequencies []string `json:"billing_frequencies,omitzero"`
 	// The package's "pkg_" id or its key.
 	Package *string `json:"package,omitempty"`
 }
@@ -2179,9 +2179,9 @@ type CheckoutTaxIDInput struct {
 // claims_overflow claim. An app that finds it reads roles from GET /me/memberships and checks a
 // permission with POST /authz/check.
 type ClaimFilter struct {
-	Exclude []string `json:"exclude,omitempty"`
+	Exclude []string `json:"exclude,omitzero"`
 	// Include defaults to ["*"]; [] drops the claim.
-	Include []string `json:"include,omitempty"`
+	Include []string `json:"include,omitzero"`
 }
 
 // ClientGrant is a client grant.
@@ -2191,7 +2191,7 @@ type ClientGrant struct {
 	// ClientID is an app_, sa_ or agt_ id of the instance; never a third-party app. On the system API only
 	// a sa_ or agt_ id, with scopes exactly ["pontive:management"].
 	ClientID *string  `json:"client_id,omitempty"`
-	Scopes   []string `json:"scopes,omitempty"`
+	Scopes   []string `json:"scopes,omitzero"`
 }
 
 // Collection is how a Customer's invoices are collected.
@@ -2230,8 +2230,8 @@ type CompositeOf struct {
 
 // CompositeOfInput is a composite of input.
 type CompositeOfInput struct {
-	ProductIDs []string `json:"product_ids,omitempty"`
-	Tags       []string `json:"tags,omitempty"`
+	ProductIDs []string `json:"product_ids,omitzero"`
+	Tags       []string `json:"tags,omitzero"`
 }
 
 // ConfirmMyCheckoutSessionRequest is a confirm my checkout session request.
@@ -2467,7 +2467,7 @@ type ContractScheduledChargeInput struct {
 	// "prod_" plus 26 characters, an active fixed product.
 	ProductID *string `json:"product_id,omitempty"`
 	// 1 to 1,000 entries once expanded, each at its own instant.
-	Schedule []ScheduleEntryInput `json:"schedule,omitempty"`
+	Schedule []ScheduleEntryInput `json:"schedule,omitzero"`
 }
 
 // ContractSubscription: Subscription is a recurring charge on a subscription product.
@@ -2589,7 +2589,7 @@ type CountryList struct {
 
 // CountryRestriction is a country restriction.
 type CountryRestriction struct {
-	Countries []string `json:"countries,omitempty"`
+	Countries []string `json:"countries,omitzero"`
 	// One of: none, allow, block.
 	Mode *string `json:"mode,omitempty"`
 }
@@ -2681,7 +2681,7 @@ type CouponRestrictionsInput struct {
 	MaxRedemptions            *int64   `json:"max_redemptions,omitempty"`
 	MaxRedemptionsPerCustomer *int64   `json:"max_redemptions_per_customer,omitempty"`
 	MinSubtotal               *string  `json:"min_subtotal,omitempty"`
-	Packages                  []string `json:"packages,omitempty"`
+	Packages                  []string `json:"packages,omitzero"`
 }
 
 // CreateAccessKeyRequest is a create access key request.
@@ -2690,7 +2690,7 @@ type CreateAccessKeyRequest struct {
 	Confidentiality  string            `json:"confidentiality"`
 	Description      *string           `json:"description,omitempty"`
 	ExpiresAt        *string           `json:"expires_at,omitempty"`
-	Metadata         map[string]string `json:"metadata,omitempty"`
+	Metadata         map[string]string `json:"metadata,omitzero"`
 	Name             string            `json:"name"`
 	Revealable       *bool             `json:"revealable,omitempty"`
 	ServiceAccountID string            `json:"service_account_id"`
@@ -2709,7 +2709,7 @@ type CreateActorLimitRequest struct {
 	Measure *ActorLimitMeasureInput `json:"measure,omitempty"`
 	Target  *ActorLimitTargetInput  `json:"target,omitempty"`
 	// Up to three percentages, 1 to 99, ascending.
-	WarnAt []int64 `json:"warn_at,omitempty"`
+	WarnAt []int64 `json:"warn_at,omitzero"`
 }
 
 // CreateAgentRequest is a create agent request.
@@ -2719,7 +2719,7 @@ type CreateAgentRequest struct {
 	// DomainID is the auth domain its tokens are issued by; omitted is the instance's default.
 	DomainID *string           `json:"domain_id,omitempty"`
 	LogoURL  *string           `json:"logo_url,omitempty"`
-	Metadata map[string]string `json:"metadata,omitempty"`
+	Metadata map[string]string `json:"metadata,omitzero"`
 	Name     string            `json:"name"`
 	// OrgAccess is an instance agent's offer: all (the default) or selected, with no organization listed
 	// yet (POST /agents/{agent_id}/organizations). One of: all, selected.
@@ -2729,9 +2729,9 @@ type CreateAgentRequest struct {
 	OwnerID *string `json:"owner_id,omitempty"`
 	// OwnerType is the definer's resource-type key (D6, D44): root, or org. One of: root, org.
 	OwnerType      string          `json:"owner_type"`
-	RequestedRoles []RequestedRole `json:"requested_roles,omitempty"`
+	RequestedRoles []RequestedRole `json:"requested_roles,omitzero"`
 	// Sponsors are user_ ids, each holding sys:agent:read on the definer.
-	Sponsors []string `json:"sponsors,omitempty"`
+	Sponsors []string `json:"sponsors,omitzero"`
 	// TokenTTL is in seconds, 60–3600; omitted is 900.
 	TokenTTL *int64 `json:"token_ttl,omitempty"`
 }
@@ -2765,12 +2765,12 @@ type CreateAppRequest struct {
 	// its own page and is refused every origin it has not registered; left empty by an oauth app, which
 	// redirects to the hosted page and is admitted via its issuer. identity-svc enforces that rule — it
 	// is not repeated here, so there is one place to keep it correct.
-	AllowedOrigins []string `json:"allowed_origins,omitempty"`
+	AllowedOrigins []string `json:"allowed_origins,omitzero"`
 	// BuilderPreviews opts the app in to app builders' previews: preset names among lovable, v0, vercel,
 	// replit, bolt and codesandbox. A development instance only: any on a production instance is 422
 	// builder_previews_not_allowed, and an unknown or repeated name 422 field_invalid_format (pontive-spec
 	// 06, Builder previews).
-	BuilderPreviews []string `json:"builder_previews,omitempty"`
+	BuilderPreviews []string `json:"builder_previews,omitzero"`
 	// ClientType defaults to public. Confidential is for a web app in oauth mode whose token calls run on
 	// its own server; it starts with no secret, which POST /apps/{app_id}/client-secrets generates. One
 	// of: public, confidential.
@@ -2784,7 +2784,7 @@ type CreateAppRequest struct {
 	Name string  `json:"name"`
 	// PostLogoutRedirectUris is optional at creation for every app type. Left empty, logout falls back to
 	// redirect_uris and then to allowed_origins.
-	PostLogoutRedirectURIs []string `json:"post_logout_redirect_uris,omitempty"`
+	PostLogoutRedirectURIs []string `json:"post_logout_redirect_uris,omitzero"`
 	// RedirectUris are the OAuth2 callbacks an authorization code may be sent to, matched exactly;
 	// required for an oauth app. A development instance's app may register a wildcard for an app builder's
 	// changing preview hosts: https only, the * the whole leftmost host label and matching exactly one
@@ -2793,7 +2793,7 @@ type CreateAppRequest struct {
 	// https://*.myproject.vercel.app/cb accepted). A malformed wildcard is 422 field_invalid_format; any
 	// wildcard on a production instance is 422 redirect_uri_wildcard_not_allowed (pontive-spec 06,
 	// Redirect URI wildcards).
-	RedirectURIs []string               `json:"redirect_uris,omitempty"`
+	RedirectURIs []string               `json:"redirect_uris,omitzero"`
 	SigninConfig *CreateAppSigninConfig `json:"signin_config,omitempty"`
 	// One of: web, native, spa.
 	Type string `json:"type"`
@@ -2801,7 +2801,7 @@ type CreateAppRequest struct {
 
 // CreateAppSigninConfig is a create app signin config.
 type CreateAppSigninConfig struct {
-	Consents []Consent `json:"consents,omitempty"`
+	Consents []Consent `json:"consents,omitzero"`
 	// LastUsedBadge marks "Last used" on the sign-in method this browser last used. Omitted, it is true.
 	LastUsedBadge *bool               `json:"last_used_badge,omitempty"`
 	Passkey       *PasskeyConfig      `json:"passkey,omitempty"`
@@ -2813,12 +2813,12 @@ type CreateAppSigninConfig struct {
 type CreateApprovalRuleRequest struct {
 	// Acting, for an agent target, defaults to every way the approver can serve: the user approver serves
 	// for_user only.
-	Acting []string        `json:"acting,omitempty"`
+	Acting []string        `json:"acting,omitzero"`
 	Action *ApprovalAction `json:"action,omitempty"`
 	// AgentIDs, for agents: 1 to 20 agents where the rule is. An instance rule names agents the instance
 	// defines; an organization rule, agents the organization defines or that are installed in it (400
 	// approval_rule_agent_invalid otherwise).
-	AgentIDs []string  `json:"agent_ids,omitempty"`
+	AgentIDs []string  `json:"agent_ids,omitzero"`
 	Approver *Approver `json:"approver,omitempty"`
 	// Callers is the target: third_party_clients, all_agents or agents. One of: third_party_clients,
 	// all_agents, agents.
@@ -2838,7 +2838,7 @@ type CreateCheckoutSessionRequest struct {
 	Collect             *CheckoutCollectInput `json:"collect,omitempty"`
 	// "cus_" plus 26 characters; or subject.
 	CustomerID *string                `json:"customer_id,omitempty"`
-	Packages   []CheckoutPackageInput `json:"packages,omitempty"`
+	Packages   []CheckoutPackageInput `json:"packages,omitzero"`
 	// Empty is embedded.
 	PaymentMethodCollection *string               `json:"payment_method_collection,omitempty"`
 	Subject                 *CheckoutSubjectInput `json:"subject,omitempty"`
@@ -2850,7 +2850,7 @@ type CreateContractEditRequest struct {
 	// Unset is the Customer's current time.
 	EffectiveAt *string `json:"effective_at,omitempty"`
 	// 1 to 50 operations, applied atomically.
-	Operations []json.RawMessage `json:"operations,omitempty"`
+	Operations []json.RawMessage `json:"operations,omitzero"`
 	Reason     *string           `json:"reason,omitempty"`
 }
 
@@ -2859,29 +2859,29 @@ type CreateContractEditRequest struct {
 type CreateContractRequest struct {
 	// Add-ons the contract is created with, each attached from its starting_at and checked as add_add_on
 	// checks one; an add-on given twice is unprocessable_entity.
-	AddOns []AddOnInput `json:"add_ons,omitempty"`
+	AddOns []AddOnInput `json:"add_ons,omitzero"`
 	// A migrated contract only.
 	AnchorAt *string `json:"anchor_at,omitempty"`
 	// Coupons redeemed at creation, each making a discount with source coupon from the contract's
 	// starting_at, checked and counted in the create's transaction.
-	Coupons []CouponInput `json:"coupons,omitempty"`
+	Coupons []CouponInput `json:"coupons,omitzero"`
 	// "cus_" plus 26 characters.
 	CustomerID *string `json:"customer_id,omitempty"`
 	// Manual discounts the contract is created with, source manual, checked as add_discount checks one:
 	// each starts at the contract's starting_at, or at its own later one. At most 20 active or future.
-	Discounts []DiscountInput `json:"discounts,omitempty"`
+	Discounts []DiscountInput `json:"discounts,omitzero"`
 	// Features items the contract is created with, source manual, each from the contract's starting_at and
 	// checked as set_feature checks one, no_limit included: an unknown key is feature_not_found, a value
 	// of another type or a key given twice unprocessable_entity.
-	Features []SetFeatureInput `json:"features,omitempty"`
+	Features []SetFeatureInput `json:"features,omitzero"`
 	// Makes the contract migrated.
 	InvoiceFrom *string           `json:"invoice_from,omitempty"`
-	Metadata    map[string]string `json:"metadata,omitempty"`
+	Metadata    map[string]string `json:"metadata,omitzero"`
 	// Empty is lowest.
 	MultiplierResolution *string `json:"multiplier_resolution,omitempty"`
 	// Manual overrides the contract is created with, source manual, checked as add_override checks one:
 	// each starts at the contract's starting_at, or at its own later one.
-	Overrides []OverrideInput       `json:"overrides,omitempty"`
+	Overrides []OverrideInput       `json:"overrides,omitzero"`
 	Package   *PackageSelectorInput `json:"package,omitempty"`
 	// allow_incomplete (empty, the default) starts the contract at once; require_payment keeps it
 	// incomplete until its first invoice is paid, and needs a contract that starts now and a payment
@@ -2890,15 +2890,15 @@ type CreateContractRequest struct {
 	// Product access entries the contract is created with, source manual, each from the contract's
 	// starting_at and checked as set_product_access checks one; a product given twice, or turned off while
 	// a subscription is on it, is unprocessable_entity.
-	ProductAccess []SetProductAccessInput `json:"product_access,omitempty"`
+	ProductAccess []SetProductAccessInput `json:"product_access,omitzero"`
 	RateCardID    *string                 `json:"rate_card_id,omitempty"`
 	// Manual scheduled charges the contract is created with, source manual, checked as
 	// add_scheduled_charge checks one: no entry before the contract's starting_at, or a migrated
 	// contract's invoice_from. A package's own scheduled charges and discounts are copied beside them.
-	ScheduledCharges []ContractScheduledChargeInput `json:"scheduled_charges,omitempty"`
+	ScheduledCharges []ContractScheduledChargeInput `json:"scheduled_charges,omitzero"`
 	// Unset is the Customer's current time.
 	StartingAt    *string             `json:"starting_at,omitempty"`
-	Subscriptions []SubscriptionInput `json:"subscriptions,omitempty"`
+	Subscriptions []SubscriptionInput `json:"subscriptions,omitzero"`
 	// Unset takes the package's term, or evergreen.
 	Term *ContractTermInput `json:"term,omitempty"`
 	// Empty is monthly, the only usage frequency in v1.
@@ -2909,7 +2909,7 @@ type CreateContractRequest struct {
 type CreateCouponRequest struct {
 	AppliesTo *DiscountAppliesToInput `json:"applies_to,omitempty"`
 	// Up to 100.
-	Codes    []PromotionCodeInput `json:"codes,omitempty"`
+	Codes    []PromotionCodeInput `json:"codes,omitzero"`
 	Discount *CouponDiscountInput `json:"discount,omitempty"`
 	Duration *DurationInput       `json:"duration,omitempty"`
 	Key      *string              `json:"key,omitempty"`
@@ -2924,7 +2924,7 @@ type CreateCouponRequest struct {
 type CreateCreditNoteRequest struct {
 	Amount    *string                   `json:"amount,omitempty"`
 	InvoiceID *string                   `json:"invoice_id,omitempty"`
-	Lines     []CreditNoteLineRequest   `json:"lines,omitempty"`
+	Lines     []CreditNoteLineRequest   `json:"lines,omitzero"`
 	Memo      *string                   `json:"memo,omitempty"`
 	Outcome   *CreditNoteOutcomeRequest `json:"outcome,omitempty"`
 	Reason    *string                   `json:"reason,omitempty"`
@@ -2937,12 +2937,12 @@ type CreateCustomerRequest struct {
 	Collection *CollectionInput `json:"collection,omitempty"`
 	// Required for an external subject.
 	Email         *string               `json:"email,omitempty"`
-	IngestAliases []string              `json:"ingest_aliases,omitempty"`
+	IngestAliases []string              `json:"ingest_aliases,omitzero"`
 	Locale        *string               `json:"locale,omitempty"`
-	Metadata      map[string]string     `json:"metadata,omitempty"`
+	Metadata      map[string]string     `json:"metadata,omitzero"`
 	Name          *string               `json:"name,omitempty"`
 	Subject       *CustomerSubjectInput `json:"subject,omitempty"`
-	TaxIDs        []TaxIdInput          `json:"tax_ids,omitempty"`
+	TaxIDs        []TaxIdInput          `json:"tax_ids,omitzero"`
 	// Defaults to auto.
 	TaxStatus *string `json:"tax_status,omitempty"`
 	// Puts the Customer on a time machine until its simulation ends. Empty is real time.
@@ -2970,9 +2970,9 @@ type CreateEventTypeRequest struct {
 	AutoEnrich  *bool                    `json:"auto_enrich,omitempty"`
 	Description *string                  `json:"description,omitempty"`
 	Key         *string                  `json:"key,omitempty"`
-	Metadata    map[string]string        `json:"metadata,omitempty"`
+	Metadata    map[string]string        `json:"metadata,omitzero"`
 	Name        *string                  `json:"name,omitempty"`
-	Properties  []EventTypePropertyInput `json:"properties,omitempty"`
+	Properties  []EventTypePropertyInput `json:"properties,omitzero"`
 	// none, warn or reject. Empty is warn.
 	Validation *string `json:"validation,omitempty"`
 }
@@ -2981,7 +2981,7 @@ type CreateEventTypeRequest struct {
 type CreateFeatureRequest struct {
 	Description *string           `json:"description,omitempty"`
 	Key         *string           `json:"key,omitempty"`
-	Metadata    map[string]string `json:"metadata,omitempty"`
+	Metadata    map[string]string `json:"metadata,omitzero"`
 	// Required for a metered feature, and only for one.
 	MeterID *string `json:"meter_id,omitempty"`
 	Name    *string `json:"name,omitempty"`
@@ -2997,7 +2997,7 @@ type CreateFederatedCredentialRequest struct {
 	Name string `json:"name"`
 	// RequiredClaims, at most 10, such as repository, ref or environment for GitHub Actions; iss, sub,
 	// aud, exp, nbf, iat and jti cannot be required.
-	RequiredClaims map[string]string `json:"required_claims,omitempty"`
+	RequiredClaims map[string]string `json:"required_claims,omitzero"`
 	// Subject is exact by default. A '*' matches one or more characters within one ':' or '/' segment;
 	// '**' and a '*' in the first segment are refused.
 	Subject         string `json:"subject"`
@@ -3020,7 +3020,7 @@ type CreateGrantRequest struct {
 	// Unset never expires.
 	ExpiresAt *string           `json:"expires_at,omitempty"`
 	Kind      *string           `json:"kind,omitempty"`
-	Metadata  map[string]string `json:"metadata,omitempty"`
+	Metadata  map[string]string `json:"metadata,omitzero"`
 	Name      *string           `json:"name,omitempty"`
 	// Empty is the default, 100.
 	Priority *string    `json:"priority,omitempty"`
@@ -3039,7 +3039,7 @@ type CreateInvoiceRequest struct {
 	DueDate    *string `json:"due_date,omitempty"`
 	// Pre-fills lines from a finalized period's late usage, before lines.
 	FromLateUsage *FromLateUsageInput `json:"from_late_usage,omitempty"`
-	Lines         []ManualLineInput   `json:"lines,omitempty"`
+	Lines         []ManualLineInput   `json:"lines,omitzero"`
 	Memo          *string             `json:"memo,omitempty"`
 }
 
@@ -3062,11 +3062,11 @@ type CreateMeterRequest struct {
 	Description *string           `json:"description,omitempty"`
 	// When version 1 takes effect. Unset is now.
 	EffectiveFrom *string           `json:"effective_from,omitempty"`
-	EventTypes    []string          `json:"event_types,omitempty"`
-	Filters       []FilterInput     `json:"filters,omitempty"`
-	GroupKeys     []string          `json:"group_keys,omitempty"`
+	EventTypes    []string          `json:"event_types,omitzero"`
+	Filters       []FilterInput     `json:"filters,omitzero"`
+	GroupKeys     []string          `json:"group_keys,omitzero"`
 	Key           *string           `json:"key,omitempty"`
-	Metadata      map[string]string `json:"metadata,omitempty"`
+	Metadata      map[string]string `json:"metadata,omitzero"`
 	Name          *string           `json:"name,omitempty"`
 	Unit          *string           `json:"unit,omitempty"`
 }
@@ -3084,7 +3084,7 @@ type CreateMigrationSourceRequest struct {
 // CreateMyCheckoutSessionRequest is a create my checkout session request.
 type CreateMyCheckoutSessionRequest struct {
 	CancelURL *string                `json:"cancel_url,omitempty"`
-	Packages  []CheckoutPackageInput `json:"packages,omitempty"`
+	Packages  []CheckoutPackageInput `json:"packages,omitzero"`
 	// Unset is the Customer the caller resolves to.
 	Subject    *CheckoutSubjectInput `json:"subject,omitempty"`
 	SuccessURL *string               `json:"success_url,omitempty"`
@@ -3130,7 +3130,7 @@ type CreateMyTopUpResponse struct {
 type CreateOAuthConnectionRequest struct {
 	Config json.RawMessage `json:"config,omitempty"`
 	// ConnectScopes are requested in this app's connect (connected-accounts) flow.
-	ConnectScopes []string `json:"connect_scopes,omitempty"`
+	ConnectScopes []string `json:"connect_scopes,omitzero"`
 	// CredentialSource selects where the client credentials come from: 'own' (in config, the default),
 	// 'shared' (shared_credential_id), or 'pontive' (Pontive Credentials). Config is required only for
 	// 'own'. One of: own, shared, pontive.
@@ -3141,7 +3141,7 @@ type CreateOAuthConnectionRequest struct {
 	SharedCredentialID *string `json:"shared_credential_id,omitempty"`
 	// SigninScopes are the identity scopes requested at sign-in, on top of the provider type's
 	// catalog-required scopes.
-	SigninScopes      []string `json:"signin_scopes,omitempty"`
+	SigninScopes      []string `json:"signin_scopes,omitzero"`
 	UpdateUserProfile *bool    `json:"update_user_profile,omitempty"`
 	// UseForSignin allows this connection to serve as a sign-in method.
 	UseForSignin *bool `json:"use_for_signin,omitempty"`
@@ -3150,11 +3150,11 @@ type CreateOAuthConnectionRequest struct {
 // CreateOrganizationRequest is a create organization request.
 type CreateOrganizationRequest struct {
 	ExternalID *string           `json:"external_id,omitempty"`
-	Metadata   map[string]string `json:"metadata,omitempty"`
+	Metadata   map[string]string `json:"metadata,omitzero"`
 	Name       string            `json:"name"`
 	// Owners hold the `owner` role from the start, each made a member with it. At least one is required;
 	// an organization always keeps one.
-	Owners []string `json:"owners,omitempty"`
+	Owners []string `json:"owners,omitzero"`
 	// Slug is set once, here, and is immutable afterwards. Generated from the name when omitted. Unique
 	// within the instance; released on delete.
 	Slug *string `json:"slug,omitempty"`
@@ -3164,7 +3164,7 @@ type CreateOrganizationRequest struct {
 type CreateOwnedGroupRequest struct {
 	// ExternalID is an identity provider's id for the group, unique in its owner.
 	ExternalID *string           `json:"external_id,omitempty"`
-	Metadata   map[string]string `json:"metadata,omitempty"`
+	Metadata   map[string]string `json:"metadata,omitzero"`
 	Name       string            `json:"name"`
 	// OwnerID is the owner's prefixed id: org_ or res_; for root the ins_ id or empty.
 	OwnerID *string `json:"owner_id,omitempty"`
@@ -3177,7 +3177,7 @@ type CreateOwnedGroupRequest struct {
 type CreatePATRequest struct {
 	Description    *string           `json:"description,omitempty"`
 	ExpiresAt      *string           `json:"expires_at,omitempty"`
-	Metadata       map[string]string `json:"metadata,omitempty"`
+	Metadata       map[string]string `json:"metadata,omitzero"`
 	Name           string            `json:"name"`
 	OrganizationID *string           `json:"organization_id,omitempty"`
 	UserID         string            `json:"user_id"`
@@ -3198,24 +3198,24 @@ type CreatePackageMigrationRequest struct {
 // CreatePackageRequest is the body of POST /v1/packages: it creates a draft at version 1.
 type CreatePackageRequest struct {
 	// A base package's actor limits; their ids are minted.
-	ActorLimits        []ActorLimitParamsInput       `json:"actor_limits,omitempty"`
+	ActorLimits        []ActorLimitParamsInput       `json:"actor_limits,omitzero"`
 	Availability       *AvailabilityInput            `json:"availability,omitempty"`
 	Billing            *BillingScheduleInput         `json:"billing,omitempty"`
-	CompatibleWith     []string                      `json:"compatible_with,omitempty"`
+	CompatibleWith     []string                      `json:"compatible_with,omitzero"`
 	Description        *string                       `json:"description,omitempty"`
-	Discounts          []PackageDiscountInput        `json:"discounts,omitempty"`
+	Discounts          []PackageDiscountInput        `json:"discounts,omitzero"`
 	Display            *DisplayInput                 `json:"display,omitempty"`
-	Features           map[string]json.RawMessage    `json:"features,omitempty"`
-	Grants             []PackageGrantInput           `json:"grants,omitempty"`
+	Features           map[string]json.RawMessage    `json:"features,omitzero"`
+	Grants             []PackageGrantInput           `json:"grants,omitzero"`
 	Key                *string                       `json:"key,omitempty"`
 	Kind               *string                       `json:"kind,omitempty"`
-	Metadata           map[string]string             `json:"metadata,omitempty"`
+	Metadata           map[string]string             `json:"metadata,omitzero"`
 	Name               *string                       `json:"name,omitempty"`
 	Rank               *int64                        `json:"rank,omitempty"`
 	RateCardID         *string                       `json:"rate_card_id,omitempty"`
-	RestrictedFeatures map[string]json.RawMessage    `json:"restricted_features,omitempty"`
-	ScheduledCharges   []CatalogScheduledChargeInput `json:"scheduled_charges,omitempty"`
-	Subscriptions      []PackageSubscriptionInput    `json:"subscriptions,omitempty"`
+	RestrictedFeatures map[string]json.RawMessage    `json:"restricted_features,omitzero"`
+	ScheduledCharges   []CatalogScheduledChargeInput `json:"scheduled_charges,omitzero"`
+	Subscriptions      []PackageSubscriptionInput    `json:"subscriptions,omitzero"`
 	Term               *CatalogTermInput             `json:"term,omitempty"`
 	Trial              *TrialInput                   `json:"trial,omitempty"`
 }
@@ -3261,7 +3261,7 @@ type CreatePortalSessionResponse struct {
 type CreatePricingUnitRequest struct {
 	Decimals   *int64            `json:"decimals,omitempty"`
 	Key        *string           `json:"key,omitempty"`
-	Metadata   map[string]string `json:"metadata,omitempty"`
+	Metadata   map[string]string `json:"metadata,omitzero"`
 	Name       *string           `json:"name,omitempty"`
 	PluralName *string           `json:"plural_name,omitempty"`
 	Symbol     *string           `json:"symbol,omitempty"`
@@ -3274,7 +3274,7 @@ type CreateProductRequest struct {
 	Description *string           `json:"description,omitempty"`
 	Key         *string           `json:"key,omitempty"`
 	Kind        *string           `json:"kind,omitempty"`
-	Metadata    map[string]string `json:"metadata,omitempty"`
+	Metadata    map[string]string `json:"metadata,omitzero"`
 	// Required for a usage product, and only for one.
 	MeterID      *string            `json:"meter_id,omitempty"`
 	Name         *string            `json:"name,omitempty"`
@@ -3283,20 +3283,20 @@ type CreateProductRequest struct {
 	Quantity *QuantityConversionInput `json:"quantity,omitempty"`
 	// At most one product of the instance has it, archived ones included (seats_product_exists).
 	Seats   *bool    `json:"seats,omitempty"`
-	Tags    []string `json:"tags,omitempty"`
+	Tags    []string `json:"tags,omitzero"`
 	TaxCode *string  `json:"tax_code,omitempty"`
 }
 
 // CreateRateCardRequest is the body of POST /v1/rate-cards.
 type CreateRateCardRequest struct {
-	Conversions []ConversionInput `json:"conversions,omitempty"`
+	Conversions []ConversionInput `json:"conversions,omitzero"`
 	// ISO 4217, in either case; stored and returned upper case.
 	Currency    *string                `json:"currency,omitempty"`
 	Description *string                `json:"description,omitempty"`
 	Key         *string                `json:"key,omitempty"`
-	Metadata    map[string]string      `json:"metadata,omitempty"`
+	Metadata    map[string]string      `json:"metadata,omitzero"`
 	Name        *string                `json:"name,omitempty"`
-	Products    []RateCardProductInput `json:"products,omitempty"`
+	Products    []RateCardProductInput `json:"products,omitzero"`
 	// Empty is the default, exclusive.
 	TaxBehavior *string `json:"tax_behavior,omitempty"`
 }
@@ -3304,7 +3304,7 @@ type CreateRateCardRequest struct {
 // CreateRatesRequest is POST /v1/rate-cards/{rate_card}/rates: up to 500 rates, all or nothing. The
 // REST body's single rate is a list of one.
 type CreateRatesRequest struct {
-	Rates []RateInput `json:"rates,omitempty"`
+	Rates []RateInput `json:"rates,omitzero"`
 }
 
 // CreateRegisteredAPIRequest is a create registered api request.
@@ -3317,14 +3317,14 @@ type CreateRegisteredAPIRequest struct {
 	Identifier       *string              `json:"identifier,omitempty"`
 	Name             *string              `json:"name,omitempty"`
 	ResourceMetadata *ResourceMetadata    `json:"resource_metadata,omitempty"`
-	Scopes           []RegisteredapiScope `json:"scopes,omitempty"`
+	Scopes           []RegisteredapiScope `json:"scopes,omitzero"`
 	ThirdParty       *bool                `json:"third_party,omitempty"`
 }
 
 // CreateResourceRequest is a create resource request.
 type CreateResourceRequest struct {
 	ExternalID     *string           `json:"external_id,omitempty"`
-	Metadata       map[string]string `json:"metadata,omitempty"`
+	Metadata       map[string]string `json:"metadata,omitzero"`
 	Name           *string           `json:"name,omitempty"`
 	OrganizationID *string           `json:"organization_id,omitempty"`
 	Parent         *ResourceParent   `json:"parent,omitempty"`
@@ -3342,7 +3342,7 @@ type CreateResourceTypeRequest struct {
 	// The parent type keys: at least one (parents_required). The type's shortest chain of parent types
 	// from root or org, self-references aside, is at most 8 levels (max_depth_exceeded) and must exist
 	// (cycle_detected): deeper, or with no chain, no resource of the type could ever be registered.
-	Parents []string `json:"parents,omitempty"`
+	Parents []string `json:"parents,omitzero"`
 }
 
 // CreateRoleRequest is a create role request.
@@ -3352,14 +3352,14 @@ type CreateRoleRequest struct {
 	Description     *string `json:"description,omitempty"`
 	// Inheritance is the optional set of inheritance rules, at most one per parent type. Each parent_type
 	// must be a declared parent type of resource_type, and each parent role key must exist on it.
-	Inheritance []RoleInheritance `json:"inheritance,omitempty"`
+	Inheritance []RoleInheritance `json:"inheritance,omitzero"`
 	// InheritedOnly makes the role held only through a parent role, never assigned directly. Requires
 	// inheritance; not on the root type.
 	InheritedOnly *bool             `json:"inherited_only,omitempty"`
 	Key           string            `json:"key"`
-	Metadata      map[string]string `json:"metadata,omitempty"`
+	Metadata      map[string]string `json:"metadata,omitzero"`
 	Name          *string           `json:"name,omitempty"`
-	Permissions   []string          `json:"permissions,omitempty"`
+	Permissions   []string          `json:"permissions,omitzero"`
 	// ResourceID, when set, creates an instance-scoped role bound to this organization. Optional and
 	// immutable; omit for a type-scoped role (the default).
 	ResourceID *string `json:"resource_id,omitempty"`
@@ -3370,10 +3370,10 @@ type CreateServiceAccountRequest struct {
 	// AllowedScopes are the scopes the account may request for itself; a pontive: scope is refused (400).
 	// To reach the management API, grant the account on the management (system) API instead: PUT
 	// /apis/{api_id}/clients (pontive-spec 44 §7, §10).
-	AllowedScopes []string          `json:"allowed_scopes,omitempty"`
+	AllowedScopes []string          `json:"allowed_scopes,omitzero"`
 	Description   *string           `json:"description,omitempty"`
 	DomainID      *string           `json:"domain_id,omitempty"`
-	Metadata      map[string]string `json:"metadata,omitempty"`
+	Metadata      map[string]string `json:"metadata,omitzero"`
 	Name          string            `json:"name"`
 	// OwnerID is the owner's prefixed id: org_ or res_; for root the ins_ id or omitted. Immutable.
 	OwnerID *string `json:"owner_id,omitempty"`
@@ -3395,8 +3395,8 @@ type CreateSubscriptionRequest struct {
 	AllowPrivateIPs *bool             `json:"allow_private_ips,omitempty"`
 	Description     *string           `json:"description,omitempty"`
 	EventTypes      []string          `json:"event_types"`
-	Headers         map[string]string `json:"headers,omitempty"`
-	Metadata        map[string]string `json:"metadata,omitempty"`
+	Headers         map[string]string `json:"headers,omitzero"`
+	Metadata        map[string]string `json:"metadata,omitzero"`
 	OrganizationID  *string           `json:"organization_id,omitempty"`
 	// One of: instance, organization, workspace.
 	Scope       *string `json:"scope,omitempty"`
@@ -3409,7 +3409,7 @@ type CreateTimeMachineRequest struct {
 	// Optional: existing Customers of the instance ("cus_..."), at most 100, that join the new time
 	// machine, each as AddTimeMachineCustomer has it. A repeated id counts once. All join or, if any is
 	// refused, none, and the time machine is not made.
-	CustomerIDs []string `json:"customer_ids,omitempty"`
+	CustomerIDs []string `json:"customer_ids,omitzero"`
 	// Truncated to the second. Required unless customer_ids is given; with customer_ids, unset is real
 	// time, and an earlier time is time_machine_behind.
 	FrozenTime *string `json:"frozen_time,omitempty"`
@@ -3449,7 +3449,7 @@ type CreateTrustedIssuerRequest struct {
 	// true accepts it again until it expires.
 	AllowReuse *bool `json:"allow_reuse,omitempty"`
 	// Audiences, at most 10; omitted, this instance's issuer and token endpoint.
-	Audiences      []string        `json:"audiences,omitempty"`
+	Audiences      []string        `json:"audiences,omitzero"`
 	CrossAppAccess *CrossAppAccess `json:"cross_app_access,omitempty"`
 	// Enabled defaults to true.
 	Enabled *bool `json:"enabled,omitempty"`
@@ -3484,7 +3484,7 @@ type CreateUserRequest struct {
 	Gender                 *string           `json:"gender,omitempty"`
 	GivenName              *string           `json:"given_name,omitempty"`
 	Locale                 *string           `json:"locale,omitempty"`
-	Metadata               map[string]string `json:"metadata,omitempty"`
+	Metadata               map[string]string `json:"metadata,omitzero"`
 	MiddleName             *string           `json:"middle_name,omitempty"`
 	Name                   *string           `json:"name,omitempty"`
 	Nickname               *string           `json:"nickname,omitempty"`
@@ -3493,9 +3493,9 @@ type CreateUserRequest struct {
 	Phone                  *string           `json:"phone,omitempty"`
 	PhoneVerified          *bool             `json:"phone_verified,omitempty"`
 	Picture                *string           `json:"picture,omitempty"`
-	PrivateMetadata        map[string]string `json:"private_metadata,omitempty"`
+	PrivateMetadata        map[string]string `json:"private_metadata,omitzero"`
 	Profile                *string           `json:"profile,omitempty"`
-	ReadonlyMetadata       map[string]string `json:"readonly_metadata,omitempty"`
+	ReadonlyMetadata       map[string]string `json:"readonly_metadata,omitzero"`
 	Username               *string           `json:"username,omitempty"`
 	Website                *string           `json:"website,omitempty"`
 	Zoneinfo               *string           `json:"zoneinfo,omitempty"`
@@ -3968,8 +3968,8 @@ type DiscountAppliesTo struct {
 // DiscountAppliesToInput: DiscountAppliesTo names the lines a discount takes: products by id, or with
 // every tag listed. Empty takes every eligible line.
 type DiscountAppliesToInput struct {
-	ProductIDs []string `json:"product_ids,omitempty"`
-	Tags       []string `json:"tags,omitempty"`
+	ProductIDs []string `json:"product_ids,omitzero"`
+	Tags       []string `json:"tags,omitzero"`
 }
 
 // DiscountInput is a discount as a client sends it in add_discount, or in a contract's create.
@@ -4001,7 +4001,7 @@ type Display struct {
 type DisplayInput struct {
 	Badge      *string  `json:"badge,omitempty"`
 	CtaLabel   *string  `json:"cta_label,omitempty"`
-	Highlights []string `json:"highlights,omitempty"`
+	Highlights []string `json:"highlights,omitzero"`
 	Tagline    *string  `json:"tagline,omitempty"`
 }
 
@@ -4079,7 +4079,7 @@ type DocumentsInput struct {
 
 // DomainRestriction is a domain restriction.
 type DomainRestriction struct {
-	Domains []string `json:"domains,omitempty"`
+	Domains []string `json:"domains,omitzero"`
 	// One of: none, allow, block.
 	Mode *string `json:"mode,omitempty"`
 }
@@ -4225,7 +4225,7 @@ type EmailConfig struct {
 
 // EmailDomainAccess, when present, replaces which email domains may use the app.
 type EmailDomainAccess struct {
-	Domains []string `json:"domains,omitempty"`
+	Domains []string `json:"domains,omitzero"`
 	// One of: none, allow, block.
 	Mode *string `json:"mode,omitempty"`
 }
@@ -4589,7 +4589,7 @@ type FilterInput struct {
 	Property *string `json:"property,omitempty"`
 	// Unset when the operator takes no single value.
 	Value  json.RawMessage   `json:"value,omitempty"`
-	Values []json.RawMessage `json:"values,omitempty"`
+	Values []json.RawMessage `json:"values,omitzero"`
 }
 
 // FinalizeInvoiceRequest is POST /v1/invoices/{id}/finalize, for a manual draft or a held invoice.
@@ -4689,7 +4689,7 @@ type GetRateCardPriceRequest struct {
 	// Required for a subscription product, refused for any other.
 	BillingFrequency *string `json:"billing_frequency,omitempty"`
 	// The pricing group values, group[model]=gpt-5 in the query.
-	Group map[string]string `json:"group,omitempty"`
+	Group map[string]string `json:"group,omitzero"`
 	// The product's "prod_" id or its key, required.
 	Product *string `json:"product,omitempty"`
 	// A decimal string, at least 0, in the product's own units: meter units for a usage product, before
@@ -4704,13 +4704,13 @@ type GetUsageRequest struct {
 	CustomerID *string `json:"customer_id,omitempty"`
 	// filter[key]=value: keeps events whose group value for key is value, __none__ for an event without
 	// it. Keys are as group_by's.
-	Filters map[string]string `json:"filters,omitempty"`
+	Filters map[string]string `json:"filters,omitzero"`
 	From    *string           `json:"from,omitempty"`
 	// hour, day, month or total. Empty is total.
 	Granularity *string `json:"granularity,omitempty"`
 	// The meter's group keys and, whatever the meter, the attribution keys actor_type, actor_id,
 	// on_behalf_of_id, third_party_client_id, actor_instance and via_id.
-	GroupBy []string `json:"group_by,omitempty"`
+	GroupBy []string `json:"group_by,omitzero"`
 	// Cursor paging of the series' rows: limit 1 to 1,000, 0 the default 100; after, a next_cursor a
 	// previous page returned.
 	Limit *int64 `json:"limit,omitempty"`
@@ -4723,14 +4723,14 @@ type GetUsageRequest struct {
 type GitHubConfig struct {
 	ClientID     *string  `json:"client_id,omitempty"`
 	ClientSecret *string  `json:"client_secret,omitempty"`
-	Prompt       []string `json:"prompt,omitempty"`
+	Prompt       []string `json:"prompt,omitzero"`
 }
 
 // GitHubConfigUpdate is a git hub config update.
 type GitHubConfigUpdate struct {
 	ClientID     *string  `json:"client_id,omitempty"`
 	ClientSecret *string  `json:"client_secret,omitempty"`
-	Prompt       []string `json:"prompt,omitempty"`
+	Prompt       []string `json:"prompt,omitzero"`
 }
 
 // GitHubConfigView is a git hub config view.
@@ -4892,7 +4892,7 @@ type IOSAttestation struct {
 // IOSConfig is a ios config.
 type IOSConfig struct {
 	Attestation   *IOSAttestation `json:"attestation,omitempty"`
-	BundleIDs     []string        `json:"bundle_ids,omitempty"`
+	BundleIDs     []string        `json:"bundle_ids,omitzero"`
 	SecurityLevel *string         `json:"security_level,omitempty"`
 	TeamID        *string         `json:"team_id,omitempty"`
 }
@@ -4926,7 +4926,7 @@ type ImportAuthflowsRequest struct {
 	// Secrets are the values of the document's {"$secret": "<name>"} placeholders, by name; never inside
 	// the document, and never echoed back. A placeholder with no value here or in the target is a
 	// conflict.
-	Secrets map[string]string `json:"secrets,omitempty"`
+	Secrets map[string]string `json:"secrets,omitzero"`
 }
 
 // ImportBrandingRequest is a import branding request.
@@ -4943,7 +4943,7 @@ type ImportBrandingRequest struct {
 	// Secrets are the values of the document's {"$secret": "<name>"} placeholders, by name; never inside
 	// the document, and never echoed back. A placeholder with no value here or in the target is a
 	// conflict.
-	Secrets map[string]string `json:"secrets,omitempty"`
+	Secrets map[string]string `json:"secrets,omitzero"`
 }
 
 // ImportCatalogRequest is POST /v1/billing/catalog/import with { document, dry_run, effective_at }.
@@ -4959,7 +4959,7 @@ type ImportCatalogRequest struct {
 // ImportMemberRow is a import member row.
 type ImportMemberRow struct {
 	LegacySubject  *string  `json:"legacy_subject,omitempty"`
-	Roles          []string `json:"roles,omitempty"`
+	Roles          []string `json:"roles,omitzero"`
 	UserExternalID *string  `json:"user_external_id,omitempty"`
 	UserID         *string  `json:"user_id,omitempty"`
 }
@@ -4967,8 +4967,8 @@ type ImportMemberRow struct {
 // ImportOrganizationRow is a import organization row.
 type ImportOrganizationRow struct {
 	ExternalID *string           `json:"external_id,omitempty"`
-	Members    []ImportMemberRow `json:"members,omitempty"`
-	Metadata   map[string]string `json:"metadata,omitempty"`
+	Members    []ImportMemberRow `json:"members,omitzero"`
+	Metadata   map[string]string `json:"metadata,omitzero"`
 	Name       *string           `json:"name,omitempty"`
 	Slug       *string           `json:"slug,omitempty"`
 }
@@ -4976,7 +4976,7 @@ type ImportOrganizationRow struct {
 // ImportOrganizationsRequest is a import organizations request.
 type ImportOrganizationsRequest struct {
 	DryRun        *bool                   `json:"dry_run,omitempty"`
-	Organizations []ImportOrganizationRow `json:"organizations,omitempty"`
+	Organizations []ImportOrganizationRow `json:"organizations,omitzero"`
 	UserImportID  *string                 `json:"user_import_id,omitempty"`
 }
 
@@ -4988,7 +4988,7 @@ type ImportScopesRequest struct {
 	// profile names them.
 	Force *bool `json:"force,omitempty"`
 	// Groups are at most 100.
-	Groups []ToolGroup `json:"groups,omitempty"`
+	Groups []ToolGroup `json:"groups,omitzero"`
 	// NextCursor set means the result is one page of several, which is refused (api_tool_invalid): send
 	// every page's tools at once.
 	NextCursor *string `json:"nextCursor,omitempty"`
@@ -4996,7 +4996,7 @@ type ImportScopesRequest struct {
 	// and listed with action keep.
 	RemoveMissing *bool `json:"remove_missing,omitempty"`
 	// Tools are the tools/list result's: 1 to 500, each name once.
-	Tools []MCPTool `json:"tools,omitempty"`
+	Tools []MCPTool `json:"tools,omitzero"`
 }
 
 // ImportScopesResponse is a import scopes response.
@@ -5019,12 +5019,12 @@ type ImportUserRow struct {
 	Email              *string                    `json:"email,omitempty"`
 	EmailVerified      *bool                      `json:"email_verified,omitempty"`
 	ExternalID         *string                    `json:"external_id,omitempty"`
-	ExternalIdentities []ImportedExternalIdentity `json:"external_identities,omitempty"`
+	ExternalIdentities []ImportedExternalIdentity `json:"external_identities,omitzero"`
 	FamilyName         *string                    `json:"family_name,omitempty"`
 	GivenName          *string                    `json:"given_name,omitempty"`
 	LegacySubject      *string                    `json:"legacy_subject,omitempty"`
 	Locale             *string                    `json:"locale,omitempty"`
-	Metadata           map[string]string          `json:"metadata,omitempty"`
+	Metadata           map[string]string          `json:"metadata,omitzero"`
 	MiddleName         *string                    `json:"middle_name,omitempty"`
 	Name               *string                    `json:"name,omitempty"`
 	Nickname           *string                    `json:"nickname,omitempty"`
@@ -5033,11 +5033,11 @@ type ImportUserRow struct {
 	Phone              *string                    `json:"phone,omitempty"`
 	PhoneVerified      *bool                      `json:"phone_verified,omitempty"`
 	Picture            *string                    `json:"picture,omitempty"`
-	PrivateMetadata    map[string]string          `json:"private_metadata,omitempty"`
+	PrivateMetadata    map[string]string          `json:"private_metadata,omitzero"`
 	// RootRoles (at most 20) are the user's roles on the instance root: role keys of the root type,
 	// already mapped. The user is made a root member with them; granting them needs sys:root:grant. owner
 	// is never granted.
-	RootRoles []string `json:"root_roles,omitempty"`
+	RootRoles []string `json:"root_roles,omitzero"`
 	// One of: active, deactivated.
 	Status   *string       `json:"status,omitempty"`
 	Totp     *ImportedTOTP `json:"totp,omitempty"`
@@ -5052,7 +5052,7 @@ type ImportUsersRequest struct {
 	// UserImportID names the run; omitted, an applied batch starts a run with the default options and no
 	// source.
 	UserImportID *string         `json:"user_import_id,omitempty"`
-	Users        []ImportUserRow `json:"users,omitempty"`
+	Users        []ImportUserRow `json:"users,omitzero"`
 }
 
 // ImportedExternalIdentity is a imported external identity.
@@ -5070,7 +5070,7 @@ type ImportedTOTP struct {
 	Digits    *int64  `json:"digits,omitempty"`
 	Period    *int64  `json:"period,omitempty"`
 	// RecoveryCodes (at most 16) are stored hashed; each works once.
-	RecoveryCodes []string `json:"recovery_codes,omitempty"`
+	RecoveryCodes []string `json:"recovery_codes,omitzero"`
 	// Secret is base32, 16 to 64 characters.
 	Secret *string `json:"secret,omitempty"`
 }
@@ -5101,7 +5101,7 @@ type InstallRequest struct {
 	DelegatedOnly *bool `json:"delegated_only,omitempty"`
 	// ResourceID installs on this resource instead of the path's container.
 	ResourceID *string  `json:"resource_id,omitempty"`
-	Roles      []string `json:"roles,omitempty"`
+	Roles      []string `json:"roles,omitzero"`
 }
 
 // Installation is a installation.
@@ -5215,10 +5215,10 @@ type InviteMembersRequest struct {
 	// ResourceID is a resource of the organization the invitees also join, with ResourceRoles (roles of
 	// the resource's type, at least one). An organization member can be invited to one of its resources.
 	ResourceID    *string  `json:"resource_id,omitempty"`
-	ResourceRoles []string `json:"resource_roles,omitempty"`
+	ResourceRoles []string `json:"resource_roles,omitzero"`
 	// Roles are the organization roles. Optional: with none, the invitee joins the organization with the
 	// membership settings' roles_on_join (none by default, a membership holding no role).
-	Roles []string `json:"roles,omitempty"`
+	Roles []string `json:"roles,omitzero"`
 }
 
 // InviteToInstanceRequest is a invite to instance request.
@@ -5644,9 +5644,9 @@ type LedgerSpecifier struct {
 // LedgerSpecifierInput: Specifier is one target of applies_to, shaped like an override target: its
 // fields are ANDed.
 type LedgerSpecifierInput struct {
-	PricingGroupValues map[string]string `json:"pricing_group_values,omitempty"`
+	PricingGroupValues map[string]string `json:"pricing_group_values,omitzero"`
 	ProductID          *string           `json:"product_id,omitempty"`
-	Tags               []string          `json:"tags,omitempty"`
+	Tags               []string          `json:"tags,omitzero"`
 }
 
 // LegacyIdentity is a legacy identity.
@@ -6043,7 +6043,7 @@ type ListRatesRequest struct {
 	At         *string      `json:"at,omitempty"`
 	Pagination *PageRequest `json:"pagination,omitempty"`
 	// Keeps the rates whose group values include every given pair.
-	PricingGroupValues map[string]string `json:"pricing_group_values,omitempty"`
+	PricingGroupValues map[string]string `json:"pricing_group_values,omitzero"`
 	// A product's "prod_" id or its key: keeps its rates.
 	Product *string `json:"product,omitempty"`
 }
@@ -6182,7 +6182,7 @@ type LoginIDPolicy struct {
 type MCPTool struct {
 	Annotations *MCPToolAnnotations `json:"annotations,omitempty"`
 	Description *string             `json:"description,omitempty"`
-	InputSchema map[string]any      `json:"inputSchema,omitempty"`
+	InputSchema map[string]any      `json:"inputSchema,omitzero"`
 	// Name is 1 to 128 of A-Z, a-z, 0-9, _, - and . (the MCP charset).
 	Name  *string `json:"name,omitempty"`
 	Title *string `json:"title,omitempty"`
@@ -6251,7 +6251,7 @@ type ManualTaxRate struct {
 // ManualTaxRateInput: ManualTaxRate is one of the client's own rates for mode manual.
 type ManualTaxRateInput struct {
 	// Unset or empty applies the rate to every line.
-	AppliesToTaxCodes []string `json:"applies_to_tax_codes,omitempty"`
+	AppliesToTaxCodes []string `json:"applies_to_tax_codes,omitzero"`
 	// ISO 3166-1 alpha-2.
 	Country *string `json:"country,omitempty"`
 	// "txr_" plus 26 characters. On an update, an id keeps that rate; none mints a new one.
@@ -6768,13 +6768,13 @@ type Node struct {
 	Outcome *string `json:"outcome,omitempty"`
 	// Properties is the action configuration. An action node names no widget: one that waits for the user
 	// shows its own screens (pontive-spec 23).
-	Properties map[string]any `json:"properties,omitempty"`
+	Properties map[string]any `json:"properties,omitzero"`
 	// Widget is the view node's widget id — a built-in widget's or a custom widget's.
 	Widget *string `json:"widget,omitempty"`
 	// WidgetOverrides, on a subflow node, replaces widgets inside the flow it enters and below it: key is
 	// the KEY of the widgets replaced — the definition they descend from — value the id of the widget
 	// shown instead. At most 16 entries; absent when there are none (pontive-spec 16a, 22).
-	WidgetOverrides map[string]string `json:"widget_overrides,omitempty"`
+	WidgetOverrides map[string]string `json:"widget_overrides,omitzero"`
 }
 
 // NodeMetadata is a node metadata.
@@ -6832,7 +6832,7 @@ type OAuthConsent struct {
 	Required         *bool   `json:"required,omitempty"`
 	// ScopeDescriptions overrides the platform's text for a scope on the consent screen, and is the only
 	// text a custom scope has (without one it is shown as the scope string). At most 300 characters each.
-	ScopeDescriptions map[string]string `json:"scope_descriptions,omitempty"`
+	ScopeDescriptions map[string]string `json:"scope_descriptions,omitzero"`
 	TermsOfServiceURL *string           `json:"terms_of_service_url,omitempty"`
 }
 
@@ -6899,14 +6899,14 @@ type OAuthProviderListItem struct {
 
 // OIDCConfig is a oidc config.
 type OIDCConfig struct {
-	AdditionalAuthorizationParams map[string]string  `json:"additional_authorization_params,omitempty"`
+	AdditionalAuthorizationParams map[string]string  `json:"additional_authorization_params,omitzero"`
 	AttributesMapping             *AttributesMapping `json:"attributes_mapping,omitempty"`
 	ClientID                      *string            `json:"client_id,omitempty"`
 	ClientSecret                  *string            `json:"client_secret,omitempty"`
 	// One of: page, popup, touch, wap.
 	Display   *string    `json:"display,omitempty"`
 	Endpoints *Endpoints `json:"endpoints,omitempty"`
-	Prompt    []string   `json:"prompt,omitempty"`
+	Prompt    []string   `json:"prompt,omitzero"`
 	// UsePKCE omitted leaves PKCE off: the generic "oidc" type is user-configured end to end and has no
 	// catalog default to inherit. An explicit value is never overridden — a false survives even where a
 	// provider default is true.
@@ -6915,13 +6915,13 @@ type OIDCConfig struct {
 
 // OIDCConfigUpdate is a oidc config update.
 type OIDCConfigUpdate struct {
-	AdditionalAuthorizationParams map[string]string  `json:"additional_authorization_params,omitempty"`
+	AdditionalAuthorizationParams map[string]string  `json:"additional_authorization_params,omitzero"`
 	AttributesMapping             *AttributesMapping `json:"attributes_mapping,omitempty"`
 	ClientID                      *string            `json:"client_id,omitempty"`
 	ClientSecret                  *string            `json:"client_secret,omitempty"`
 	Display                       *string            `json:"display,omitempty"`
 	Endpoints                     *Endpoints         `json:"endpoints,omitempty"`
-	Prompt                        []string           `json:"prompt,omitempty"`
+	Prompt                        []string           `json:"prompt,omitzero"`
 	UsePkce                       *bool              `json:"use_pkce,omitempty"`
 }
 
@@ -7330,7 +7330,7 @@ type OperationSetActorLimitInput struct {
 	Op     string                 `json:"op"`
 	Target *ActorLimitTargetInput `json:"target,omitempty"`
 	// Up to three percentages, 1 to 99, ascending.
-	WarnAt []int64 `json:"warn_at,omitempty"`
+	WarnAt []int64 `json:"warn_at,omitzero"`
 }
 
 // OperationSetAddOnQuantity: SetAddOnQuantity changes an add-on's quantity from the edit's
@@ -7653,7 +7653,7 @@ type OverrideInput struct {
 	Priority     *int64      `json:"priority,omitempty"`
 	// Unset is the edit's effective_at, or at creation the contract's starting_at. Never earlier.
 	StartingAt *string               `json:"starting_at,omitempty"`
-	Targets    []OverrideTargetInput `json:"targets,omitempty"`
+	Targets    []OverrideTargetInput `json:"targets,omitzero"`
 	// multiplier or overwrite.
 	Type *string `json:"type,omitempty"`
 }
@@ -7668,9 +7668,9 @@ type OverrideTarget struct {
 // OverrideTargetInput: OverrideTarget is one target specifier. Its fields are ANDed; an override's
 // specifiers are ORed.
 type OverrideTargetInput struct {
-	PricingGroupValues map[string]string `json:"pricing_group_values,omitempty"`
+	PricingGroupValues map[string]string `json:"pricing_group_values,omitzero"`
 	ProductID          *string           `json:"product_id,omitempty"`
-	Tags               []string          `json:"tags,omitempty"`
+	Tags               []string          `json:"tags,omitzero"`
 }
 
 // PAT is a pat.
@@ -8596,7 +8596,7 @@ type Presentation struct {
 
 // PresentationInput: Presentation is how a product shows on invoices and the pricing table.
 type PresentationInput struct {
-	DisplayGroupKeys []string `json:"display_group_keys,omitempty"`
+	DisplayGroupKeys []string `json:"display_group_keys,omitzero"`
 	// lump or itemized. Empty is the default: itemized when the product is priced dimensionally.
 	GroupDisplay *string `json:"group_display,omitempty"`
 	UnitLabel    *string `json:"unit_label,omitempty"`
@@ -8606,7 +8606,7 @@ type PresentationInput struct {
 type PreviewClaimsTemplateRequest struct {
 	// ClaimsTemplate is the template to render, as it would be saved on
 	// token_config.access_token.claims_template. Omit it to preview the app's saved template.
-	ClaimsTemplate map[string]any `json:"claims_template,omitempty"`
+	ClaimsTemplate map[string]any `json:"claims_template,omitzero"`
 	// OrganizationID is an organization the user belongs to, to render the organization.* and membership.*
 	// fields; omit it for a token that acts in no organization.
 	OrganizationID *string `json:"organization_id,omitempty"`
@@ -8626,7 +8626,7 @@ type PreviewContractEditRequest struct {
 	// Unset is the Customer's current time.
 	EffectiveAt *string `json:"effective_at,omitempty"`
 	// 1 to 50 operations, applied atomically.
-	Operations []json.RawMessage `json:"operations,omitempty"`
+	Operations []json.RawMessage `json:"operations,omitzero"`
 	Reason     *string           `json:"reason,omitempty"`
 }
 
@@ -8654,35 +8654,35 @@ type PreviewContractEditResponse struct {
 // the create's.
 type PreviewContractRequest struct {
 	// As on CreateContractRequest.
-	AddOns []AddOnInput `json:"add_ons,omitempty"`
+	AddOns []AddOnInput `json:"add_ons,omitzero"`
 	// A migrated contract only.
 	AnchorAt *string `json:"anchor_at,omitempty"`
 	// As on CreateContractRequest; nothing is counted.
-	Coupons []CouponInput `json:"coupons,omitempty"`
+	Coupons []CouponInput `json:"coupons,omitzero"`
 	// "cus_" plus 26 characters.
 	CustomerID *string `json:"customer_id,omitempty"`
 	// As on CreateContractRequest.
-	Discounts []DiscountInput `json:"discounts,omitempty"`
+	Discounts []DiscountInput `json:"discounts,omitzero"`
 	// As on CreateContractRequest.
-	Features []SetFeatureInput `json:"features,omitempty"`
+	Features []SetFeatureInput `json:"features,omitzero"`
 	// Makes the contract migrated.
 	InvoiceFrom *string           `json:"invoice_from,omitempty"`
-	Metadata    map[string]string `json:"metadata,omitempty"`
+	Metadata    map[string]string `json:"metadata,omitzero"`
 	// Empty is lowest.
 	MultiplierResolution *string `json:"multiplier_resolution,omitempty"`
 	// As on CreateContractRequest.
-	Overrides []OverrideInput       `json:"overrides,omitempty"`
+	Overrides []OverrideInput       `json:"overrides,omitzero"`
 	Package   *PackageSelectorInput `json:"package,omitempty"`
 	// As on CreateContractRequest.
 	PaymentBehavior *string `json:"payment_behavior,omitempty"`
 	// As on CreateContractRequest.
-	ProductAccess []SetProductAccessInput `json:"product_access,omitempty"`
+	ProductAccess []SetProductAccessInput `json:"product_access,omitzero"`
 	RateCardID    *string                 `json:"rate_card_id,omitempty"`
 	// As on CreateContractRequest.
-	ScheduledCharges []ContractScheduledChargeInput `json:"scheduled_charges,omitempty"`
+	ScheduledCharges []ContractScheduledChargeInput `json:"scheduled_charges,omitzero"`
 	// Unset is the Customer's current time.
 	StartingAt    *string             `json:"starting_at,omitempty"`
-	Subscriptions []SubscriptionInput `json:"subscriptions,omitempty"`
+	Subscriptions []SubscriptionInput `json:"subscriptions,omitzero"`
 	// Unset takes the package's term, or evergreen.
 	Term *ContractTermInput `json:"term,omitempty"`
 	// Empty is monthly, the only usage frequency in v1.
@@ -8709,7 +8709,7 @@ type PreviewContractResponse struct {
 type PreviewCreditNoteRequest struct {
 	Amount    *string                   `json:"amount,omitempty"`
 	InvoiceID *string                   `json:"invoice_id,omitempty"`
-	Lines     []CreditNoteLineRequest   `json:"lines,omitempty"`
+	Lines     []CreditNoteLineRequest   `json:"lines,omitzero"`
 	Memo      *string                   `json:"memo,omitempty"`
 	Outcome   *CreditNoteOutcomeRequest `json:"outcome,omitempty"`
 	Reason    *string                   `json:"reason,omitempty"`
@@ -8728,11 +8728,11 @@ type PreviewMeterRequest struct {
 	Aggregation *AggregationInput `json:"aggregation,omitempty"`
 	// "cus_" plus 26 characters.
 	CustomerID *string       `json:"customer_id,omitempty"`
-	EventTypes []string      `json:"event_types,omitempty"`
-	Filters    []FilterInput `json:"filters,omitempty"`
+	EventTypes []string      `json:"event_types,omitzero"`
+	Filters    []FilterInput `json:"filters,omitzero"`
 	// The window, [from, to).
 	From      *string  `json:"from,omitempty"`
-	GroupKeys []string `json:"group_keys,omitempty"`
+	GroupKeys []string `json:"group_keys,omitzero"`
 	To        *string  `json:"to,omitempty"`
 }
 
@@ -8843,7 +8843,7 @@ type PreviewTaxRequest struct {
 	Currency *string `json:"currency,omitempty"`
 	// "cus_..."; give customer or address, not both.
 	CustomerID *string               `json:"customer_id,omitempty"`
-	Lines      []PreviewTaxLineInput `json:"lines,omitempty"`
+	Lines      []PreviewTaxLineInput `json:"lines,omitzero"`
 }
 
 // Price is a rate's price model. Only the fields of its model are read; the others are ignored on
@@ -8875,7 +8875,7 @@ type PriceInput struct {
 	// percentage: the percent of the targeted products' charges.
 	Percent *string `json:"percent,omitempty"`
 	// graduated and volume: 1 to 20 tiers, boundaries strictly increasing.
-	Tiers []TierInput `json:"tiers,omitempty"`
+	Tiers []TierInput `json:"tiers,omitzero"`
 	// flat: the price of one unit.
 	UnitPrice *string `json:"unit_price,omitempty"`
 }
@@ -9030,7 +9030,7 @@ type ProfileAPI struct {
 	// APIID is an api_ id of the instance whose third_party is on.
 	APIID *string `json:"api_id,omitempty"`
 	// Scopes null is every scope the API defines, now and later; a list is those of its scope keys only.
-	Scopes []string `json:"scopes,omitempty"`
+	Scopes []string `json:"scopes,omitzero"`
 }
 
 // ProfileFields is a profile fields.
@@ -9044,7 +9044,7 @@ type ProfileFields struct {
 // ProfilePatch is a profile patch.
 type ProfilePatch struct {
 	// APIs, when present, replace the profile's APIs.
-	APIs             []ProfileAPI      `json:"apis,omitempty"`
+	APIs             []ProfileAPI      `json:"apis,omitzero"`
 	AuthflowBindings *AuthflowBindings `json:"authflow_bindings,omitempty"`
 	MFAConfig        *MFAConfig        `json:"mfa_config,omitempty"`
 	OfflineAccess    *bool             `json:"offline_access,omitempty"`
@@ -9383,7 +9383,7 @@ type RateInput struct {
 	EndingBefore          *string           `json:"ending_before,omitempty"`
 	ExistingContractsFrom *string           `json:"existing_contracts_from,omitempty"`
 	Price                 *PriceInput       `json:"price,omitempty"`
-	PricingGroupValues    map[string]string `json:"pricing_group_values,omitempty"`
+	PricingGroupValues    map[string]string `json:"pricing_group_values,omitzero"`
 	PricingUnitID         *string           `json:"pricing_unit_id,omitempty"`
 	ProductID             *string           `json:"product_id,omitempty"`
 	StartingAt            *string           `json:"starting_at,omitempty"`
@@ -9603,7 +9603,7 @@ type RegisteredapiScope struct {
 	Origin *string `json:"origin,omitempty"`
 	// Tools are the MCP tools a tool_import scope covers, sorted by name; [] on a manual scope. A write
 	// that changes a tool_import scope sends its tools back, or the scope is refused.
-	Tools []ScopeTool `json:"tools,omitempty"`
+	Tools []ScopeTool `json:"tools,omitzero"`
 }
 
 // RemoveMyPaymentMethodResponse: PaymentMethod is the summary of a saved method
@@ -9642,7 +9642,7 @@ type RemovedScope struct {
 // conversion_in_use; leaving a rate or a published package's grant in a unit without a conversion is
 // conversion_missing.
 type ReplaceConversionsRequest struct {
-	Conversions []ConversionInput `json:"conversions,omitempty"`
+	Conversions []ConversionInput `json:"conversions,omitzero"`
 }
 
 // ReplaceMeterDefinitionRequest is PUT /v1/meters/{meter}/definition: the definition of the next
@@ -9651,9 +9651,9 @@ type ReplaceMeterDefinitionRequest struct {
 	Aggregation *AggregationInput `json:"aggregation,omitempty"`
 	// When the version takes effect. Unset is now.
 	EffectiveFrom *string       `json:"effective_from,omitempty"`
-	EventTypes    []string      `json:"event_types,omitempty"`
-	Filters       []FilterInput `json:"filters,omitempty"`
-	GroupKeys     []string      `json:"group_keys,omitempty"`
+	EventTypes    []string      `json:"event_types,omitzero"`
+	Filters       []FilterInput `json:"filters,omitzero"`
+	GroupKeys     []string      `json:"group_keys,omitzero"`
 }
 
 // RequestLogEntryDoc is a request log entry doc.
@@ -9840,7 +9840,7 @@ type Role struct {
 
 // RoleInheritance is a role inheritance.
 type RoleInheritance struct {
-	ParentRoleKeys []string `json:"parent_role_keys,omitempty"`
+	ParentRoleKeys []string `json:"parent_role_keys,omitzero"`
 	ParentType     *string  `json:"parent_type,omitempty"`
 }
 
@@ -10042,7 +10042,7 @@ type SellerInput struct {
 	// The seller's privacy policy, checked as terms_url is, on seller.privacy_url, and shown beside it.
 	PrivacyURL *string            `json:"privacy_url,omitempty"`
 	SupportURL *string            `json:"support_url,omitempty"`
-	TaxIDs     []SellerTaxIdInput `json:"tax_ids,omitempty"`
+	TaxIDs     []SellerTaxIdInput `json:"tax_ids,omitzero"`
 	// The seller's terms: an absolute https URL of at most 2,048 characters with no user information, else
 	// field_invalid_format or field_too_long on seller.terms_url; empty clears it. The billing widgets
 	// show it where the end customer agrees to pay and in the hosted pages' footer.
@@ -10078,9 +10078,9 @@ type SendInvoicePolicy struct {
 type SendInvoicePolicyUpdateInput struct {
 	// A whole number of days, or null.
 	MarkUncollectibleAfterDueDays *int64  `json:"mark_uncollectible_after_due_days,omitempty"`
-	RemindersAfterDueDays         []int64 `json:"reminders_after_due_days,omitempty"`
+	RemindersAfterDueDays         []int64 `json:"reminders_after_due_days,omitzero"`
 	// Unset leaves the list; an empty one clears it.
-	RemindersBeforeDueDays []int64 `json:"reminders_before_due_days,omitempty"`
+	RemindersBeforeDueDays []int64 `json:"reminders_before_due_days,omitzero"`
 	// Unset leaves the value; set with no value clears it (null, off).
 	RestrictAccessAfterDueDays *int64 `json:"restrict_access_after_due_days,omitempty"`
 }
@@ -10233,7 +10233,7 @@ type SessionConfig struct {
 
 // SetClientGrantsRequest is a set client grants request.
 type SetClientGrantsRequest struct {
-	Items []ClientGrant `json:"items,omitempty"`
+	Items []ClientGrant `json:"items,omitzero"`
 }
 
 // SetFeatureInput: SetFeature sets a feature's value from the edit's effective_at, as a features item
@@ -10252,7 +10252,7 @@ type SetGroupRolesRequest struct {
 	// ResourceID is org_…, res_…, or for the root the instance id (ins_…) or the alias "root".
 	ResourceID   string   `json:"resource_id"`
 	ResourceType string   `json:"resource_type"`
-	Roles        []string `json:"roles,omitempty"`
+	Roles        []string `json:"roles,omitzero"`
 }
 
 // SetManualExchangeRateRequest is PUT /v1/exchange-rates/{from}/{to}/{date} with { rate, note }.
@@ -10281,7 +10281,7 @@ type SetMyActorLimitRequest struct {
 	Measure *ActorLimitMeasureInput `json:"measure,omitempty"`
 	Target  *ActorLimitTargetInput  `json:"target,omitempty"`
 	// Up to three percentages, 1 to 99, ascending.
-	WarnAt []int64 `json:"warn_at,omitempty"`
+	WarnAt []int64 `json:"warn_at,omitzero"`
 }
 
 // SetMyBudgetRequest is PUT /v1/me/billing/budgets, an upsert keyed by the Customer and amount: the
@@ -10299,8 +10299,8 @@ type SetMyDefaultPaymentMethodRequest struct {
 
 // SetOrganizationClientPolicyRequest is a set organization client policy request.
 type SetOrganizationClientPolicyRequest struct {
-	Allowlist []string `json:"allowlist,omitempty"`
-	Blocklist []string `json:"blocklist,omitempty"`
+	Allowlist []string `json:"allowlist,omitzero"`
+	Blocklist []string `json:"blocklist,omitzero"`
 	// Mode is all (the default when empty) or allowlist. One of: all, allowlist.
 	Mode *string `json:"mode,omitempty"`
 }
@@ -10327,7 +10327,7 @@ type SetResourceParentRequest struct {
 
 // SetServiceAccountRolesRequest is a set service account roles request.
 type SetServiceAccountRolesRequest struct {
-	Roles []string `json:"roles,omitempty"`
+	Roles []string `json:"roles,omitzero"`
 }
 
 // SharedCredential is a shared credential.
@@ -10346,7 +10346,7 @@ type SharedCredential struct {
 // SigninConfig: Optional per-app configs. A non-nil config fully replaces that config on the app;
 // nested platforms/sections left out are cleared.
 type SigninConfig struct {
-	Consents []Consent `json:"consents,omitempty"`
+	Consents []Consent `json:"consents,omitzero"`
 	// LastUsedBadge marks "Last used" on the sign-in method this browser last used. Off, the app's flows
 	// remember no method and its sign-in screens show no badge. Omitted on an update, it is true:
 	// replacing the sign-in configuration without naming it does not turn the badge off. Always returned.
@@ -10363,7 +10363,7 @@ type SigninMethod struct {
 
 // SignupConfig is a signup config.
 type SignupConfig struct {
-	Consents     []SignupConsent     `json:"consents,omitempty"`
+	Consents     []SignupConsent     `json:"consents,omitzero"`
 	Fields       *SignupFields       `json:"fields,omitempty"`
 	Verification *SignupVerification `json:"verification,omitempty"`
 }
@@ -10525,9 +10525,9 @@ type Targets struct {
 // TargetsInput: Targets names the lines a grant or discount applies to. Product ids, tags and
 // specifiers are ORed; empty means every eligible line.
 type TargetsInput struct {
-	ProductIDs []string                `json:"product_ids,omitempty"`
-	Specifiers []CatalogSpecifierInput `json:"specifiers,omitempty"`
-	Tags       []string                `json:"tags,omitempty"`
+	ProductIDs []string                `json:"product_ids,omitzero"`
+	Specifiers []CatalogSpecifierInput `json:"specifiers,omitzero"`
+	Tags       []string                `json:"tags,omitzero"`
 }
 
 // TaxComponent is one jurisdiction's tax on one line.
@@ -10629,7 +10629,7 @@ type TaxSettings struct {
 // UpdateBillingSettingsRequest.tax_manual_rates.
 type TaxSettingsInput struct {
 	// The rates mode manual uses, in the client's order.
-	ManualRates []ManualTaxRateInput `json:"manual_rates,omitempty"`
+	ManualRates []ManualTaxRateInput `json:"manual_rates,omitzero"`
 	// hold or finalize_without_tax.
 	MissingLocation *string `json:"missing_location,omitempty"`
 	// none, manual or stripe_tax.
@@ -10732,7 +10732,7 @@ type ToolGroup struct {
 	// Scope is the key, under the scope key rules.
 	Scope *string `json:"scope,omitempty"`
 	// Tools are names from the tools/list result.
-	Tools []string `json:"tools,omitempty"`
+	Tools []string `json:"tools,omitzero"`
 }
 
 // TransferOwnershipRequest is a transfer ownership request.
@@ -10742,7 +10742,7 @@ type TransferOwnershipRequest struct {
 	// service calls on someone's behalf.
 	PreviousOwnerID *string `json:"previous_owner_id,omitempty"`
 	// The roles the previous owner keeps; none when omitted.
-	RetainAs []string `json:"retain_as,omitempty"`
+	RetainAs []string `json:"retain_as,omitzero"`
 }
 
 // TrialInput: Trial is a package's trial.
@@ -10810,7 +10810,7 @@ type UnitInput struct {
 // UpdateAccessKeyRequest is a update access key request.
 type UpdateAccessKeyRequest struct {
 	Description *string           `json:"description,omitempty"`
-	Metadata    map[string]string `json:"metadata,omitempty"`
+	Metadata    map[string]string `json:"metadata,omitzero"`
 	Name        *string           `json:"name,omitempty"`
 }
 
@@ -10825,7 +10825,7 @@ type UpdateActorLimitRequest struct {
 	Allowance *string `json:"allowance,omitempty"`
 	Limit     *string `json:"limit,omitempty"`
 	// Replaces warn_at when set; an empty list clears it.
-	WarnAt []int64 `json:"warn_at,omitempty"`
+	WarnAt []int64 `json:"warn_at,omitzero"`
 }
 
 // UpdateAgentRequest is a update agent request.
@@ -10837,17 +10837,17 @@ type UpdateAgentRequest struct {
 	JWKSURI *string `json:"jwks_uri,omitempty"`
 	LogoURL *string `json:"logo_url,omitempty"`
 	// Metadata, when sent, replaces the metadata; {} clears it.
-	Metadata map[string]string `json:"metadata,omitempty"`
+	Metadata map[string]string `json:"metadata,omitzero"`
 	Name     *string           `json:"name,omitempty"`
 	// OrgAccess is an instance agent's offer: all or selected. One of: all, selected.
 	OrgAccess *string `json:"org_access,omitempty"`
 	// RequestedRoles, when sent, replace the roles the agent requests: adding one increments
 	// requested_roles_version and leaves every installation of its type with a pending approval; removing
 	// one takes it off every installation at once.
-	RequestedRoles []RequestedRole `json:"requested_roles,omitempty"`
+	RequestedRoles []RequestedRole `json:"requested_roles,omitzero"`
 	// Sponsors, when sent, replace the sponsors: at most ten user_ ids, each holding sys:agent:read on the
 	// definer; [] clears them.
-	Sponsors []string `json:"sponsors,omitempty"`
+	Sponsors []string `json:"sponsors,omitzero"`
 	TokenTTL *int64   `json:"token_ttl,omitempty"`
 }
 
@@ -10869,13 +10869,13 @@ type UpdateAlertRequest struct {
 
 // UpdateAppRequest is a update app request.
 type UpdateAppRequest struct {
-	AllowedScopes    []string          `json:"allowed_scopes,omitempty"`
+	AllowedScopes    []string          `json:"allowed_scopes,omitzero"`
 	AuthflowBindings *AuthflowBindings `json:"authflow_bindings,omitempty"`
 	// BuilderPreviews, when present, replaces the app's builder preview presets; an empty array turns them
 	// off, which any instance accepts. Any other value on a production instance is 422
 	// builder_previews_not_allowed; an unknown or repeated name 422 field_invalid_format (pontive-spec 06,
 	// Builder previews).
-	BuilderPreviews []string `json:"builder_previews,omitempty"`
+	BuilderPreviews []string `json:"builder_previews,omitzero"`
 	// ClientType changes whether the app is a confidential client. Switching to public deletes its client
 	// secrets. Only a web app in oauth mode may be confidential. One of: public, confidential.
 	ClientType        *string            `json:"client_type,omitempty"`
@@ -10884,7 +10884,7 @@ type UpdateAppRequest struct {
 	EmailDomainAccess *EmailDomainAccess `json:"email_domain_access,omitempty"`
 	// InitiateLoginURI, when present, replaces the app's; the empty string clears it.
 	InitiateLoginURI *string           `json:"initiate_login_uri,omitempty"`
-	Metadata         map[string]string `json:"metadata,omitempty"`
+	Metadata         map[string]string `json:"metadata,omitzero"`
 	MFAConfig        *MFAConfig        `json:"mfa_config,omitempty"`
 	Name             *string           `json:"name,omitempty"`
 	OauthConsent     *OAuthConsent     `json:"oauth_consent,omitempty"`
@@ -10893,7 +10893,7 @@ type UpdateAppRequest struct {
 	// PostLogoutRedirectUris, when non-nil, fully replaces the app's post-logout list; nil leaves it
 	// untouched, per this endpoint's partial-update convention. An empty array is therefore how an app
 	// clears the list and goes back to the fallbacks.
-	PostLogoutRedirectURIs []string `json:"post_logout_redirect_uris,omitempty"`
+	PostLogoutRedirectURIs []string `json:"post_logout_redirect_uris,omitzero"`
 	// RedirectUris are the OAuth2 callbacks an authorization code may be sent to, matched exactly; when
 	// present the list replaces the app's. A development instance's app may register a wildcard for an app
 	// builder's changing preview hosts: https only, the * the whole leftmost host label and matching
@@ -10902,7 +10902,7 @@ type UpdateAppRequest struct {
 	// refused, https://*.myproject.vercel.app/cb accepted). A malformed wildcard is 422
 	// field_invalid_format; any wildcard on a production instance is 422 redirect_uri_wildcard_not_allowed
 	// (pontive-spec 06, Redirect URI wildcards).
-	RedirectURIs  []string       `json:"redirect_uris,omitempty"`
+	RedirectURIs  []string       `json:"redirect_uris,omitzero"`
 	SessionConfig *SessionConfig `json:"session_config,omitempty"`
 	SigninConfig  *SigninConfig  `json:"signin_config,omitempty"`
 	SignupConfig  *SignupConfig  `json:"signup_config,omitempty"`
@@ -10911,15 +10911,15 @@ type UpdateAppRequest struct {
 
 // UpdateAppScopesRequest is a update app scopes request.
 type UpdateAppScopesRequest struct {
-	Scopes []AppScopePayload `json:"scopes,omitempty"`
+	Scopes []AppScopePayload `json:"scopes,omitzero"`
 }
 
 // UpdateApprovalRuleRequest is a update approval rule request.
 type UpdateApprovalRuleRequest struct {
 	// Acting, when sent, replaces how an agent target's agents are gated.
-	Acting []string `json:"acting,omitempty"`
+	Acting []string `json:"acting,omitzero"`
 	// AgentIDs, when sent, replaces the agents an agents rule names.
-	AgentIDs []string  `json:"agent_ids,omitempty"`
+	AgentIDs []string  `json:"agent_ids,omitzero"`
 	Approver *Approver `json:"approver,omitempty"`
 	// Callers, when sent, changes the target: to third_party_clients drops agent_ids and acting. One of:
 	// third_party_clients, all_agents, agents.
@@ -10942,18 +10942,18 @@ type UpdateBillingSettingsRequest struct {
 	// Only the fields given change.
 	AccessOutcomes *AccessOutcomesInput `json:"access_outcomes,omitempty"`
 	// Replaces default_actor_limits as a whole; unset leaves them, an empty list clears them.
-	DefaultActorLimits []ActorLimitParamsInput `json:"default_actor_limits,omitempty"`
+	DefaultActorLimits []ActorLimitParamsInput `json:"default_actor_limits,omitzero"`
 	DefaultCollection  *CollectionInput        `json:"default_collection,omitempty"`
 	DefaultCurrency    *string                 `json:"default_currency,omitempty"`
 	// Replaces default_features as a whole; unset leaves them, an empty map clears them.
-	DefaultFeatures map[string]json.RawMessage `json:"default_features,omitempty"`
+	DefaultFeatures map[string]json.RawMessage `json:"default_features,omitzero"`
 	DefaultTaxCode  *string                    `json:"default_tax_code,omitempty"`
 	Disputes        *DisputeSettingsInput      `json:"disputes,omitempty"`
 	// seller or customer.
 	DocumentLanguage *string         `json:"document_language,omitempty"`
 	Documents        *DocumentsInput `json:"documents,omitempty"`
 	// Only the kinds given change.
-	Emails map[string]bool `json:"emails,omitempty"`
+	Emails map[string]bool `json:"emails,omitzero"`
 	// The settings' version as the caller read it (If-Match): set, the update is refused
 	// precondition_failed (412) when the settings changed since, checked in the write; unset, it goes
 	// ahead.
@@ -10968,12 +10968,12 @@ type UpdateBillingSettingsRequest struct {
 // UpdateCatalogRulesRequest is PATCH /v1/billing/catalog-rules: each list given replaces the stored
 // one. An invalid rule is rule_invalid, with every problem in its field violations.
 type UpdateCatalogRulesRequest struct {
-	Cancel []CancelRuleInput `json:"cancel,omitempty"`
-	Change []ChangeRuleInput `json:"change,omitempty"`
+	Cancel []CancelRuleInput `json:"cancel,omitzero"`
+	Change []ChangeRuleInput `json:"change,omitzero"`
 	// The rules' version as the caller read it (If-Match): set, the update is refused precondition_failed
 	// (412) when the rules changed since, checked in the write; unset, it goes ahead.
 	ExpectedVersion *int64                     `json:"expected_version,omitempty"`
-	FrequencyChange []FrequencyChangeRuleInput `json:"frequency_change,omitempty"`
+	FrequencyChange []FrequencyChangeRuleInput `json:"frequency_change,omitzero"`
 }
 
 // UpdateCouponRequest is PATCH /v1/billing/coupons/{coupon_id}: the name, the codes and the
@@ -10981,7 +10981,7 @@ type UpdateCatalogRulesRequest struct {
 type UpdateCouponRequest struct {
 	// Replaces the whole list when set: a code not listed is removed, which a code that has been redeemed
 	// cannot be (field_invalid_format; deactivate it instead). Unset leaves the codes as they are.
-	Codes []PromotionCodeInput `json:"codes,omitempty"`
+	Codes []PromotionCodeInput `json:"codes,omitzero"`
 	Name  *string              `json:"name,omitempty"`
 	// Replaces the whole restrictions object.
 	Restrictions *CouponRestrictionsInput `json:"restrictions,omitempty"`
@@ -10991,7 +10991,7 @@ type UpdateCouponRequest struct {
 type UpdateCurrentUserRequest struct {
 	FamilyName *string           `json:"family_name,omitempty"`
 	GivenName  *string           `json:"given_name,omitempty"`
-	Metadata   map[string]string `json:"metadata,omitempty"`
+	Metadata   map[string]string `json:"metadata,omitzero"`
 	Name       *string           `json:"name,omitempty"`
 	Picture    *string           `json:"picture,omitempty"`
 }
@@ -11003,12 +11003,12 @@ type UpdateCustomerRequest struct {
 	BillingAddress *BillingAddressInput `json:"billing_address,omitempty"`
 	Collection     *CollectionInput     `json:"collection,omitempty"`
 	Email          *string              `json:"email,omitempty"`
-	IngestAliases  []string             `json:"ingest_aliases,omitempty"`
+	IngestAliases  []string             `json:"ingest_aliases,omitzero"`
 	Locale         *string              `json:"locale,omitempty"`
 	// Replaces the whole map.
-	Metadata  map[string]string `json:"metadata,omitempty"`
+	Metadata  map[string]string `json:"metadata,omitzero"`
 	Name      *string           `json:"name,omitempty"`
-	TaxIDs    []TaxIdInput      `json:"tax_ids,omitempty"`
+	TaxIDs    []TaxIdInput      `json:"tax_ids,omitzero"`
 	TaxStatus *string           `json:"tax_status,omitempty"`
 }
 
@@ -11018,9 +11018,9 @@ type UpdateDunningPolicyRequest struct {
 	// The policy's version as the caller read it (If-Match): set, the update is refused
 	// precondition_failed (412) when the policy changed since, checked in the write; unset, it goes ahead.
 	ExpectedVersion *int64                        `json:"expected_version,omitempty"`
-	Retries         []DunningRetryInput           `json:"retries,omitempty"`
+	Retries         []DunningRetryInput           `json:"retries,omitzero"`
 	SendInvoice     *SendInvoicePolicyUpdateInput `json:"send_invoice,omitempty"`
-	Steps           []DunningStepInput            `json:"steps,omitempty"`
+	Steps           []DunningStepInput            `json:"steps,omitzero"`
 }
 
 // UpdateEventTypeRequest is PATCH /v1/event-types/{event_type}. An unset field is left as it is. A set
@@ -11029,10 +11029,10 @@ type UpdateEventTypeRequest struct {
 	AutoEnrich  *bool   `json:"auto_enrich,omitempty"`
 	Description *string `json:"description,omitempty"`
 	// Replaces the whole map.
-	Metadata map[string]string `json:"metadata,omitempty"`
+	Metadata map[string]string `json:"metadata,omitzero"`
 	Name     *string           `json:"name,omitempty"`
 	// Replaces the whole list: a property left out is removed, one changed becomes source client.
-	Properties []EventTypePropertyInput `json:"properties,omitempty"`
+	Properties []EventTypePropertyInput `json:"properties,omitzero"`
 	// none, warn or reject.
 	Validation *string `json:"validation,omitempty"`
 }
@@ -11044,7 +11044,7 @@ type UpdateFeatureRequest struct {
 	Description *string `json:"description,omitempty"`
 	Key         *string `json:"key,omitempty"`
 	// Replaces the whole map.
-	Metadata map[string]string `json:"metadata,omitempty"`
+	Metadata map[string]string `json:"metadata,omitzero"`
 	Name     *string           `json:"name,omitempty"`
 	// allow or deny.
 	OnUnavailable *string `json:"on_unavailable,omitempty"`
@@ -11055,7 +11055,7 @@ type UpdateFederatedCredentialRequest struct {
 	Description *string `json:"description,omitempty"`
 	Name        *string `json:"name,omitempty"`
 	// RequiredClaims, when present, replaces the map; {} requires none.
-	RequiredClaims map[string]string `json:"required_claims,omitempty"`
+	RequiredClaims map[string]string `json:"required_claims,omitzero"`
 	Subject        *string           `json:"subject,omitempty"`
 }
 
@@ -11072,7 +11072,7 @@ type UpdateGrantRequest struct {
 	// is expiry_shortening_not_allowed: void the part that would not survive instead.
 	ExpiresAt *string `json:"expires_at,omitempty"`
 	// Replaces the whole map.
-	Metadata map[string]string `json:"metadata,omitempty"`
+	Metadata map[string]string `json:"metadata,omitzero"`
 	Name     *string           `json:"name,omitempty"`
 	// A decimal; lower is drawn first.
 	Priority *string `json:"priority,omitempty"`
@@ -11082,7 +11082,7 @@ type UpdateGrantRequest struct {
 type UpdateGroupRequest struct {
 	// ExternalID, when set, replaces it; an empty string clears it.
 	ExternalID *string           `json:"external_id,omitempty"`
-	Metadata   map[string]string `json:"metadata,omitempty"`
+	Metadata   map[string]string `json:"metadata,omitzero"`
 	Name       *string           `json:"name,omitempty"`
 }
 
@@ -11091,7 +11091,7 @@ type UpdateInstallationRequest struct {
 	// DelegatedOnly, when present, lends the roles only to the agent's side of a delegation (true), or to
 	// the agent's own token too (false).
 	DelegatedOnly *bool    `json:"delegated_only,omitempty"`
-	Roles         []string `json:"roles,omitempty"`
+	Roles         []string `json:"roles,omitzero"`
 }
 
 // UpdateInvoiceRequest is PATCH /v1/invoices/{id}, on a manual draft only. An unset field is left as
@@ -11099,7 +11099,7 @@ type UpdateInstallationRequest struct {
 // usage stay. A set memo of "" clears it, and a set due_date with no value clears it.
 type UpdateInvoiceRequest struct {
 	DueDate *string           `json:"due_date,omitempty"`
-	Lines   []ManualLineInput `json:"lines,omitempty"`
+	Lines   []ManualLineInput `json:"lines,omitzero"`
 	Memo    *string           `json:"memo,omitempty"`
 }
 
@@ -11108,7 +11108,7 @@ type UpdateLocalizationSettingsRequest struct {
 	DefaultLocale *string `json:"default_locale,omitempty"`
 	// A pointer so that an explicit empty array ("disable every extra locale") is distinguishable from
 	// omitting the field.
-	EnabledLocales []string `json:"enabled_locales,omitempty"`
+	EnabledLocales []string `json:"enabled_locales,omitzero"`
 }
 
 // UpdateLoginIDPolicyRequest is a update login id policy request.
@@ -11120,7 +11120,7 @@ type UpdateLoginIDPolicyRequest struct {
 
 // UpdateMemberRolesRequest is a update member roles request.
 type UpdateMemberRolesRequest struct {
-	Roles []string `json:"roles,omitempty"`
+	Roles []string `json:"roles,omitzero"`
 }
 
 // UpdateMeterRequest is PATCH /v1/meters/{meter}. An unset field is left as it is. A set empty
@@ -11129,7 +11129,7 @@ type UpdateMemberRolesRequest struct {
 type UpdateMeterRequest struct {
 	Description *string `json:"description,omitempty"`
 	// Replaces the whole map.
-	Metadata map[string]string `json:"metadata,omitempty"`
+	Metadata map[string]string `json:"metadata,omitzero"`
 	Name     *string           `json:"name,omitempty"`
 	Unit     *string           `json:"unit,omitempty"`
 }
@@ -11168,13 +11168,13 @@ type UpdateMyCustomerRequest struct {
 	Email *string `json:"email,omitempty"`
 	Name  *string `json:"name,omitempty"`
 	// Replaces the whole list; empty clears it.
-	TaxIDs []TaxIdInput `json:"tax_ids,omitempty"`
+	TaxIDs []TaxIdInput `json:"tax_ids,omitzero"`
 }
 
 // UpdateOrganizationRequest is a update organization request.
 type UpdateOrganizationRequest struct {
 	ExternalID *string           `json:"external_id,omitempty"`
-	Metadata   map[string]string `json:"metadata,omitempty"`
+	Metadata   map[string]string `json:"metadata,omitzero"`
 	Name       *string           `json:"name,omitempty"`
 }
 
@@ -11191,7 +11191,7 @@ type UpdateOrganizationSettingsRequest struct {
 	OrganizationNameTemplate *string `json:"organization_name_template,omitempty"`
 	// RolesOnJoin replaces the roles given on joining; omitted leaves them. A non-empty list is refused in
 	// a b2c project with 409 tenancy_mode_b2c.
-	RolesOnJoin []string `json:"roles_on_join,omitempty"`
+	RolesOnJoin []string `json:"roles_on_join,omitzero"`
 	// SignUpOrganization replaces what a b2b self sign-up does about an organization; refused in a b2c
 	// project with 409 tenancy_mode_b2c. One of: none, create, ask.
 	SignUpOrganization *string `json:"sign_up_organization,omitempty"`
@@ -11200,7 +11200,7 @@ type UpdateOrganizationSettingsRequest struct {
 // UpdatePATRequest is a update pat request.
 type UpdatePATRequest struct {
 	Description *string           `json:"description,omitempty"`
-	Metadata    map[string]string `json:"metadata,omitempty"`
+	Metadata    map[string]string `json:"metadata,omitzero"`
 	Name        *string           `json:"name,omitempty"`
 }
 
@@ -11211,24 +11211,24 @@ type UpdatePATRequest struct {
 // archived package is package_invalid.
 type UpdatePackageRequest struct {
 	// Set replaces the actor limits as a whole list; empty clears them.
-	ActorLimits    []ActorLimitParamsInput    `json:"actor_limits,omitempty"`
+	ActorLimits    []ActorLimitParamsInput    `json:"actor_limits,omitzero"`
 	Availability   *AvailabilityInput         `json:"availability,omitempty"`
 	Billing        *BillingScheduleInput      `json:"billing,omitempty"`
-	CompatibleWith []string                   `json:"compatible_with,omitempty"`
+	CompatibleWith []string                   `json:"compatible_with,omitzero"`
 	Description    *string                    `json:"description,omitempty"`
-	Discounts      []PackageDiscountInput     `json:"discounts,omitempty"`
+	Discounts      []PackageDiscountInput     `json:"discounts,omitzero"`
 	Display        *DisplayInput              `json:"display,omitempty"`
-	Features       map[string]json.RawMessage `json:"features,omitempty"`
-	Grants         []PackageGrantInput        `json:"grants,omitempty"`
+	Features       map[string]json.RawMessage `json:"features,omitzero"`
+	Grants         []PackageGrantInput        `json:"grants,omitzero"`
 	Key            *string                    `json:"key,omitempty"`
-	Metadata       map[string]string          `json:"metadata,omitempty"`
+	Metadata       map[string]string          `json:"metadata,omitzero"`
 	Name           *string                    `json:"name,omitempty"`
 	// Set with no value clears the rank.
 	Rank               *int64                        `json:"rank,omitempty"`
 	RateCardID         *string                       `json:"rate_card_id,omitempty"`
-	RestrictedFeatures map[string]json.RawMessage    `json:"restricted_features,omitempty"`
-	ScheduledCharges   []CatalogScheduledChargeInput `json:"scheduled_charges,omitempty"`
-	Subscriptions      []PackageSubscriptionInput    `json:"subscriptions,omitempty"`
+	RestrictedFeatures map[string]json.RawMessage    `json:"restricted_features,omitzero"`
+	ScheduledCharges   []CatalogScheduledChargeInput `json:"scheduled_charges,omitzero"`
+	Subscriptions      []PackageSubscriptionInput    `json:"subscriptions,omitzero"`
 	Term               *CatalogTermInput             `json:"term,omitempty"`
 	// Set with no trial clears it.
 	Trial *TrialInput `json:"trial,omitempty"`
@@ -11239,7 +11239,7 @@ type UpdatePackageRequest struct {
 type UpdatePasswordLockoutRequest struct {
 	AccountMaxFailures *int64   `json:"account_max_failures,omitempty"`
 	AddressMaxFailures *int64   `json:"address_max_failures,omitempty"`
-	AllowedAddresses   []string `json:"allowed_addresses,omitempty"`
+	AllowedAddresses   []string `json:"allowed_addresses,omitzero"`
 	BlockMinutes       *int64   `json:"block_minutes,omitempty"`
 	MaxFailures        *int64   `json:"max_failures,omitempty"`
 }
@@ -11268,7 +11268,7 @@ type UpdatePermissionRequest struct {
 type UpdatePricingUnitRequest struct {
 	Key *string `json:"key,omitempty"`
 	// Replaces the whole map.
-	Metadata   map[string]string `json:"metadata,omitempty"`
+	Metadata   map[string]string `json:"metadata,omitzero"`
 	Name       *string           `json:"name,omitempty"`
 	PluralName *string           `json:"plural_name,omitempty"`
 	Symbol     *string           `json:"symbol,omitempty"`
@@ -11281,12 +11281,12 @@ type UpdateProductRequest struct {
 	Description *string `json:"description,omitempty"`
 	Key         *string `json:"key,omitempty"`
 	// Replaces the whole map.
-	Metadata map[string]string `json:"metadata,omitempty"`
+	Metadata map[string]string `json:"metadata,omitzero"`
 	Name     *string           `json:"name,omitempty"`
 	// Replaces the whole presentation.
 	Presentation *PresentationInput `json:"presentation,omitempty"`
 	// Replaces the whole list; an empty list clears it.
-	Tags    []string `json:"tags,omitempty"`
+	Tags    []string `json:"tags,omitzero"`
 	TaxCode *string  `json:"tax_code,omitempty"`
 }
 
@@ -11299,10 +11299,10 @@ type UpdateRateCardRequest struct {
 	Description *string `json:"description,omitempty"`
 	Key         *string `json:"key,omitempty"`
 	// Replaces the whole map.
-	Metadata map[string]string `json:"metadata,omitempty"`
+	Metadata map[string]string `json:"metadata,omitzero"`
 	Name     *string           `json:"name,omitempty"`
 	// Replaces the whole products list. A product with rates on the card stays on it.
-	Products []RateCardProductInput `json:"products,omitempty"`
+	Products []RateCardProductInput `json:"products,omitzero"`
 	// exclusive or inclusive.
 	TaxBehavior *string `json:"tax_behavior,omitempty"`
 }
@@ -11317,7 +11317,7 @@ type UpdateRateRequest struct {
 	// Replaces the whole price.
 	Price *PriceInput `json:"price,omitempty"`
 	// Replaces the group values; set and empty makes the rate the default rate.
-	PricingGroupValues map[string]string `json:"pricing_group_values,omitempty"`
+	PricingGroupValues map[string]string `json:"pricing_group_values,omitzero"`
 	// Set and empty prices the rate in the card's currency.
 	PricingUnitID *string `json:"pricing_unit_id,omitempty"`
 	StartingAt    *string `json:"starting_at,omitempty"`
@@ -11335,7 +11335,7 @@ type UpdateRegisteredAPIRequest struct {
 	Name             *string           `json:"name,omitempty"`
 	ResourceMetadata *ResourceMetadata `json:"resource_metadata,omitempty"`
 	// Scopes, when present, replace the API's scopes wholesale; null or [] clears them.
-	Scopes     []RegisteredapiScope `json:"scopes,omitempty"`
+	Scopes     []RegisteredapiScope `json:"scopes,omitzero"`
 	ThirdParty *bool                `json:"third_party,omitempty"`
 }
 
@@ -11348,7 +11348,7 @@ type UpdateResourceMemberRolesRequest struct {
 type UpdateResourceRequest struct {
 	// ClearMetadata empties the metadata; metadata must then be omitted.
 	ClearMetadata *bool             `json:"clear_metadata,omitempty"`
-	Metadata      map[string]string `json:"metadata,omitempty"`
+	Metadata      map[string]string `json:"metadata,omitzero"`
 	Name          *string           `json:"name,omitempty"`
 }
 
@@ -11364,8 +11364,8 @@ type UpdateResourceTypeRequest struct {
 	// never loses its last parent type. The new set must leave this type, and every type under it, within
 	// 8 levels of root or org (max_depth_exceeded) and with a chain of parent types to root
 	// (cycle_detected).
-	Parents     []string `json:"parents,omitempty"`
-	RolesOnJoin []string `json:"roles_on_join,omitempty"`
+	Parents     []string `json:"parents,omitzero"`
+	RolesOnJoin []string `json:"roles_on_join,omitzero"`
 }
 
 // UpdateRoleRequest is a update role request.
@@ -11376,13 +11376,13 @@ type UpdateRoleRequest struct {
 	Description     *string `json:"description,omitempty"`
 	// Inheritance follows the same absent-vs-empty convention as permissions: omitted leaves existing
 	// rules unchanged; a provided (possibly empty) list replaces them wholesale.
-	Inheritance []RoleInheritance `json:"inheritance,omitempty"`
+	Inheritance []RoleInheritance `json:"inheritance,omitzero"`
 	// InheritedOnly, when provided, turns the flag on or off. Turning it on is refused while anything
 	// holds the role directly (role_in_use), on the root type, without inheritance, or on a seeded role.
 	InheritedOnly *bool             `json:"inherited_only,omitempty"`
-	Metadata      map[string]string `json:"metadata,omitempty"`
+	Metadata      map[string]string `json:"metadata,omitzero"`
 	Name          *string           `json:"name,omitempty"`
-	Permissions   []string          `json:"permissions,omitempty"`
+	Permissions   []string          `json:"permissions,omitzero"`
 }
 
 // UpdateRootMemberRequest is a update root member request.
@@ -11393,7 +11393,7 @@ type UpdateRootMemberRequest struct {
 // UpdateServiceAccountRequest is a update service account request.
 type UpdateServiceAccountRequest struct {
 	Description *string           `json:"description,omitempty"`
-	Metadata    map[string]string `json:"metadata,omitempty"`
+	Metadata    map[string]string `json:"metadata,omitzero"`
 	Name        *string           `json:"name,omitempty"`
 }
 
@@ -11411,9 +11411,9 @@ type UpdateSharedCredentialRequest struct {
 // UpdateSubscriptionRequest is a update subscription request.
 type UpdateSubscriptionRequest struct {
 	Description *string           `json:"description,omitempty"`
-	EventTypes  []string          `json:"event_types,omitempty"`
-	Headers     map[string]string `json:"headers,omitempty"`
-	Metadata    map[string]string `json:"metadata,omitempty"`
+	EventTypes  []string          `json:"event_types,omitzero"`
+	Headers     map[string]string `json:"headers,omitzero"`
+	Metadata    map[string]string `json:"metadata,omitzero"`
 	URL         *string           `json:"url,omitempty"`
 }
 
@@ -11422,7 +11422,7 @@ type UpdateThirdPartyClientsRequest struct {
 	// AgentDelegationEnabled, when present, turns agent delegation on or off.
 	AgentDelegationEnabled *bool `json:"agent_delegation_enabled,omitempty"`
 	// Allowlist, when present, replaces the allow-list.
-	Allowlist []string `json:"allowlist,omitempty"`
+	Allowlist []string `json:"allowlist,omitzero"`
 	// One of: off, allowlist, open.
 	CIMD *string `json:"cimd,omitempty"`
 	// One of: off, on.
@@ -11435,7 +11435,7 @@ type UpdateTrustedIssuerRequest struct {
 	// AllowReuse true accepts the same token again until it expires.
 	AllowReuse *bool `json:"allow_reuse,omitempty"`
 	// Audiences, when present, replaces the list; [] means this instance's issuer and token endpoint.
-	Audiences      []string        `json:"audiences,omitempty"`
+	Audiences      []string        `json:"audiences,omitzero"`
 	CrossAppAccess *CrossAppAccess `json:"cross_app_access,omitempty"`
 	// Enabled false refuses every assertion the issuer signs at once.
 	Enabled *bool `json:"enabled,omitempty"`
@@ -11458,7 +11458,7 @@ type UpdateUserRequest struct {
 	Gender                 *string           `json:"gender,omitempty"`
 	GivenName              *string           `json:"given_name,omitempty"`
 	Locale                 *string           `json:"locale,omitempty"`
-	Metadata               map[string]string `json:"metadata,omitempty"`
+	Metadata               map[string]string `json:"metadata,omitzero"`
 	MiddleName             *string           `json:"middle_name,omitempty"`
 	Name                   *string           `json:"name,omitempty"`
 	Nickname               *string           `json:"nickname,omitempty"`
@@ -11466,9 +11466,9 @@ type UpdateUserRequest struct {
 	Phone                  *string           `json:"phone,omitempty"`
 	PhoneVerified          *bool             `json:"phone_verified,omitempty"`
 	Picture                *string           `json:"picture,omitempty"`
-	PrivateMetadata        map[string]string `json:"private_metadata,omitempty"`
+	PrivateMetadata        map[string]string `json:"private_metadata,omitzero"`
 	Profile                *string           `json:"profile,omitempty"`
-	ReadonlyMetadata       map[string]string `json:"readonly_metadata,omitempty"`
+	ReadonlyMetadata       map[string]string `json:"readonly_metadata,omitzero"`
 	Username               *string           `json:"username,omitempty"`
 	Website                *string           `json:"website,omitempty"`
 	Zoneinfo               *string           `json:"zoneinfo,omitempty"`
@@ -11672,7 +11672,7 @@ type UserImportOptions struct {
 	EmitEvents *bool `json:"emit_events,omitempty"`
 	// IdentityConnections (at most 20) are the app connections imported external identities are written
 	// to, per connection type.
-	IdentityConnections []IdentityConnection `json:"identity_connections,omitempty"`
+	IdentityConnections []IdentityConnection `json:"identity_connections,omitzero"`
 	// OnExisting is what a row matching an existing user does: skip (default), or update its profile,
 	// metadata and verified flags, and its credentials while the user has not set a password since. One
 	// of: skip, update.
@@ -11682,9 +11682,9 @@ type UserImportOptions struct {
 	PasswordPolicyViolation *string `json:"password_policy_violation,omitempty"`
 	// TOTPAppIDs (at most 20) are the apps imported TOTP secrets are stored for: each must have TOTP on
 	// with an issuer.
-	TotpAppIDs []string `json:"totp_app_ids,omitempty"`
+	TotpAppIDs []string `json:"totp_app_ids,omitzero"`
 	// TOTPApps are the apps with their issuers, as resolved. Read-only.
-	TotpApps []TOTPApp `json:"totp_apps,omitempty"`
+	TotpApps []TOTPApp `json:"totp_apps,omitzero"`
 }
 
 // UserImportRecord is a user import record.
@@ -11761,7 +11761,7 @@ type UsernamePolicyUpdate struct {
 	Enabled                *bool    `json:"enabled,omitempty"`
 	MaxLength              *int64   `json:"max_length,omitempty"`
 	MinLength              *int64   `json:"min_length,omitempty"`
-	ReservedUsernames      []string `json:"reserved_usernames,omitempty"`
+	ReservedUsernames      []string `json:"reserved_usernames,omitzero"`
 }
 
 // ValidateMigrationSourceRequest is a validate migration source request.
@@ -11823,8 +11823,8 @@ type VoidInvoiceRequest struct {
 // VoidUsageEventsRequest is the body of POST /v1/usage/events/void: 1 to 500 transaction ids and
 // usage_ ids in all.
 type VoidUsageEventsRequest struct {
-	IDs            []string `json:"ids,omitempty"`
-	TransactionIDs []string `json:"transaction_ids,omitempty"`
+	IDs            []string `json:"ids,omitzero"`
+	TransactionIDs []string `json:"transaction_ids,omitzero"`
 }
 
 // VoidUsageEventsResponse lists every event the request names, voided now or before, and the values
@@ -11865,11 +11865,11 @@ type WalletSettings struct {
 
 // WebConfig is a web config.
 type WebConfig struct {
-	AllowedOrigins []string `json:"allowed_origins,omitempty"`
+	AllowedOrigins []string `json:"allowed_origins,omitzero"`
 	// ProxyPaths are paths on the allowed origins where the app's proxy for Pontive is mounted, beyond the
 	// root and /__pontive, which are always accepted. A flow's emailed links land under the base its page
 	// names only when the app accepts it.
-	ProxyPaths    []string `json:"proxy_paths,omitempty"`
+	ProxyPaths    []string `json:"proxy_paths,omitzero"`
 	SecurityLevel *string  `json:"security_level,omitempty"`
 }
 

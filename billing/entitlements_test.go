@@ -45,8 +45,11 @@ func TestConsumeGivesUpWhenBusyPastTheRetries(t *testing.T) {
 		b := newTestClient(t, f, Config{MaxRetries: 1})
 		_, err := b.Entitlements.FromToken(alice).Consume(t.Context(), ConsumeRequest{Feature: "ai_credits", TransactionID: "txn_1"})
 		var apiErr *management.APIError
-		if !errors.As(err, &apiErr) || apiErr.Code != "consume_busy" || !errors.Is(err, management.ErrRateLimited) {
+		if !errors.As(err, &apiErr) || !errors.Is(err, management.ErrConsumeBusy) || !errors.Is(err, management.ErrRateLimited) {
 			t.Fatalf("Consume: %v", err)
+		}
+		if d, ok := apiErr.RetryAfter(); !ok || d != time.Second {
+			t.Fatalf("RetryAfter: %v %v", d, ok)
 		}
 		if n := f.count(routeConsume); n != 2 {
 			t.Fatalf("%d attempts, want 2", n)
@@ -109,6 +112,42 @@ func TestCheckAndConsumeAnswerWarnings(t *testing.T) {
 			if actor["type"] != "agent" || actor["id"] != "agt_research" || actor["instance"] != "pod/7f3" {
 				t.Fatalf("actor: %v", body["actor"])
 			}
+		}
+	})
+}
+
+// pontive-spec 39, Actor limits, Decision: an actor limit's denial names the
+// limit that refused, read with ActorLimitReached.
+func TestAnActorLimitsDenialNamesTheLimitThatRefused(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFakeAPI(map[string]string{"org_acme": "cus_acme"})
+		refused := map[string]any{
+			"actor_limit_id": "alim_01", "source": "customer", "counts": nil, "allowance": "100", "used": "96",
+			"target":  map[string]any{"type": "actor", "actor_type": "agent", "actor_id": "agt_research", "per": nil},
+			"measure": map[string]any{"feature": "ai_credits", "pricing_unit": nil},
+		}
+		f.then(routeCheck, func(w http.ResponseWriter, r *http.Request) {
+			writeJSON(w, http.StatusOK, map[string]any{"object": "entitlement_check", "allowed": false, "value": "1000", "reason": "actor_limit_reached", "limit": refused, "warnings": []any{}})
+		})
+		f.then(routeConsume, func(w http.ResponseWriter, r *http.Request) {
+			writeJSON(w, http.StatusOK, map[string]any{"object": "entitlement_consumption", "allowed": false, "value": "1000", "reason": "actor_limit_reached", "limit": refused, "event_id": nil, "replayed": false, "warnings": []any{}})
+		})
+		b := newTestClient(t, f, Config{})
+		delegated := &resourceserver.Principal{Sub: "user_alice", Kind: resourceserver.KindUser, OrgID: "org_acme", Actor: &resourceserver.Actor{Sub: "agt_research"}}
+		e := b.Entitlements.FromToken(delegated)
+		check, err := e.Check(t.Context(), CheckRequest{Feature: "ai_credits", Quantity: "5"})
+		if err != nil || check.Allowed || check.Reason != management.ReasonActorLimitReached {
+			t.Fatalf("Check: %+v, %v", check, err)
+		}
+		if l := check.ActorLimitReached(); l == nil || l.ActorLimitID != "alim_01" || l.Source != "customer" || l.Used != "96" || l.Target.ActorID != "agt_research" {
+			t.Fatalf("check's limit: %+v", l)
+		}
+		consume, err := e.Consume(t.Context(), ConsumeRequest{Feature: "ai_credits", Quantity: "5", TransactionID: "txn_1"})
+		if err != nil || consume.Allowed {
+			t.Fatalf("Consume: %+v, %v", consume, err)
+		}
+		if l := consume.ActorLimitReached(); l == nil || l.Allowance != "100" || consume.MeteredLimit() != nil {
+			t.Fatalf("consume's limit: %+v", l)
 		}
 	})
 }
