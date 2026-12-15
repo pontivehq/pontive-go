@@ -5,9 +5,11 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/pontivehq/pontive-go/billing"
+	"github.com/pontivehq/pontive-go/management"
 	"github.com/pontivehq/pontive-go/resourceserver"
 )
 
@@ -32,12 +34,26 @@ func Example() {
 		res, err := b.Entitlements.FromToken(p).Consume(r.Context(), billing.ConsumeRequest{
 			Feature: "ai_credits", Quantity: "12", TransactionID: requestID,
 		})
+		var apiErr *management.APIError
 		switch {
 		case errors.Is(err, billing.ErrCustomerUnresolved):
 			http.Error(w, "no billing account for this caller", http.StatusPaymentRequired)
 			return
+		case errors.Is(err, management.ErrConsumeBusy) && errors.As(err, &apiErr):
+			// Still busy after the retries: ask the caller to come back.
+			if d, ok := apiErr.RetryAfter(); ok {
+				w.Header().Set("Retry-After", strconv.Itoa(int(d.Seconds())+1))
+			}
+			http.Error(w, "busy, try again", http.StatusServiceUnavailable)
+			return
 		case err != nil:
 			http.Error(w, "billing unavailable", http.StatusServiceUnavailable)
+			return
+		case res.ActorLimitReached() != nil:
+			// A limit on this member, agent or third-party client, not the
+			// organization's own allowance.
+			l := res.ActorLimitReached()
+			http.Error(w, "the "+l.Source+" limit for "+l.Target.Type+" is reached: "+l.Used+" of "+l.Allowance, http.StatusTooManyRequests)
 			return
 		case !res.Allowed:
 			http.Error(w, "limit reached: "+res.Reason, http.StatusPaymentRequired)
