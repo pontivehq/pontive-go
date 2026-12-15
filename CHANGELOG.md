@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.16.0](https://github.com/pontivehq/pontive-go/compare/v0.15.0...v0.16.0) (2026-12-15)
+
+
+### Features
+
+* **platform:** preview and upgrade a project to b2b, with typed refusals ([bfbd4ea](https://github.com/pontivehq/pontive-go/commit/bfbd4eaeba807e00e9343cc056877f209de16d91))
+
 ## [0.15.0](https://github.com/pontivehq/pontive-go/compare/v0.14.0...v0.15.0) (2026-12-15)
 
 
