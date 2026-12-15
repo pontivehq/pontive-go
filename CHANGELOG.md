@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.19.0](https://github.com/pontivehq/pontive-go/compare/v0.18.0...v0.19.0) (2026-12-15)
+
+
+### Features
+
+* a request can send null to clear a field, and an answer's null is nil, regenerated from pontive-sdk-gen 95734e7 ([959a0bb](https://github.com/pontivehq/pontive-go/commit/959a0bbec59a6ce854a079d8d55610912806c1b1))
+
+
+### Bug Fixes
+
+* an optional request field is a pointer, and a Nullable only where null clears it, regenerated from pontive-sdk-gen f82447b ([1e6da46](https://github.com/pontivehq/pontive-go/commit/1e6da4613d36649f05a8e7a66b6b3a60008c6d41))
+
 ## [0.18.0](https://github.com/pontivehq/pontive-go/compare/v0.17.0...v0.18.0) (2026-12-15)
 
 
