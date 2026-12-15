@@ -304,7 +304,7 @@ func attributionOf(t *testing.T, a Attribution) map[string]any {
 	in := management.SentUsageEventInput{
 		Actor:              a.Actor.input(),
 		OnBehalfOf:         a.OnBehalfOf.input(),
-		ThirdPartyClientID: nullable(a.ThirdPartyClientID),
+		ThirdPartyClientID: optional(a.ThirdPartyClientID),
 		Via:                a.Via.input(),
 	}
 	raw, err := json.Marshal(in)

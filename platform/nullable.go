@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 )
 
-// Nullable is a request's optional field that may be null. A PATCH reads its
-// three states apart: the zero value leaves the field out of the request, so
-// the API keeps what it has; [Null] sends null, which clears it; [Value]
-// sends a value. A pointer has one empty state and cannot send null.
+// Nullable is a request's optional field where null clears something, such
+// as a secret key's description on an update. Its three states are read
+// apart: the zero value leaves the field out of the request, so the API
+// keeps what it has; [Null] sends null, which clears it; [Value] sends a
+// value. A pointer has one empty state and cannot send null, which is why
+// every other optional field is a pointer set with [Ptr]: there null would
+// mean the same as leaving the field out.
 //
 //	client.Instances.UpdateSecretKey(ctx, instanceID, keyID, &platform.UpdateSecretKeyRequest{
 //		Description: platform.Null[string](), // clears it

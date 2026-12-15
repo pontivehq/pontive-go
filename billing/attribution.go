@@ -160,24 +160,22 @@ func (t fromToken) customer(ctx context.Context, c *Client) (string, error) {
 
 // The attribution in the generated request types.
 
-// A nil attribution field is left out of the request.
-
-func (a *Actor) input() management.Nullable[management.ActorInput] {
+func (a *Actor) input() *management.ActorInput {
 	if a == nil {
-		return management.Nullable[management.ActorInput]{}
+		return nil
 	}
-	in := management.ActorInput{Type: management.Ptr(string(a.Type)), ID: management.Ptr(a.ID)}
+	in := &management.ActorInput{Type: management.Ptr(string(a.Type)), ID: management.Ptr(a.ID)}
 	if a.Instance != "" {
-		in.Instance = management.Value(a.Instance)
+		in.Instance = management.Ptr(a.Instance)
 	}
-	return management.Value(in)
+	return in
 }
 
-func (r *ActorRef) input() management.Nullable[management.ActorRefInput] {
+func (r *ActorRef) input() *management.ActorRefInput {
 	if r == nil {
-		return management.Nullable[management.ActorRefInput]{}
+		return nil
 	}
-	return management.Value(management.ActorRefInput{Type: management.Ptr(string(r.Type)), ID: management.Ptr(r.ID)})
+	return &management.ActorRefInput{Type: management.Ptr(string(r.Type)), ID: management.Ptr(r.ID)}
 }
 
 // optional leaves an empty string out of the request.
@@ -186,15 +184,6 @@ func optional(s string) *string {
 		return nil
 	}
 	return &s
-}
-
-// nullable leaves an empty string out of the request, as optional does, for
-// a field that may be null.
-func nullable(s string) management.Nullable[string] {
-	if s == "" {
-		return management.Nullable[string]{}
-	}
-	return management.Value(s)
 }
 
 // deref reads a string the API may answer null, null as "".

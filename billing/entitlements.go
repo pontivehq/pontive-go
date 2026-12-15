@@ -82,10 +82,10 @@ func (t *TokenEntitlements) Check(ctx context.Context, req CheckRequest) (*manag
 	body := &management.CheckEntitlementRequest{
 		CustomerID:         management.Ptr(customerID),
 		Feature:            management.Ptr(req.Feature),
-		Quantity:           nullable(req.Quantity),
+		Quantity:           optional(req.Quantity),
 		Actor:              a.Actor.input(),
 		OnBehalfOf:         a.OnBehalfOf.input(),
-		ThirdPartyClientID: nullable(a.ThirdPartyClientID),
+		ThirdPartyClientID: optional(a.ThirdPartyClientID),
 		Via:                a.Via.input(),
 	}
 	var res *management.CheckEntitlementResponse
@@ -128,12 +128,12 @@ func (t *TokenEntitlements) Consume(ctx context.Context, req ConsumeRequest) (*m
 	body := &management.ConsumeEntitlementRequest{
 		CustomerID:         management.Ptr(customerID),
 		Feature:            management.Ptr(req.Feature),
-		Quantity:           nullable(req.Quantity),
+		Quantity:           optional(req.Quantity),
 		TransactionID:      management.Ptr(req.TransactionID),
 		EventType:          optional(req.EventType),
 		Actor:              a.Actor.input(),
 		OnBehalfOf:         a.OnBehalfOf.input(),
-		ThirdPartyClientID: nullable(a.ThirdPartyClientID),
+		ThirdPartyClientID: optional(a.ThirdPartyClientID),
 		Via:                a.Via.input(),
 	}
 	if properties != nil {

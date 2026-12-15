@@ -616,7 +616,7 @@ func TestEntitlementsAreCheckedForAnOrganizationWithNoContextOrganization(t *tes
 		writeJSON(w, 200, map[string]any{"object": "entitlement_check", "allowed": true})
 	})
 	c := newTestClient(t, f, Config{AuthzURL: f.server.URL})
-	subject := Value(EntitlementSubjectInput{Type: Ptr("organization"), ID: Ptr("org_1")})
+	subject := &EntitlementSubjectInput{Type: Ptr("organization"), ID: Ptr("org_1")}
 	if _, err := c.Billing.Entitlements.Check(context.Background(), &CheckEntitlementRequest{Subject: subject, Feature: Ptr("sso")}); err != nil {
 		t.Fatal(err)
 	}

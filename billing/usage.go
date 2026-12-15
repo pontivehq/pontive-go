@@ -56,10 +56,10 @@ func (q queued) input() management.SentUsageEventInput {
 		TransactionID:      management.Ptr(ev.TransactionID),
 		CustomerID:         management.Ptr(ev.CustomerID),
 		EventType:          management.Ptr(ev.EventType),
-		Timestamp:          management.Value(ev.Timestamp.UTC().Format(time.RFC3339Nano)),
+		Timestamp:          management.Ptr(ev.Timestamp.UTC().Format(time.RFC3339Nano)),
 		Actor:              ev.Attribution.Actor.input(),
 		OnBehalfOf:         ev.Attribution.OnBehalfOf.input(),
-		ThirdPartyClientID: nullable(ev.Attribution.ThirdPartyClientID),
+		ThirdPartyClientID: optional(ev.Attribution.ThirdPartyClientID),
 		Via:                ev.Attribution.Via.input(),
 	}
 	if q.properties != nil {
