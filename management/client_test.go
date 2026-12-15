@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -440,6 +441,35 @@ func TestBillingIsTypedAndTheAuthzAndIngestHosts(t *testing.T) {
 	}
 	if f.Calls()[0].Body != `{"name":"Acme"}` {
 		t.Errorf("body %q", f.Calls()[0].Body)
+	}
+}
+
+// There is no user billing subject: a subject is an organization or an
+// external id, resolved to its own Customer, with no context organization to
+// act in (pontive-spec 54-personal-organizations.md, D10).
+func TestEntitlementsAreCheckedForAnOrganizationWithNoContextOrganization(t *testing.T) {
+	f := newFakeAPI(t, func(w http.ResponseWriter, r *http.Request, _ int) {
+		writeJSON(w, 200, map[string]any{"object": "entitlement_check", "allowed": true})
+	})
+	c := newTestClient(t, f, Config{AuthzURL: f.server.URL})
+	subject := &EntitlementSubjectInput{Type: Ptr("organization"), ID: Ptr("org_1")}
+	if _, err := c.Billing.Entitlements.Check(context.Background(), &CheckEntitlementRequest{Subject: subject, Feature: Ptr("sso")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Billing.Entitlements.Get(context.Background(), &GetEntitlementsParams{SubjectType: "organization", SubjectID: "org_1"}); err != nil {
+		t.Fatal(err)
+	}
+	calls := f.Calls()
+	if calls[0].Path != "/v1/entitlements/check" || calls[0].Body != `{"feature":"sso","subject":{"id":"org_1","type":"organization"}}` {
+		t.Errorf("check %s %q", calls[0].Path, calls[0].Body)
+	}
+	if calls[1].Path != "/v1/billing/entitlements" || calls[1].Query != "subject_id=org_1&subject_type=organization" {
+		t.Errorf("list %s %q", calls[1].Path, calls[1].Query)
+	}
+	for _, v := range []any{CheckEntitlementRequest{}, GetEntitlementsParams{}, EntitlementSet{}} {
+		if _, ok := reflect.TypeOf(v).FieldByName("ContextOrganizationID"); ok {
+			t.Errorf("%T has ContextOrganizationID", v)
+		}
 	}
 }
 
