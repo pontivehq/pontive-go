@@ -38,9 +38,11 @@ type Session struct {
 	ExpiresAt time.Time
 	// SessionID is the issuer's session id (sid), when it sent one.
 	SessionID string
-	// Organization is the organization the session acts in, or nil: every B2C
-	// session, and a B2B one whose app has not picked an organization. Move it
-	// with the switch-organization route (Auth.SwitchOrganizationPath).
+	// Organization is the organization the session acts in, or nil: a B2B
+	// session whose app has not picked an organization, or whose user belongs
+	// to none. A B2C session is always in the user's own organization, nil
+	// only while it is suspended. Move it with the switch-organization route
+	// (Auth.SwitchOrganizationPath).
 	Organization *Organization
 	// Claims are every claim of the access token: the claims template's beside
 	// the standard ones the fields above are read from. A claim is whatever the
