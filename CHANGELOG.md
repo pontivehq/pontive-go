@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.0](https://github.com/pontivehq/pontive-go/compare/v0.14.0...v0.15.0) (2026-12-15)
+
+
+### Features
+
+* no user billing subject, regenerated from management-api 313f29e ([8f14a59](https://github.com/pontivehq/pontive-go/commit/8f14a59e3c8760c3fd02182fca9987a8bdb01d68))
+
 ## [0.14.0](https://github.com/pontivehq/pontive-go/compare/v0.13.0...v0.14.0) (2026-12-14)
 
 
