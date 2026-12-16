@@ -4,83 +4,22 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
-	"sync"
 
+	"github.com/pontivehq/pontive-go/internal/holds"
 	"github.com/pontivehq/pontive-go/management"
 )
 
-// The values of a feature's on_unavailable (pontive-spec 39, Latency,
-// freshness and failure).
-const (
-	onUnavailableAllow = "allow"
-	onUnavailableDeny  = "deny"
-)
-
-// maxRemembered bounds each of the memory's maps.
-const maxRemembered = 10_000
-
-// memory is what this process last saw of each payer's features while
-// billing answered (the build plan's U2): each feature's on_unavailable,
-// from the entitlement halves' answers, per payer as the decision named it,
-// the Customer passed or the token's organization. A feature never seen is
-// refused while billing does not answer.
-type memory struct {
-	mu            sync.Mutex
-	onUnavailable map[string]string // payer key, NUL, feature → allow or deny
-}
-
-func newMemory() *memory {
-	return &memory{onUnavailable: map[string]string{}}
-}
-
-// learn keeps what an answered decision says of the payer's features.
-func (m *memory) learn(payer payer, d *management.Decision, features ...string) {
-	seen := map[string]*string{}
+// learn keeps what an answered decision says of the payer's features, in
+// the memory of each feature's on_unavailable (the build plan's U2).
+func (c *Client) learn(payer holds.Payer, d *management.Decision, features ...string) {
 	switch {
 	case d.EntitlementConsumption() != nil:
-		seen[features[0]] = d.EntitlementConsumption().OnUnavailable
+		c.memory.Learn(payer, map[string]*string{features[0]: d.EntitlementConsumption().OnUnavailable})
 	case d.EntitlementCheck() != nil:
-		seen[features[0]] = d.EntitlementCheck().OnUnavailable
+		c.memory.Learn(payer, map[string]*string{features[0]: d.EntitlementCheck().OnUnavailable})
 	case d.EntitlementHold() != nil:
-		byFeature := d.EntitlementHold().OnUnavailable
-		for _, f := range features {
-			if v, ok := byFeature[f]; ok {
-				seen[f] = &v
-			} else {
-				seen[f] = nil
-			}
-		}
+		c.memory.LearnHold(payer, d.EntitlementHold(), features)
 	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	for f, v := range seen {
-		key := payer.key() + "\x00" + f
-		if v == nil || (*v != onUnavailableAllow && *v != onUnavailableDeny) {
-			// billing names none: as never seen.
-			delete(m.onUnavailable, key)
-			continue
-		}
-		remember(m.onUnavailable, key, *v)
-	}
-}
-
-// of is the feature's on_unavailable as last seen for the payer: allow,
-// deny, or "" when never seen.
-func (m *memory) of(payer payer, feature string) string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.onUnavailable[payer.key()+"\x00"+feature]
-}
-
-// remember sets key, making room by forgetting any one entry when full.
-func remember(into map[string]string, key, value string) {
-	if _, ok := into[key]; !ok && len(into) >= maxRemembered {
-		for k := range into {
-			delete(into, k)
-			break
-		}
-	}
-	into[key] = value
 }
 
 // unavailable reads a decision's error. When it is billing not answering
@@ -89,7 +28,7 @@ func remember(into map[string]string, key, value string) {
 // is allow, as last seen for the payer; with the *UnavailableError
 // refusing it otherwise (pontive-spec 56 §5.8). Any other error is not
 // handled.
-func (c *Client) unavailable(err error, payer payer, transactionID string, features []string) (d *management.Decision, refused error, handled bool) {
+func (c *Client) unavailable(err error, payer holds.Payer, transactionID string, features []string) (d *management.Decision, refused error, handled bool) {
 	var apiErr *management.APIError
 	if !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusServiceUnavailable || apiErr.Code != codeEntitlementUnavailable {
 		return nil, nil, false
@@ -100,10 +39,8 @@ func (c *Client) unavailable(err error, payer payer, transactionID string, featu
 		// the call cannot go ahead.
 		return nil, &UnavailableError{Half: HalfEntitlement, Authorization: auth, Err: err}, true
 	}
-	for _, f := range features {
-		if v := c.memory.of(payer, f); v != onUnavailableAllow {
-			return nil, &UnavailableError{Half: HalfEntitlement, Feature: f, OnUnavailable: v, Authorization: auth, Err: err}, true
-		}
+	if f, v, ok := c.memory.Refusing(payer, features); !ok {
+		return nil, &UnavailableError{Half: HalfEntitlement, Feature: f, OnUnavailable: v, Authorization: auth, Err: err}, true
 	}
 	return &management.Decision{Object: "decision", Allowed: true, TransactionID: transactionID, Authorization: auth}, nil, true
 }

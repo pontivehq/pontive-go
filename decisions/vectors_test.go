@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/pontivehq/pontive-go/approval"
+	"github.com/pontivehq/pontive-go/internal/holds"
 	"github.com/pontivehq/pontive-go/management"
 	"github.com/pontivehq/pontive-go/resourceserver"
 )
@@ -86,11 +87,11 @@ type vectorMemory struct {
 	OnUnavailable map[string]string `json:"on_unavailable"`
 }
 
-func (m vectorMemory) payer() payer {
+func (m vectorMemory) payer() holds.Payer {
 	if m.Payer.CustomerID != "" {
-		return payer{customerID: m.Payer.CustomerID}
+		return holds.Payer{CustomerID: m.Payer.CustomerID}
 	}
-	return payer{orgID: m.Payer.Subject.ID}
+	return holds.Payer{OrgID: m.Payer.Subject.ID}
 }
 
 type vectorExchange struct {
@@ -231,7 +232,7 @@ func runVector(t *testing.T, v vector, p *resourceserver.Principal) {
 	}
 	for _, m := range v.Remembered {
 		for f, value := range m.OnUnavailable {
-			c.memory.onUnavailable[m.payer().key()+"\x00"+f] = value
+			c.memory.Remember(m.payer(), f, value)
 		}
 	}
 
@@ -310,8 +311,8 @@ func runVector(t *testing.T, v vector, p *resourceserver.Principal) {
 	}
 	for _, m := range v.Remembers {
 		for f, want := range m.OnUnavailable {
-			if got := c.memory.of(m.payer(), f); got != want {
-				t.Errorf("remembers %s for %s: %q, want %q", f, m.payer().key(), got, want)
+			if got := c.memory.Of(m.payer(), f); got != want {
+				t.Errorf("remembers %s for %s: %q, want %q", f, m.payer().Key(), got, want)
 			}
 		}
 	}

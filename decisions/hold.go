@@ -4,13 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
-	mrand "math/rand/v2"
-	"net/http"
 	"sync"
 	"time"
 
 	"github.com/pontivehq/pontive-go/billing"
+	"github.com/pontivehq/pontive-go/internal/holds"
 	"github.com/pontivehq/pontive-go/management"
 	"github.com/pontivehq/pontive-go/resourceserver"
 )
@@ -33,9 +31,6 @@ const (
 
 // defaultHoldTTL is billing's, for a hold whose request named none.
 const defaultHoldTTL = 10 * time.Minute
-
-// maxRetryWait caps one wait between a background call's retries.
-const maxRetryWait = time.Minute
 
 // BackgroundError is a settle, a release or a usage event sent off the
 // response path that failed: billing refused it, or it kept failing until
@@ -112,7 +107,7 @@ type Hold struct {
 
 	c         *Client
 	principal *resourceserver.Principal
-	payer     payer
+	payer     holds.Payer
 	req       HoldRequest
 
 	mu     sync.Mutex
@@ -120,7 +115,7 @@ type Hold struct {
 }
 
 // newHold is the handle of an allowed hold-mode decision.
-func (c *Client) newHold(p *resourceserver.Principal, req HoldRequest, payer payer, d *Decision) (*Hold, error) {
+func (c *Client) newHold(p *resourceserver.Principal, req HoldRequest, payer holds.Payer, d *Decision) (*Hold, error) {
 	res := d.EntitlementHold()
 	if res == nil || res.Hold == nil || res.Hold.HoldID == "" {
 		return nil, fmt.Errorf("decisions: the allowed decision %s names no hold", req.TransactionID)
@@ -140,7 +135,7 @@ func (c *Client) newHold(p *resourceserver.Principal, req HoldRequest, payer pay
 
 // offlineHold is the handle of a call let through while billing did not
 // answer: no hold landed that the SDK knows of.
-func (c *Client) offlineHold(p *resourceserver.Principal, req HoldRequest, payer payer, d *Decision) *Hold {
+func (c *Client) offlineHold(p *resourceserver.Principal, req HoldRequest, payer holds.Payer, d *Decision) *Hold {
 	lines := make([]management.HoldLine, len(req.Lines))
 	for i, l := range req.Lines {
 		lines[i] = management.HoldLine{Feature: l.Feature, Quantity: l.Quantity, EventType: l.EventType, Properties: l.Properties}
@@ -206,9 +201,8 @@ func (h *Hold) Settle(lines ...SettleLine) error {
 	if h.ID == "" {
 		return h.settleLater(body)
 	}
-	return h.c.background.run(h.until(), func(ctx context.Context) error {
-		_, err := h.c.api.Billing.Entitlements.Holds.Settle(ctx, h.ID, body, management.WithMaxRetries(0))
-		return err
+	return h.c.run(h.until(), func(ctx context.Context) error {
+		return holds.Settle(ctx, h.c.api, h.ID, body)
 	}, func(err error) error {
 		return &BackgroundError{Op: OpSettle, HoldID: h.ID, TransactionID: h.TransactionID, Err: err}
 	})
@@ -237,9 +231,8 @@ func (h *Hold) Release() error {
 		// the same.
 		return h.c.releaseByTransaction(h.payer, h.TransactionID, h.req.TTL)
 	}
-	return h.c.background.run(h.until(), func(ctx context.Context) error {
-		_, err := h.c.api.Billing.Entitlements.Holds.Release(ctx, h.ID, management.WithMaxRetries(0))
-		return err
+	return h.c.run(h.until(), func(ctx context.Context) error {
+		return holds.Release(ctx, h.c.api, h.ID)
 	}, func(err error) error {
 		return &BackgroundError{Op: OpRelease, HoldID: h.ID, TransactionID: h.TransactionID, Err: err}
 	})
@@ -266,11 +259,9 @@ func (h *Hold) until() time.Time {
 }
 
 // settleLater holds and settles the lines of a call let through while
-// billing did not answer, once it does. A retry holds again under the same
-// transaction id, which replays the hold.
+// billing did not answer, once it does, by the shared late write.
 func (h *Hold) settleLater(body *management.SettleHoldRequest) error {
-	hold := h.payer.hold(h.TransactionID)
-	attribute(billing.AttributionOf(h.principal), &hold.Actor, &hold.OnBehalfOf, &hold.ThirdPartyClientID, &hold.Via)
+	held := make([]management.HoldLineInput, 0, len(h.req.Lines))
 	for _, l := range h.req.Lines {
 		in := management.HoldLineInput{Feature: management.Ptr(l.Feature), Quantity: management.Ptr(l.Quantity), EventType: optional(l.EventType)}
 		if l.Estimated {
@@ -279,58 +270,36 @@ func (h *Hold) settleLater(body *management.SettleHoldRequest) error {
 		if len(l.Properties) > 0 {
 			in.Properties = l.Properties
 		}
-		hold.Lines = append(hold.Lines, in)
+		held = append(held, in)
 	}
+	var ttl *int64
 	if h.req.TTL != 0 {
-		hold.TTL = management.Ptr(int64(h.req.TTL / time.Second))
+		ttl = management.Ptr(int64(h.req.TTL / time.Second))
 	}
-	return h.c.background.run(time.Now().Add(ttlOr(h.req.TTL)), func(ctx context.Context) error {
-		if err := h.payer.resolvable(); err != nil {
+	late := holds.Late{API: h.c.api, Payer: h.payer, Attribution: attribution(h.principal), TransactionID: h.TransactionID}
+	return h.c.run(time.Now().Add(ttlOr(h.req.TTL)), func(ctx context.Context) error {
+		if err := resolvable(h.payer); err != nil {
 			return err
 		}
-		res, err := h.c.api.Billing.Entitlements.Holds.Create(ctx, hold, management.WithMaxRetries(0))
-		if err != nil {
-			return err
-		}
-		if !res.Allowed || res.Hold == nil {
-			e := &EntitlementRefusedError{Reason: deref(res.Reason), Feature: deref(res.Feature), Limit: res.Limit}
-			if e.Feature == "" {
-				e.Feature = h.req.Lines[0].Feature
-			}
-			return e
-		}
-		if res.Replayed && res.Hold.Status == "settled" {
-			return nil // an earlier attempt settled it
-		}
-		_, err = h.c.api.Billing.Entitlements.Holds.Settle(ctx, res.Hold.HoldID, body, management.WithMaxRetries(0))
-		return err
+		return refusedLate(late.Settle(ctx, held, ttl, body), h.req.Lines[0].Feature)
 	}, func(err error) error {
 		return &BackgroundError{Op: OpSettle, TransactionID: h.TransactionID, Err: err}
 	})
 }
 
 // consumeLater sends the consume of a consume-mode call let through while
-// billing did not answer, once it does, under the call's transaction id,
-// which replays a consume that did land.
-func (c *Client) consumeLater(p *resourceserver.Principal, req ConsumeRequest, payer payer) {
-	body := payer.consume(req.TransactionID)
-	body.Feature, body.Quantity, body.EventType = management.Ptr(req.Feature), optional(req.Quantity), optional(req.EventType)
+// billing did not answer, once it does, by the shared late write.
+func (c *Client) consumeLater(p *resourceserver.Principal, req ConsumeRequest, payer holds.Payer) {
+	line := management.HoldLineInput{Feature: management.Ptr(req.Feature), Quantity: optional(req.Quantity), EventType: optional(req.EventType)}
 	if len(req.Properties) > 0 {
-		body.Properties = req.Properties
+		line.Properties = req.Properties
 	}
-	attribute(billing.AttributionOf(p), &body.Actor, &body.OnBehalfOf, &body.ThirdPartyClientID, &body.Via)
-	err := c.background.run(time.Now().Add(defaultHoldTTL), func(ctx context.Context) error {
-		if err := payer.resolvable(); err != nil {
+	late := holds.Late{API: c.api, Payer: payer, Attribution: attribution(p), TransactionID: req.TransactionID}
+	err := c.run(time.Now().Add(defaultHoldTTL), func(ctx context.Context) error {
+		if err := resolvable(payer); err != nil {
 			return err
 		}
-		res, err := c.api.Billing.Entitlements.Consume(ctx, body, management.WithMaxRetries(0))
-		if err != nil {
-			return err
-		}
-		if !res.Allowed {
-			return &EntitlementRefusedError{Reason: deref(res.Reason), Feature: req.Feature, Limit: res.Limit}
-		}
-		return nil
+		return refusedLate(late.Consume(ctx, line), req.Feature)
 	}, func(err error) error {
 		return &BackgroundError{Op: OpConsume, TransactionID: req.TransactionID, Err: err}
 	})
@@ -339,11 +308,26 @@ func (c *Client) consumeLater(p *resourceserver.Principal, req ConsumeRequest, p
 	}
 }
 
-// attribute fills a request's attribution: who used, from the token, as
-// the decision attributes it.
-func attribute(a billing.Attribution, actor **management.ActorInput, onBehalfOf **management.ActorRefInput, client **string, via **management.ActorRefInput) {
+// refusedLate is billing refusing a late write, as an
+// *EntitlementRefusedError.
+func refusedLate(err error, feature string) error {
+	var r *holds.Refused
+	if !errors.As(err, &r) {
+		return err
+	}
+	e := &EntitlementRefusedError{Reason: r.Reason, Feature: r.Feature, Limit: r.Limit}
+	if e.Feature == "" {
+		e.Feature = feature
+	}
+	return e
+}
+
+// attribution is who used, from the token, as the decision attributes it.
+func attribution(p *resourceserver.Principal) holds.Attribution {
+	a := billing.AttributionOf(p)
+	var out holds.Attribution
 	if a.Actor != nil {
-		*actor = &management.ActorInput{Type: management.Ptr(string(a.Actor.Type)), ID: management.Ptr(a.Actor.ID), Instance: optional(a.Actor.Instance)}
+		out.Actor = &management.ActorInput{Type: management.Ptr(string(a.Actor.Type)), ID: management.Ptr(a.Actor.ID), Instance: optional(a.Actor.Instance)}
 	}
 	ref := func(r *billing.ActorRef) *management.ActorRefInput {
 		if r == nil {
@@ -351,24 +335,26 @@ func attribute(a billing.Attribution, actor **management.ActorInput, onBehalfOf 
 		}
 		return &management.ActorRefInput{Type: management.Ptr(string(r.Type)), ID: management.Ptr(r.ID)}
 	}
-	*onBehalfOf, *client, *via = ref(a.OnBehalfOf), optional(a.ThirdPartyClientID), ref(a.Via)
+	out.OnBehalfOf, out.ThirdPartyClientID, out.Via = ref(a.OnBehalfOf), optional(a.ThirdPartyClientID), ref(a.Via)
+	return out
 }
 
 // releaseByTransaction releases the transaction's hold in the background,
 // naming the payer as the decision did; hold_not_found is nothing to
 // release.
-func (c *Client) releaseByTransaction(payer payer, transactionID string, ttl time.Duration) error {
-	body := payer.release(transactionID)
-	return c.background.run(time.Now().Add(ttlOr(ttl)), func(ctx context.Context) error {
-		_, err := c.api.Billing.Entitlements.Holds.ReleaseByTransaction(ctx, body, management.WithMaxRetries(0))
-		var apiErr *management.APIError
-		if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusNotFound && apiErr.Code == codeHoldNotFound {
-			return nil
-		}
-		return err
+func (c *Client) releaseByTransaction(payer holds.Payer, transactionID string, ttl time.Duration) error {
+	body := payer.Release(transactionID)
+	return c.run(time.Now().Add(ttlOr(ttl)), func(ctx context.Context) error {
+		return holds.ReleaseByTransaction(ctx, c.api, body)
 	}, func(err error) error {
 		return &BackgroundError{Op: OpReleaseByTransaction, TransactionID: transactionID, Err: err}
 	})
+}
+
+// run sends call in the background, off the response path.
+func (c *Client) run(until time.Time, call func(context.Context) error, failed func(error) error) error {
+	_, err := c.queue.Run(until, call, failed)
+	return err
 }
 
 func ttlOr(ttl time.Duration) time.Duration {
@@ -376,137 +362,4 @@ func ttlOr(ttl time.Duration) time.Duration {
 		return ttl
 	}
 	return defaultHoldTTL
-}
-
-// background runs the calls sent off the response path, each retried until
-// it succeeds, fails in a way a repeat would not fix, its deadline passes,
-// or Close's context ends.
-type background struct {
-	c      *Client
-	ctx    context.Context
-	cancel context.CancelFunc
-
-	mu      sync.Mutex
-	closed  bool
-	pending int
-	idle    chan struct{} // closed when pending falls to zero
-}
-
-func newBackground(c *Client) *background {
-	b := &background{c: c, idle: make(chan struct{})}
-	close(b.idle)
-	b.ctx, b.cancel = context.WithCancel(context.Background())
-	return b
-}
-
-// run starts call in the background; failed wraps what it reports.
-func (b *background) run(until time.Time, call func(context.Context) error, failed func(error) error) error {
-	b.mu.Lock()
-	if b.closed {
-		b.mu.Unlock()
-		return ErrClosed
-	}
-	if b.pending == 0 {
-		b.idle = make(chan struct{})
-	}
-	b.pending++
-	b.mu.Unlock()
-	go func() {
-		defer b.done()
-		if err := b.retry(until, call); err != nil {
-			b.c.report(failed(err))
-		}
-	}()
-	return nil
-}
-
-func (b *background) done() {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.pending--; b.pending == 0 {
-		close(b.idle)
-	}
-}
-
-// retry calls call until it succeeds or fails in a way a repeat would not
-// fix (a 4xx other than 408 and 429), waiting after each failure for its
-// Retry-After or a backoff, until until passes or Close's context ends.
-func (b *background) retry(until time.Time, call func(context.Context) error) error {
-	for attempt := 0; ; attempt++ {
-		err := call(b.ctx)
-		if err == nil || !retryable(err) || b.ctx.Err() != nil {
-			return err
-		}
-		wait := backoff(attempt)
-		var apiErr *management.APIError
-		if errors.As(err, &apiErr) {
-			if d, ok := apiErr.RetryAfter(); ok {
-				wait = min(d, maxRetryWait)
-			}
-		}
-		if time.Now().Add(wait).After(until) {
-			return err
-		}
-		if sleepErr := sleep(b.ctx, wait); sleepErr != nil {
-			return fmt.Errorf("%w; retrying it was abandoned: %w", err, sleepErr)
-		}
-	}
-}
-
-// wait waits until nothing is pending, or ctx ends.
-func (b *background) wait(ctx context.Context) error {
-	b.mu.Lock()
-	idle := b.idle
-	b.mu.Unlock()
-	select {
-	case <-idle:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-}
-
-// close stops taking calls and waits for the pending ones; when ctx ends
-// first, they are abandoned and report their failure.
-func (b *background) close(ctx context.Context) error {
-	b.mu.Lock()
-	b.closed = true
-	b.mu.Unlock()
-	if err := b.wait(ctx); err != nil {
-		b.cancel()
-		_ = b.wait(context.Background())
-		return fmt.Errorf("decisions: closed before every settle and release was sent: %w", err)
-	}
-	b.cancel()
-	return nil
-}
-
-// retryable reports whether a repeat could succeed: a 408, a 429, a 5xx or
-// a network failure.
-func retryable(err error) bool {
-	var apiErr *management.APIError
-	if errors.As(err, &apiErr) {
-		s := apiErr.StatusCode
-		return s == http.StatusRequestTimeout || s == http.StatusTooManyRequests || s >= http.StatusInternalServerError
-	}
-	var connErr *management.ConnectionError
-	return errors.As(err, &connErr)
-}
-
-// backoff waits 0.5s doubling per attempt, at most 8s, with jitter.
-func backoff(attempt int) time.Duration {
-	d := math.Min(0.5*math.Pow(2, float64(attempt)), 8)
-	jitter := 0.75 + mrand.Float64()*0.5 //nolint:gosec // jitter, not a secret
-	return time.Duration(d * jitter * float64(time.Second))
-}
-
-func sleep(ctx context.Context, d time.Duration) error {
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-t.C:
-		return nil
-	}
 }

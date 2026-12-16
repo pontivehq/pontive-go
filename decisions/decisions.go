@@ -12,6 +12,7 @@ import (
 
 	"github.com/pontivehq/pontive-go/approval"
 	"github.com/pontivehq/pontive-go/billing"
+	"github.com/pontivehq/pontive-go/internal/holds"
 	"github.com/pontivehq/pontive-go/management"
 	"github.com/pontivehq/pontive-go/resourceserver"
 )
@@ -99,8 +100,8 @@ type Client struct {
 	busyTimeout time.Duration
 	onError     func(error)
 	logger      *slog.Logger
-	memory      *memory
-	background  *background
+	memory      *holds.Memory
+	queue       *holds.Queue
 }
 
 // New returns a client.
@@ -123,8 +124,8 @@ func New(cfg Config) (*Client, error) {
 	case busy < 0:
 		busy = 0
 	}
-	c := &Client{api: api, busyTimeout: busy, onError: cfg.OnError, logger: logger, memory: newMemory()}
-	c.background = newBackground(c)
+	c := &Client{api: api, busyTimeout: busy, onError: cfg.OnError, logger: logger, memory: holds.NewMemory()}
+	c.queue = holds.NewQueue(c.report, ErrClosed)
 	return c, nil
 }
 
@@ -132,7 +133,7 @@ func New(cfg Config) (*Client, error) {
 // settles, the releases and the consumes and holds of calls let through, is
 // delivered or reported to OnError, or ctx ends.
 func (c *Client) Flush(ctx context.Context) error {
-	return c.background.wait(ctx)
+	return c.queue.Wait(ctx)
 }
 
 // Close stops taking settles and releases, and waits for what is pending.
@@ -140,7 +141,10 @@ func (c *Client) Flush(ctx context.Context) error {
 // OnError, and Close returns ctx's error. Decisions still work after Close;
 // a settle or a release answers ErrClosed.
 func (c *Client) Close(ctx context.Context) error {
-	return c.background.close(ctx)
+	if err := c.queue.Close(ctx); err != nil {
+		return fmt.Errorf("decisions: closed before every settle and release was sent: %w", err)
+	}
+	return nil
 }
 
 // report hands a background failure to OnError, or logs it.
@@ -333,7 +337,7 @@ func (c *Client) RequireAndConsume(ctx context.Context, p *resourceserver.Princi
 		}
 		return nil, c.failure(err, payer)
 	}
-	c.memory.learn(payer, d, req.Feature)
+	c.learn(payer, d, req.Feature)
 	if err := refusal(d, req.Permission, req.Resource, req.Feature); err != nil {
 		return nil, err
 	}
@@ -395,7 +399,7 @@ func (c *Client) RequireAndHold(ctx context.Context, p *resourceserver.Principal
 		}
 		return nil, c.failure(err, payer)
 	}
-	c.memory.learn(payer, d, features...)
+	c.learn(payer, d, features...)
 	if err := refusal(d, req.Permission, req.Resource, features[0]); err != nil {
 		if d.RefusedBy != nil && *d.RefusedBy == management.RefusedByAuthorization {
 			if relErr := c.releaseByTransaction(payer, req.TransactionID, req.TTL); relErr != nil {
@@ -464,26 +468,26 @@ func (c *Client) decide(ctx context.Context, body *management.DecisionRequest) (
 		}
 		wait, ok := apiErr.RetryAfter()
 		if !ok {
-			wait = backoff(attempt)
+			wait = holds.Backoff(attempt)
 		}
 		if c.busyTimeout == 0 || time.Now().Add(wait).After(deadline) {
 			return nil, err
 		}
-		if err := sleep(ctx, wait); err != nil {
+		if err := holds.Sleep(ctx, wait); err != nil {
 			return nil, fmt.Errorf("%w; retrying it was abandoned: %w", apiErr, err)
 		}
 	}
 }
 
 // failure is a decision's error as this package answers it.
-func (c *Client) failure(err error, payer payer) error {
+func (c *Client) failure(err error, payer holds.Payer) error {
 	var apiErr *management.APIError
 	if !errors.As(err, &apiErr) {
 		return err
 	}
 	switch {
 	case apiErr.Code == codeCustomerUnresolved:
-		if payer.customerID != "" {
+		if payer.CustomerID != "" {
 			return fmt.Errorf("%w: %w", ErrCustomerUnresolved, err)
 		}
 		return fmt.Errorf("%w: the token's organization has no Customer, or it names none; pass CustomerID: %w", ErrCustomerUnresolved, err)
@@ -493,65 +497,22 @@ func (c *Client) failure(err error, payer payer) error {
 	return err
 }
 
-// payer is who pays for a decision: the caller's Customer, or the token's
-// organization's.
-type payer struct {
-	customerID string
-	orgID      string
-}
-
-func payerOf(p *resourceserver.Principal, customerID string) payer {
+// payerOf is who pays for a decision: the caller's Customer, or the
+// token's organization's.
+func payerOf(p *resourceserver.Principal, customerID string) holds.Payer {
 	if customerID != "" {
-		return payer{customerID: customerID}
+		return holds.Payer{CustomerID: customerID}
 	}
 	if p == nil {
-		return payer{}
+		return holds.Payer{}
 	}
-	return payer{orgID: p.OrgID}
-}
-
-// key names the payer in this process's memory.
-func (p payer) key() string {
-	if p.customerID != "" {
-		return "customer:" + p.customerID
-	}
-	return "organization:" + p.orgID
-}
-
-// release is how a release by transaction id names the payer.
-func (p payer) release(transactionID string) *management.ReleaseHoldByTransactionRequest {
-	body := &management.ReleaseHoldByTransactionRequest{TransactionID: management.Ptr(transactionID)}
-	body.CustomerID, body.Subject = p.names()
-	return body
-}
-
-// consume is how a consume names the payer.
-func (p payer) consume(transactionID string) *management.ConsumeEntitlementRequest {
-	body := &management.ConsumeEntitlementRequest{TransactionID: management.Ptr(transactionID)}
-	body.CustomerID, body.Subject = p.names()
-	return body
-}
-
-// hold is how a hold names the payer.
-func (p payer) hold(transactionID string) *management.CreateHoldRequest {
-	body := &management.CreateHoldRequest{TransactionID: management.Ptr(transactionID)}
-	body.CustomerID, body.Subject = p.names()
-	return body
-}
-
-// names is the payer as billing's requests name it: the customer_id, else
-// the organization as the subject.
-func (p payer) names() (*string, *management.EntitlementSubjectInput) {
-	if p.customerID != "" {
-		return management.Ptr(p.customerID), nil
-	}
-	return nil, &management.EntitlementSubjectInput{Type: management.Ptr("organization"), ID: management.Ptr(p.orgID)}
+	return holds.Payer{OrgID: p.OrgID}
 }
 
 // resolvable is ErrCustomerUnresolved for a payer billing cannot resolve:
 // neither a Customer nor an organization.
-func (p payer) resolvable() error {
-	if p.customerID == "" && p.orgID == "" {
+func resolvable(p holds.Payer) error {
+	if !p.Known() {
 		return fmt.Errorf("%w: the token names no organization, and no CustomerID was passed", ErrCustomerUnresolved)
 	}
 	return nil
