@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.23.0](https://github.com/pontivehq/pontive-go/compare/v0.22.1...v0.23.0) (2026-12-16)
+
+
+### Features
+
+* **decisions:** the late write after a billing outage is billing's record-only consume ([ebc9dc0](https://github.com/pontivehq/pontive-go/commit/ebc9dc0e9270c27afdce59f9945589b29b9a18b0))
+* **management:** catalog templates, rendered and imported create_only ([33dfcfd](https://github.com/pontivehq/pontive-go/commit/33dfcfd6cd473d6b84848f8031573ce43aee9c74))
+* **management:** the agents quantity mode, installed-agent limits and installed_agent_limit_reached ([1e71d61](https://github.com/pontivehq/pontive-go/commit/1e71d6108605c484903463c627de0f5c629bdb5b))
+* the agents mode, installed-agent limits and catalog templates, regenerated from pontive-sdk-gen 8c33e63 ([03feae6](https://github.com/pontivehq/pontive-go/commit/03feae6269dc0f9896863978f6892ef2c39b1641))
+
+
+### Bug Fixes
+
+* **decisions:** a late write releases the hold a lost answer left, once every line is recorded ([a9e24c9](https://github.com/pontivehq/pontive-go/commit/a9e24c9ba4eb0d14fba9253e8d3ab5307d9dda72))
+
 ## [0.22.1](https://github.com/pontivehq/pontive-go/compare/v0.22.0...v0.22.1) (2026-12-16)
 
 
