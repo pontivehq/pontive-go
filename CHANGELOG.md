@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.22.1](https://github.com/pontivehq/pontive-go/compare/v0.22.0...v0.22.1) (2026-12-16)
+
+
+### Bug Fixes
+
+* **ai:** ai.KeyPrefix names the preset's features and llm_call as billing renders them ([119ab10](https://github.com/pontivehq/pontive-go/commit/119ab10498b5d34f1deb1e94901a6f223395815b))
+* **ai:** one line of each call carries call, and a key prefix is checked as billing checks it ([75300d6](https://github.com/pontivehq/pontive-go/commit/75300d67bb42d3247e23d8af3a90f04e1613fad2))
+* **ai:** the call marker lands on the settle line billing gives the hold's first line ([4d8cc99](https://github.com/pontivehq/pontive-go/commit/4d8cc994051c85d9d7b5c3032f600903bd1db945))
+
 ## [0.22.0](https://github.com/pontivehq/pontive-go/compare/v0.21.0...v0.22.0) (2026-12-16)
 
 
