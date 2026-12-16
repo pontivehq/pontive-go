@@ -9,6 +9,9 @@
 //     scopes listing the tool (pontive-spec 44 §12) and to its approval gate
 //     (pontive-spec 51 §7.2, §10.2), inside the server, where it can ask the
 //     client to open the approval page by URL-mode elicitation.
+//   - [ToolDecisions]: receiving middleware that decides each call of a paid
+//     tool, its consume or its hold, with the decisions package before the
+//     tool runs (pontive-spec 56), from a per-tool map.
 //
 // While a person must approve a call, a client that declared URL-mode
 // elicitation is asked to open the approval page, and once it answers the
