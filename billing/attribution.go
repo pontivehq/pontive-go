@@ -2,6 +2,7 @@ package billing
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -144,6 +145,30 @@ func newFromToken(p *resourceserver.Principal, opts []TokenOptions) fromToken {
 		t.orgID = p.OrgID
 	}
 	return t
+}
+
+// payer is who pays, as a check or a consume names it: the caller's
+// CustomerID, else the token's organization as the subject billing resolves
+// to its Customer in the same call, else ErrCustomerUnresolved.
+func (t fromToken) payer() (customerID *string, subject *management.EntitlementSubjectInput, err error) {
+	switch {
+	case t.customerID != "":
+		return management.Ptr(t.customerID), nil, nil
+	case t.orgID != "":
+		return nil, &management.EntitlementSubjectInput{Type: management.Ptr(subjectOrganization), ID: management.Ptr(t.orgID)}, nil
+	default:
+		return nil, nil, fmt.Errorf("%w: the token names no organization; pass TokenOptions.CustomerID", ErrCustomerUnresolved)
+	}
+}
+
+// unresolved is a check's or a consume's error, ErrCustomerUnresolved when
+// billing found no Customer for the token's organization.
+func (t fromToken) unresolved(err error) error {
+	var apiErr *management.APIError
+	if t.customerID == "" && errors.As(err, &apiErr) && apiErr.Code == codeCustomerNotFound {
+		return fmt.Errorf("%w: the organization %s has no Customer; create it, or pass TokenOptions.CustomerID: %w", ErrCustomerUnresolved, t.orgID, err)
+	}
+	return err
 }
 
 // customer is who pays: the caller's CustomerID, else the token's

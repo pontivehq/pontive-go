@@ -86,14 +86,15 @@ func TestNoCustomerIsUnresolvedAndNotCached(t *testing.T) {
 		if !errors.Is(err, ErrCustomerUnresolved) || !errors.Is(err, management.ErrNotFound) {
 			t.Fatalf("customer_not_found: %v", err)
 		}
-		if _, err := b.Entitlements.FromToken(alice).Consume(t.Context(), ConsumeRequest{Feature: "f", TransactionID: "txn_2"}); !errors.Is(err, ErrCustomerUnresolved) {
+		// A consume names the organization, which billing finds no Customer for.
+		if _, err := b.Entitlements.FromToken(alice).Consume(t.Context(), ConsumeRequest{Feature: "f", TransactionID: "txn_2"}); !errors.Is(err, ErrCustomerUnresolved) || !errors.Is(err, management.ErrNotFound) {
 			t.Fatalf("Consume: %v", err)
 		}
 		if err := b.Flush(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		if f.count(routeIngest) != 0 || f.count(routeConsume) != 0 {
-			t.Fatal("something was sent for no Customer")
+		if f.count(routeIngest) != 0 || f.count(routeConsume) != 1 {
+			t.Fatalf("for no Customer: %d events sent, %d consumes asked", f.count(routeIngest), f.count(routeConsume))
 		}
 
 		// The vendor creates the Customer: the next call finds it.
@@ -103,8 +104,8 @@ func TestNoCustomerIsUnresolvedAndNotCached(t *testing.T) {
 		if id, err := b.Usage.FromToken(alice).Customer(t.Context()); err != nil || id != "cus_new" {
 			t.Fatalf("once created: %q, %v", id, err)
 		}
-		if n := f.count(routeLookup); n != 3 {
-			t.Fatalf("%d lookups, want 3", n)
+		if n := f.count(routeLookup); n != 2 {
+			t.Fatalf("%d lookups, want 2: the consume looks nothing up", n)
 		}
 	})
 }
@@ -123,8 +124,15 @@ func TestNoOrganizationIsUnresolvedWithoutALookup(t *testing.T) {
 		if id, err := b.Usage.FromToken(nil, TokenOptions{CustomerID: "cus_x"}).Customer(t.Context()); err != nil || id != "cus_x" {
 			t.Fatalf("no principal, a Customer named: %q, %v", id, err)
 		}
-		if n := f.count(routeLookup); n != 0 {
-			t.Fatalf("%d lookups", n)
+		e := b.Entitlements.FromToken(agent)
+		if _, err := e.Check(t.Context(), CheckRequest{Feature: "f"}); !errors.Is(err, ErrCustomerUnresolved) {
+			t.Fatalf("Check, no org_id: %v", err)
+		}
+		if _, err := e.Consume(t.Context(), ConsumeRequest{Feature: "f", TransactionID: "txn_1"}); !errors.Is(err, ErrCustomerUnresolved) {
+			t.Fatalf("Consume, no org_id: %v", err)
+		}
+		if n := f.count(routeLookup) + f.count(routeCheck) + f.count(routeConsume); n != 0 {
+			t.Fatalf("%d calls for a token outside any organization", n)
 		}
 	})
 }

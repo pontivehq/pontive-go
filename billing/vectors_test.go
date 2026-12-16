@@ -168,8 +168,11 @@ func readVectors(t *testing.T) []vector {
 // TestSharedVectors runs every vector through the resource server's
 // middleware, then Usage.FromToken's Track and Entitlements.FromToken's Check
 // and Consume, and holds what each sends to the vector: its attribution, and
-// the Customer that pays, the organization's from the lookup, the caller's
-// option, or customer_unresolved with nothing sent.
+// the Customer that pays, the organization's, the caller's option, or
+// customer_unresolved with nothing sent. The organization's Customer is the
+// lookup's for a track, since ingest takes a customer_id only, and the
+// organization as the subject for a check and a consume, which billing
+// resolves in the same call (pontive-spec 56 §5.7).
 func TestSharedVectors(t *testing.T) {
 	is := testissuer.New(t)
 	rs, err := resourceserver.New(resourceserver.Config{Issuers: []string{is.URL}, Resource: vectorResource, Logger: quiet()})
@@ -221,7 +224,7 @@ func TestSharedVectors(t *testing.T) {
 			case "org":
 				want = f.customers[orgID]
 				lookups := f.of(routeLookup)
-				// One lookup for the track, the check and the consume: cached.
+				// One lookup, the track's: a check and a consume look nothing up.
 				if len(lookups) != 1 || lookups[0].query.Get("subject_type") != "organization" || lookups[0].query.Get("subject_id") != orgID {
 					t.Fatalf("lookups: %+v", lookups)
 				}
@@ -240,8 +243,13 @@ func TestSharedVectors(t *testing.T) {
 			}
 			sent := map[string]map[string]any{"track": events[0], "check": decoded(t, f.of(routeCheck)), "consume": decoded(t, f.of(routeConsume))}
 			for what, body := range sent {
-				if body["customer_id"] != want {
-					t.Errorf("%s bills %v, want %s", what, body["customer_id"], want)
+				switch {
+				case what == "track" || v.Customer == "option":
+					if body["customer_id"] != want || body["subject"] != nil {
+						t.Errorf("%s bills %v %v, want %s", what, body["customer_id"], body["subject"], want)
+					}
+				case !paidBy(body, orgID):
+					t.Errorf("%s bills %v %v, want the organization %s", what, body["customer_id"], body["subject"], orgID)
 				}
 				if got := attributionFields(body); !reflect.DeepEqual(got, v.Attribution) {
 					t.Errorf("%s sends %v, want %v", what, got, v.Attribution)
@@ -316,6 +324,14 @@ func attributionOf(t *testing.T, a Attribution) map[string]any {
 		t.Fatal(err)
 	}
 	return attributionFields(body)
+}
+
+// paidBy reports whether a check's or a consume's body names the
+// organization as its subject, and no customer_id.
+func paidBy(body map[string]any, orgID string) bool {
+	subject, _ := body["subject"].(map[string]any)
+	_, named := body["customer_id"]
+	return !named && subject["type"] == "organization" && subject["id"] == orgID
 }
 
 // decoded is the one call's JSON body.

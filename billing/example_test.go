@@ -17,7 +17,7 @@ import (
 // caller: the user, the agent acting for them, or the third-party client
 // they came through.
 func Example() {
-	b, err := billing.New(billing.Config{}) // PONTIVE_SECRET_KEY: a secret key with the usage_consume role
+	b, err := billing.New(billing.Config{}) // PONTIVE_SECRET_KEY: a secret key with the decision role
 	if err != nil {
 		log.Fatal(err)
 	}

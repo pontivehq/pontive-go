@@ -2,7 +2,7 @@
 // says who used (pontive-spec 33, SDK; 53): usage events, sent in batches to
 // the ingest host, and entitlement checks and consumes on the authz host.
 //
-//	b, err := billing.New(billing.Config{}) // PONTIVE_SECRET_KEY: a secret key with the usage_consume role
+//	b, err := billing.New(billing.Config{}) // PONTIVE_SECRET_KEY: a secret key with the decision role
 //	if err != nil {
 //		log.Fatal(err)
 //	}
@@ -43,11 +43,15 @@
 // # Who pays
 //
 // The Customer [TokenOptions].CustomerID names, whatever the token carries.
-// Otherwise the token's organization's (org_id), looked up once with GET
-// /v1/entitlements/customer on the authz host and cached
+// Otherwise the token's organization's (org_id): a check and a consume name
+// the organization as their subject, and billing finds its Customer inside
+// the same call, so they look nothing up (pontive-spec 56 §5.7); a track
+// looks it up once with GET /v1/entitlements/customer on the authz host,
+// since ingest takes a Customer's id only, and caches it
 // ([Config].CustomerTTL). Otherwise [ErrCustomerUnresolved], with nothing
-// sent: a token outside any organization, such as an agent's own, or an
-// organization with no Customer. The SDK never creates Customers.
+// recorded: a token outside any organization, such as an agent's own, which
+// is refused before anything is sent, or an organization with no Customer.
+// The SDK never creates Customers.
 //
 // # Delivery
 //
@@ -87,8 +91,9 @@
 // # The key
 //
 // FromToken sends usage, checks and consumes, and looks up who pays, so its
-// secret key holds the usage_consume role: sys:meter:ingest,
-// sys:billing:check and instance:read (pontive-spec 42). A key with
+// secret key holds the decision role: sys:meter:ingest, sys:billing:check,
+// sys:authz:check and instance:read (pontive-spec 42), the same key that
+// decides a paid call in one request with the decisions package. A key with
 // usage_ingest can [Usage.Track] with an explicit CustomerID and nothing
 // more.
 package billing

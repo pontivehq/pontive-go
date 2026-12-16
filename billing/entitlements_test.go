@@ -32,7 +32,7 @@ func TestConsumeRetriesConsumeBusyAfterRetryAfter(t *testing.T) {
 			t.Fatalf("the retry changed the consume: %d calls", len(calls))
 		}
 		body := decoded(t, calls[:1])
-		if body["transaction_id"] != "txn_1" || body["quantity"] != "12" || body["feature"] != "ai_credits" || body["customer_id"] != "cus_acme" {
+		if body["transaction_id"] != "txn_1" || body["quantity"] != "12" || body["feature"] != "ai_credits" || !paidBy(body, "org_acme") {
 			t.Fatalf("consume: %v", body)
 		}
 	})
@@ -96,7 +96,7 @@ func TestCheckAndConsumeAnswerWarnings(t *testing.T) {
 		}
 
 		checkBody := decoded(t, f.of(routeCheck))
-		if checkBody["quantity"] != "0.5" || checkBody["customer_id"] != "cus_acme" {
+		if checkBody["quantity"] != "0.5" || !paidBy(checkBody, "org_acme") {
 			t.Fatalf("check: %v", checkBody)
 		}
 		consumeBody := decoded(t, f.of(routeConsume))

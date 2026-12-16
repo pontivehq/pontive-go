@@ -105,14 +105,43 @@ func (f *fakeAPI) answer(route string) http.HandlerFunc {
 		}
 	case routeCheck:
 		return func(w http.ResponseWriter, r *http.Request) {
+			if !f.payerKnown(w, r) {
+				return
+			}
 			writeJSON(w, http.StatusOK, map[string]any{"object": "entitlement_check", "allowed": true, "warnings": []any{}})
 		}
 	case routeConsume:
 		return func(w http.ResponseWriter, r *http.Request) {
+			if !f.payerKnown(w, r) {
+				return
+			}
 			writeJSON(w, http.StatusOK, map[string]any{"object": "entitlement_consumption", "allowed": true, "event_id": "usage_1", "warnings": []any{}})
 		}
 	}
 	return func(w http.ResponseWriter, r *http.Request) { apiError(w, http.StatusNotFound, "route_not_found") }
+}
+
+// payerKnown answers a check's or a consume's subject as billing does: an
+// organization with no Customer is 404 customer_not_found.
+func (f *fakeAPI) payerKnown(w http.ResponseWriter, r *http.Request) bool {
+	var body struct {
+		Subject *struct {
+			Type string `json:"type"`
+			ID   string `json:"id"`
+		} `json:"subject"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	if body.Subject == nil {
+		return true
+	}
+	f.mu.Lock()
+	_, ok := f.customers[body.Subject.ID]
+	f.mu.Unlock()
+	if body.Subject.Type != "organization" || !ok {
+		apiError(w, http.StatusNotFound, "customer_not_found")
+		return false
+	}
+	return true
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

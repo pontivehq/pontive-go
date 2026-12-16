@@ -68,19 +68,24 @@ type ConsumeRequest struct {
 // actor_limit_reached the answer's ActorLimitReached method is the actor
 // limit that refused, and otherwise MeteredLimit is the feature's. The
 // answer's Warnings list attribution the API dropped (invalid_actor).
-// Nothing is consumed. It answers ErrCustomerUnresolved, and asks nothing,
-// when no Customer pays.
+// Nothing is consumed. Like Consume, it names the token's organization as
+// its subject, which billing resolves to its Customer in the same call, so
+// nothing is looked up first. It answers ErrCustomerUnresolved when no
+// Customer pays: at once, asking nothing, for a token outside any
+// organization with no CustomerID; after asking, for an organization with
+// no Customer.
 func (t *TokenEntitlements) Check(ctx context.Context, req CheckRequest) (*management.CheckEntitlementResponse, error) {
 	if req.Feature == "" {
 		return nil, fmt.Errorf("%w: Feature is required", ErrInvalidRequest)
 	}
-	customerID, err := t.token.customer(ctx, t.c)
+	customerID, subject, err := t.token.payer()
 	if err != nil {
 		return nil, err
 	}
 	a := t.token.attribution
 	body := &management.CheckEntitlementRequest{
-		CustomerID:         management.Ptr(customerID),
+		CustomerID:         customerID,
+		Subject:            subject,
 		Feature:            management.Ptr(req.Feature),
 		Quantity:           optional(req.Quantity),
 		Actor:              a.Actor.input(),
@@ -95,7 +100,7 @@ func (t *TokenEntitlements) Check(ctx context.Context, req CheckRequest) (*manag
 		return err
 	})
 	if err != nil {
-		return nil, err
+		return nil, t.token.unresolved(err)
 	}
 	return res, nil
 }
@@ -107,8 +112,14 @@ func (t *TokenEntitlements) Check(ctx context.Context, req CheckRequest) (*manag
 // Warnings list attribution the API dropped (invalid_actor) and how the
 // event does not fit its event type. A 429 consume_busy is retried after its
 // Retry-After with the same transaction id, as a 5xx is; one still busy
-// after the retries matches management.ErrConsumeBusy. It answers
-// ErrCustomerUnresolved, and consumes nothing, when no Customer pays.
+// after the retries matches management.ErrConsumeBusy.
+//
+// Without a CustomerID it names the token's organization as its subject
+// (pontive-spec 56 §5.7): billing finds the organization's Customer inside
+// the consume, so a consume is one call, with no lookup before it. It
+// answers ErrCustomerUnresolved, and consumes nothing, when no Customer
+// pays: at once, asking nothing, for a token outside any organization;
+// after asking, for an organization with no Customer.
 func (t *TokenEntitlements) Consume(ctx context.Context, req ConsumeRequest) (*management.ConsumeEntitlementResponse, error) {
 	if req.Feature == "" {
 		return nil, fmt.Errorf("%w: Feature is required", ErrInvalidRequest)
@@ -120,13 +131,14 @@ func (t *TokenEntitlements) Consume(ctx context.Context, req ConsumeRequest) (*m
 	if err != nil {
 		return nil, err
 	}
-	customerID, err := t.token.customer(ctx, t.c)
+	customerID, subject, err := t.token.payer()
 	if err != nil {
 		return nil, err
 	}
 	a := t.token.attribution
 	body := &management.ConsumeEntitlementRequest{
-		CustomerID:         management.Ptr(customerID),
+		CustomerID:         customerID,
+		Subject:            subject,
 		Feature:            management.Ptr(req.Feature),
 		Quantity:           optional(req.Quantity),
 		TransactionID:      management.Ptr(req.TransactionID),
@@ -146,7 +158,7 @@ func (t *TokenEntitlements) Consume(ctx context.Context, req ConsumeRequest) (*m
 		return err
 	})
 	if err != nil {
-		return nil, err
+		return nil, t.token.unresolved(err)
 	}
 	return res, nil
 }
