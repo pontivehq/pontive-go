@@ -261,7 +261,8 @@ func validTransactionID(id string) bool {
 }
 
 // Properties are added to every line's usage event properties. Their
-// provider replaces the call's, for a gateway; model is always the call's.
+// provider replaces the call's, for a gateway; model is always the call's,
+// and call, the transport's marker of one line a call, is dropped.
 func Properties(p map[string]any) Option {
 	return func(b *binding) { b.properties = p }
 }

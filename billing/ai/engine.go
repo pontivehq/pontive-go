@@ -247,6 +247,9 @@ func (b *binding) hold(r *request, transactionID string, input int64, estimated 
 	if _, own := props["provider"]; !own {
 		props["provider"] = r.kind.provider()
 	}
+	// The call marker is the transport's own: a caller's would mark every
+	// line.
+	delete(props, callProperty)
 	props["model"] = r.model
 	line := func(feature string, quantity int64, estimated bool) billing.HoldLine {
 		return billing.HoldLine{Feature: feature, Quantity: strconv.FormatInt(max(1, quantity), 10), EventType: b.eventType, Properties: props, Estimated: estimated}
@@ -295,23 +298,6 @@ func (t *transport) settle(h *billing.Hold, b *binding, r *request, st *held, m 
 	}
 	requestID := requestID(header, m.id)
 	f := b.features
-	var lines []billing.SettleLine
-	add := func(feature string, quantity int64, estimated bool) {
-		if feature == "" || quantity <= 0 {
-			return
-		}
-		props := map[string]any{"model": model}
-		if requestID != "" {
-			props["request_id"] = requestID
-		}
-		if estimated {
-			props["estimated"] = true
-		}
-		if len(lines) == 0 {
-			props[callProperty] = true
-		}
-		lines = append(lines, billing.SettleLine{Feature: feature, Quantity: strconv.FormatInt(quantity, 10), Properties: props})
-	}
 	// A token type without a feature of its own is billed as input.
 	input := tk.input
 	if f.CachedInput == "" {
@@ -320,13 +306,52 @@ func (t *transport) settle(h *billing.Hold, b *binding, r *request, st *held, m 
 	if f.CacheWrite == "" {
 		input += tk.cacheWrite
 	}
-	add(f.Input, input, tk.inputEstimated)
-	add(f.CachedInput, tk.cached, false)
-	add(f.CacheWrite, tk.cacheWrite, false)
-	if r.maxOutput > 0 {
-		add(f.Output, tk.output, tk.outputEstimated)
+	type role struct {
+		feature   string
+		quantity  int64
+		estimated bool
+		tokens    bool // a token type, not the request
+		held      bool // the hold has its line
 	}
-	add(f.Requests, 1, false)
+	// The hold's lines, in its order.
+	var held []role
+	for _, l := range [...]role{
+		{f.Input, input, tk.inputEstimated, true, true},
+		{f.CachedInput, tk.cached, false, true, true},
+		{f.CacheWrite, tk.cacheWrite, false, true, true},
+		{f.Output, tk.output, tk.outputEstimated, true, r.maxOutput > 0},
+		{f.Requests, 1, false, false, true},
+	} {
+		if l.feature != "" && l.held {
+			held = append(held, l)
+		}
+	}
+	var lines []billing.SettleLine
+	tokensHeld, tokensUsed := false, false
+	for _, l := range held {
+		tokensHeld = tokensHeld || l.tokens
+		if l.quantity <= 0 {
+			continue
+		}
+		tokensUsed = tokensUsed || l.tokens
+		props := map[string]any{"model": model}
+		if requestID != "" {
+			props["request_id"] = requestID
+		}
+		if l.estimated {
+			props["estimated"] = true
+		}
+		lines = append(lines, billing.SettleLine{Feature: l.feature, Quantity: strconv.FormatInt(l.quantity, 10), Properties: props})
+	}
+	if tokensHeld && !tokensUsed {
+		// A call that recorded no tokens is no call: released, its request
+		// line included.
+		lines = nil
+	}
+	if len(lines) > 0 {
+		// lines come from held, so it has a first line.
+		markCall(lines, held[0].feature)
+	}
 
 	var err error
 	if len(lines) == 0 {
@@ -337,6 +362,23 @@ func (t *transport) settle(h *billing.Hold, b *binding, r *request, st *held, m 
 	if err != nil {
 		t.logger.Error(warnPrefix+"an LLM call's settle was not sent", "transaction_id", st.txid, "error", err)
 	}
+}
+
+// markCall puts the call marker on one line of the settle: its first, unless
+// it has a line of the hold's first line's feature. Billing gives each
+// settle line the first held line of its feature not yet taken, with that
+// held line's properties under it, so such a line takes the marker the
+// hold's first line carries; marking it alone keeps one marked event a
+// call.
+func markCall(lines []billing.SettleLine, first string) {
+	target := 0
+	for i, l := range lines {
+		if l.Feature == first {
+			target = i
+			break
+		}
+	}
+	lines[target].Properties[callProperty] = true
 }
 
 // requestID is the provider's id of the call: its request-id header, else

@@ -965,6 +965,82 @@ func TestTheCallIsOnTheFirstLineAboveZero(t *testing.T) {
 	})
 }
 
+func TestACallWithNoTokensIsReleasedItsRequestLineIncluded(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t)
+		e.provider.then(routeChat, answerJSON(`{"usage":{"prompt_tokens":0,"completion_tokens":0}}`))
+		res, err := e.post(e.bind(t.Context(), Preset(PresetStarter), Features(FeatureKeys{Requests: "ai_requests"})), t, chatURL, chatBody, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = read(t, res)
+		e.flush(t)
+		if len(e.billing.settles(t)) != 0 || len(e.billing.releases()) != 1 {
+			t.Fatalf("%d settles, %d releases", len(e.billing.settles(t)), len(e.billing.releases()))
+		}
+	})
+}
+
+func TestTheMarkerGoesOnTheLineThatTakesHoldLineOne(t *testing.T) {
+	cases := map[string]struct {
+		features FeatureKeys
+		usage    string
+		settled  []string // the settle's features, in order
+		marked   int      // the settle line marked
+	}{
+		// Billing gives the t line held line 1 and its marker: it alone is marked.
+		"input zero, cached, output of input's feature": {
+			FeatureKeys{Input: "t", CachedInput: "c", Output: "t"},
+			`{"usage":{"prompt_tokens":5,"completion_tokens":4,"prompt_tokens_details":{"cached_tokens":5}}}`,
+			[]string{"c", "t"}, 1,
+		},
+		"input zero, output of input's feature": {
+			FeatureKeys{Input: "t", Output: "t"},
+			`{"usage":{"prompt_tokens":0,"completion_tokens":4}}`,
+			[]string{"t"}, 0,
+		},
+		"input zero, features apart": {
+			FeatureKeys{Input: "t", CachedInput: "c", Output: "o"},
+			`{"usage":{"prompt_tokens":5,"completion_tokens":4,"prompt_tokens_details":{"cached_tokens":5}}}`,
+			[]string{"c", "o"}, 0,
+		},
+		"input above zero": {
+			FeatureKeys{Input: "t", CachedInput: "c", Output: "t"},
+			`{"usage":{"prompt_tokens":8,"completion_tokens":4,"prompt_tokens_details":{"cached_tokens":5}}}`,
+			[]string{"t", "c", "t"}, 0,
+		},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				e := newEnv(t)
+				e.provider.then(routeChat, answerJSON(c.usage))
+				res, err := e.post(e.bind(t.Context(), Features(c.features), Properties(map[string]any{"call": "mine"})), t, chatURL, chatBody, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_ = read(t, res)
+				e.flush(t)
+				hold := e.billing.holds(t)[0]
+				for i, l := range hold["lines"].([]any) {
+					// A caller's own call property is dropped.
+					if call := l.(map[string]any)["properties"].(map[string]any)["call"]; (i == 0) != (call == true) || (i > 0 && call != nil) {
+						t.Fatalf("the hold's marker: %v", hold["lines"])
+					}
+				}
+				settle := e.billing.settles(t)[0]
+				if got := featureOrder(t, settle); !reflect.DeepEqual(got, c.settled) {
+					t.Fatalf("settled: %v", got)
+				}
+				marked := settle["lines"].([]any)[c.marked].(map[string]any)["properties"].(map[string]any)
+				if marked["call"] != true || callLines(t, settle) != 1 {
+					t.Fatalf("marked: %v", settle["lines"])
+				}
+			})
+		})
+	}
+}
+
 func TestAKeyPrefixBillingWouldRefuseIsAnInvalidBinding(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		e := newEnv(t)

@@ -408,8 +408,9 @@ func lines(t testing.TB, body map[string]any) map[string]map[string]any {
 func callLines(t testing.TB, body map[string]any) int {
 	t.Helper()
 	n := 0
-	for _, l := range lines(t, body) {
-		if p, _ := l["properties"].(map[string]any); p["call"] == true {
+	ls, _ := body["lines"].([]any)
+	for _, l := range ls {
+		if p, _ := l.(map[string]any)["properties"].(map[string]any); p["call"] == true {
 			n++
 		}
 	}
