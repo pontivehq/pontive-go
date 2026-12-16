@@ -31,8 +31,13 @@ const (
 	maxRemembered = 256
 	// eventType is every line's usage event type, before any KeyPrefix
 	// (pontive-spec 57 §7.4).
-	eventType  = "llm_call"
-	warnPrefix = "[pontive] "
+	eventType = "llm_call"
+	// callProperty marks the one line of a call that the llm_calls count
+	// meter counts: the hold's first line, always above zero, so an expired
+	// hold records it once, and the settle's first line above zero, since a
+	// line of zero records no event.
+	callProperty = "call"
+	warnPrefix   = "[pontive] "
 )
 
 // The reasons a hold is refused for an amount, after which a count may
@@ -232,7 +237,8 @@ func (t *transport) decide(req *http.Request, r *request, b *binding, st *held, 
 // hold is the hold of a call's worst case, a line for each feature the
 // binding meters, in this order: the input, the cached and cache-write
 // input at a token each, marked estimated, so the settle may name them,
-// the output at its maximum, and the request (pontive-spec 57 §7.4).
+// the output at its maximum, and the request (pontive-spec 57 §7.4). The
+// first line carries the call property.
 func (b *binding) hold(r *request, transactionID string, input int64, estimated bool) billing.HoldRequest {
 	props := make(map[string]any, len(b.properties)+2)
 	for k, v := range b.properties {
@@ -262,14 +268,22 @@ func (b *binding) hold(r *request, transactionID string, input int64, estimated 
 	if f.Requests != "" {
 		lines = append(lines, line(f.Requests, 1, false))
 	}
+	if len(lines) > 0 {
+		first := make(map[string]any, len(props)+1)
+		for k, v := range props {
+			first[k] = v
+		}
+		first[callProperty] = true
+		lines[0].Properties = first
+	}
 	return billing.HoldRequest{Lines: lines, TransactionID: transactionID, TTL: b.ttl, EstimateMargin: b.margin}
 }
 
 // settle settles the call from the usage the response reported, off the
 // response path, once its body ended or was closed (pontive-spec 57 §7.4,
 // steps 4 and 5): one line per held token type above zero, in the hold's
-// order. An answer that reported no usage settles the input as held and the
-// most output, marked estimated.
+// order, the first carrying the call property. An answer that reported no
+// usage settles the input as held and the most output, marked estimated.
 func (t *transport) settle(h *billing.Hold, b *binding, r *request, st *held, m *meter, header http.Header) {
 	tk, reported := m.tokens(st.input, st.estimated)
 	if !reported {
@@ -292,6 +306,9 @@ func (t *transport) settle(h *billing.Hold, b *binding, r *request, st *held, m 
 		}
 		if estimated {
 			props["estimated"] = true
+		}
+		if len(lines) == 0 {
+			props[callProperty] = true
 		}
 		lines = append(lines, billing.SettleLine{Feature: feature, Quantity: strconv.FormatInt(quantity, 10), Properties: props})
 	}

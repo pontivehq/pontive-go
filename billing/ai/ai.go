@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -177,10 +178,21 @@ func Features(f FeatureKeys) Option {
 // the preset's feature keys and the lines' event type are the keys billing
 // rendered: {prefix}_{key}, one trailing underscore of the prefix dropped,
 // or the key alone when the prefix is empty. Keys given with Features are
-// taken as given.
+// taken as given. A prefix is checked as billing checks the template's
+// parameter: empty, or 1 to 16 lowercase letters, digits and underscores
+// starting with a letter.
 func KeyPrefix(prefix string) Option {
-	return func(b *binding) { b.keyPrefix = prefix }
+	return func(b *binding) {
+		if prefix != "" && !keyPrefixPattern.MatchString(prefix) {
+			b.fail("KeyPrefix is empty, or 1 to 16 lowercase letters, digits and underscores starting with a letter")
+			return
+		}
+		b.keyPrefix = prefix
+	}
 }
+
+// keyPrefixPattern is billing's check of a template's key_prefix parameter.
+var keyPrefixPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,15}$`)
 
 // joinKey is a key under a catalog template's key_prefix, as billing
 // renders it.

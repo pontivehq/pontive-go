@@ -55,7 +55,7 @@ func TestAChatCompletionIsHeldThenSettledFromItsUsage(t *testing.T) {
 		hold := holds[0]
 		held := lines(t, hold)
 		in := held["llm_input_tokens"]
-		wantProps := map[string]any{"provider": "openai", "model": "gpt-x", "feature_area": "chat"}
+		wantProps := map[string]any{"provider": "openai", "model": "gpt-x", "feature_area": "chat", "call": true}
 		switch {
 		case !strings.HasPrefix(hold["transaction_id"].(string), "llm_"), hold["estimate_margin"] != "0.5":
 			t.Fatalf("hold: %v", hold)
@@ -69,6 +69,9 @@ func TestAChatCompletionIsHeldThenSettledFromItsUsage(t *testing.T) {
 			t.Fatalf("the hold's order: %v", featureOrder(t, hold))
 		case !reflect.DeepEqual(in["properties"], wantProps):
 			t.Fatalf("properties: %v", in["properties"])
+		}
+		if callLines(t, hold) != 1 {
+			t.Fatalf("the call is on %d hold lines", callLines(t, hold))
 		}
 
 		settles := e.billing.settles(t)
@@ -84,6 +87,9 @@ func TestAChatCompletionIsHeldThenSettledFromItsUsage(t *testing.T) {
 		props := lines(t, settles[0])["llm_output_tokens"]["properties"]
 		if !reflect.DeepEqual(props, map[string]any{"model": "gpt-x-2026-01-01", "request_id": "req_123"}) {
 			t.Fatalf("settle properties: %v", props)
+		}
+		if first := lines(t, settles[0])["llm_input_tokens"]["properties"].(map[string]any); first["call"] != true || callLines(t, settles[0]) != 1 {
+			t.Fatalf("the call is not on the settle's first line alone: %v", lines(t, settles[0]))
 		}
 		if routes := e.billing.with(routeHoldPrefix, "/settle"); routes[0].route != routeHoldPrefix+"hold_1/settle" {
 			t.Fatalf("settled %s", routes[0].route)
@@ -721,6 +727,11 @@ func TestACallWhileBillingIsDownFollowsOnUnavailable(t *testing.T) {
 		if last["transaction_id"] != "txn_late" || len(e.billing.settles(t)) != 2 || quantities(t, e.billing.settles(t)[1])["llm_output_tokens"] != "7" {
 			t.Fatalf("the late write: %v %v", last, e.billing.settles(t))
 		}
+		late := e.billing.settles(t)[1]
+		if callLines(t, last) != 1 || lines(t, last)["llm_input_tokens"]["properties"].(map[string]any)["call"] != true ||
+			callLines(t, late) != 1 || lines(t, late)["llm_input_tokens"]["properties"].(map[string]any)["call"] != true {
+			t.Fatalf("the late write's call: %v %v", lines(t, last), lines(t, late))
+		}
 	})
 }
 
@@ -922,6 +933,56 @@ func TestJoinKeyIsBillings(t *testing.T) {
 			t.Errorf("%q: %q, want %q", c.prefix, got, c.want)
 		}
 	}
+}
+
+func TestTheCallIsOnTheFirstLineAboveZero(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t)
+		// All of the input read from the cache: no uncached input line.
+		e.provider.then(routeChat, answerJSON(`{"usage":{"prompt_tokens":200,"completion_tokens":3,"prompt_tokens_details":{"cached_tokens":200}}}`))
+		e.provider.then(routeChat, answerJSON(`{"usage":{"prompt_tokens":0,"completion_tokens":0}}`))
+		ctx := e.bind(t.Context())
+		for _, body := range []string{chatBody, `{"model":"gpt-x","messages":[{"role":"user","content":"b"}]}`} {
+			res, err := e.post(ctx, t, chatURL, body, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = read(t, res)
+		}
+		e.flush(t)
+		settles := e.billing.settles(t)
+		if len(settles) != 1 {
+			t.Fatalf("%d settles", len(settles))
+		}
+		cached := lines(t, settles[0])["llm_cached_input_tokens"]["properties"].(map[string]any)
+		if featureOrder(t, settles[0])[0] != "llm_cached_input_tokens" || cached["call"] != true || callLines(t, settles[0]) != 1 {
+			t.Fatalf("settled: %v", lines(t, settles[0]))
+		}
+		// A call that recorded no tokens is no call: released, not settled.
+		if n := len(e.billing.releases()); n != 1 {
+			t.Fatalf("%d releases", n)
+		}
+	})
+}
+
+func TestAKeyPrefixBillingWouldRefuseIsAnInvalidBinding(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t)
+		for _, prefix := range []string{"Acme", "1acme", "_acme", "acme-co", "abcdefghijklmnopq"} {
+			_, err := e.post(e.bind(t.Context(), KeyPrefix(prefix)), t, chatURL, chatBody, 0)
+			if !errors.Is(err, ErrInvalidBinding) {
+				t.Fatalf("%q: %v", prefix, err)
+			}
+		}
+		for _, prefix := range []string{"", "a", "acme_", "abcdefghijklmnop", "a1__"} {
+			if b := bindingFrom(e.bind(t.Context(), KeyPrefix(prefix))); b.err != nil {
+				t.Fatalf("%q: %v", prefix, b.err)
+			}
+		}
+		if len(e.billing.routes()) != 0 || len(e.provider.of(routeChat)) != 0 {
+			t.Fatal("an invalid binding sent something")
+		}
+	})
 }
 
 func TestACount405IsNotAskedAgain(t *testing.T) {

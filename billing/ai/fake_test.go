@@ -404,6 +404,18 @@ func lines(t testing.TB, body map[string]any) map[string]map[string]any {
 	return out
 }
 
+// callLines is how many of a body's lines carry the call property.
+func callLines(t testing.TB, body map[string]any) int {
+	t.Helper()
+	n := 0
+	for _, l := range lines(t, body) {
+		if p, _ := l["properties"].(map[string]any); p["call"] == true {
+			n++
+		}
+	}
+	return n
+}
+
 // featureOrder are a body's lines' features, in order.
 func featureOrder(t testing.TB, body map[string]any) []string {
 	t.Helper()
