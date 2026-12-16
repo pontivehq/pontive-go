@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.22.0](https://github.com/pontivehq/pontive-go/compare/v0.21.0...v0.22.0) (2026-12-16)
+
+
+### Features
+
+* **ai:** billing/ai meters OpenAI and Anthropic calls for the verified caller ([322cf0c](https://github.com/pontivehq/pontive-go/commit/322cf0c414271259c8ce9f872fe72ef78346a8ea))
+* **billing:** a hold from a token, settled and released in the background ([5c2ddf1](https://github.com/pontivehq/pontive-go/commit/5c2ddf16db1e2f27919505e4d522676c641590c4))
+
+
+### Bug Fixes
+
+* **ai:** align the metered transport with pontkit's WP19 ([b6ed6aa](https://github.com/pontivehq/pontive-go/commit/b6ed6aa9a2bc5aa27ceaf0e4e21cc858e2d54da0))
+
 ## [0.21.0](https://github.com/pontivehq/pontive-go/compare/v0.20.0...v0.21.0) (2026-12-16)
 
 
