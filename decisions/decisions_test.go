@@ -537,10 +537,11 @@ func TestARefusalByAuthorizationReleasesTheTransactionsHold(t *testing.T) {
 			{"transaction_id": "txn_1", "subject": map[string]any{"type": "organization", "id": "org_acme"}},
 			{"transaction_id": "txn_1", "customer_id": "cus_globex"},
 		}
-		for i, r := range releases {
-			if got := r.decoded(t); !reflect.DeepEqual(got, want[i]) {
-				t.Fatalf("release %d sent %v, want %v", i, got, want[i])
-			}
+		// The two releases run in the background, so they arrive in either
+		// order.
+		got := []map[string]any{releases[0].decoded(t), releases[1].decoded(t)}
+		if !reflect.DeepEqual(got, want) && !reflect.DeepEqual(got, []map[string]any{want[1], want[0]}) {
+			t.Fatalf("releases sent %v, want %v in either order", got, want)
 		}
 		if errs := seen.all(); len(errs) != 0 {
 			t.Fatalf("hold_not_found was reported: %v", errs)
