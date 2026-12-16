@@ -132,6 +132,9 @@ func (m *meter) event(data []byte) {
 				Usage *wireUsage `json:"usage"`
 			} `json:"message"`
 			Usage *wireUsage `json:"usage"`
+			Delta *struct {
+				Type string `json:"type"`
+			} `json:"delta"`
 		}
 		if json.Unmarshal(data, &e) != nil {
 			return
@@ -145,10 +148,12 @@ func (m *meter) event(data []byte) {
 				}
 			}
 		case "content_block_delta":
-			m.deltas++
+			if e.Delta == nil || e.Delta.Type != "signature_delta" {
+				m.deltas++
+			}
 		case "message_delta":
 			if e.Usage != nil {
-				m.take(e.Usage, true)
+				m.take(e.Usage, e.Usage.OutputTokens != nil)
 			}
 		}
 	case kindChat:
@@ -159,7 +164,7 @@ func (m *meter) event(data []byte) {
 			ID      string `json:"id"`
 			Model   string `json:"model"`
 			Choices []struct {
-				Delta map[string]json.RawMessage `json:"delta"`
+				Delta *chatDelta `json:"delta"`
 			} `json:"choices"`
 			Usage *wireUsage `json:"usage"`
 		}
@@ -173,9 +178,8 @@ func (m *meter) event(data []byte) {
 			m.model = c.Model
 		}
 		for _, ch := range c.Choices {
-			if hasContent(ch.Delta) {
+			if d := ch.Delta; d != nil && (d.Content != "" || d.Refusal != "" || len(d.ToolCalls) > 0 || d.ReasoningContent != "") {
 				m.deltas++
-				break
 			}
 		}
 		if c.Usage != nil {
@@ -212,31 +216,30 @@ func (m *meter) event(data []byte) {
 	}
 }
 
-// hasContent reports whether a Chat Completions delta carries content: a
-// value other than the role.
-func hasContent(delta map[string]json.RawMessage) bool {
-	for k, v := range delta {
-		if k == "role" {
-			continue
-		}
-		s := bytes.TrimSpace(v)
-		if len(s) > 0 && !bytes.Equal(s, []byte("null")) && !bytes.Equal(s, []byte(`""`)) && !bytes.Equal(s, []byte("[]")) {
-			return true
-		}
-	}
-	return false
+// chatDelta is a Chat Completions chunk's delta, as far as it carries
+// content: text, a refusal, tool calls or reasoning.
+type chatDelta struct {
+	Content          string            `json:"content"`
+	Refusal          string            `json:"refusal"`
+	ToolCalls        []json.RawMessage `json:"tool_calls"`
+	ReasoningContent string            `json:"reasoning_content"`
 }
 
 // tokens are the call's tokens to settle. reported is false when the
 // provider reported no usage, so nothing is known but what was held.
-// estimate is the input held, for a stream that ended before its usage.
-func (m *meter) tokens(estimate int64) (t tokens, reported bool) {
+// input is the input held, estimated or not, for a stream that ended before
+// its usage.
+func (m *meter) tokens(input int64, estimated bool) (t tokens, reported bool) {
 	switch m.kind {
 	case kindMessages:
 		if m.in == nil && m.out == nil {
 			break
 		}
 		t = tokens{input: val(m.in), cached: val(m.cacheRead), cacheWrite: val(m.cacheCreate), output: val(m.out)}
+		if m.in == nil {
+			// Never reported: the input held.
+			t.input, t.inputEstimated = input, estimated
+		}
 		if !m.final && m.deltas > t.output {
 			// A stream that stopped early reported only message_start's
 			// output; what it received is at least one token a delta.
@@ -265,7 +268,7 @@ func (m *meter) tokens(estimate int64) (t tokens, reported bool) {
 	// A stream that ended before the provider reported any usage: the
 	// input held, and a token for each content delta received
 	// (pontive-spec 57 §7.4, step 5).
-	return tokens{input: estimate, inputEstimated: true, output: m.deltas, outputEstimated: true}, true
+	return tokens{input: input, inputEstimated: estimated, output: m.deltas, outputEstimated: true}, true
 }
 
 func val(p *int64) int64 {

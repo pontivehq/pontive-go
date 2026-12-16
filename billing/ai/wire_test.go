@@ -17,6 +17,7 @@ func TestTheMeteredPaths(t *testing.T) {
 		"/v1/messages":                               kindMessages,
 		"/gateway/anthropic/v1/messages":             kindMessages,
 		"/v1/embeddings":                             kindEmbeddings,
+		"/v1/threads/thread_1/messages":              kindNone,
 		"/v1/messages/count_tokens":                  kindNone,
 		"/v1/responses/input_tokens":                 kindNone,
 		"/v1/responses/resp_1/cancel":                kindNone,
@@ -37,38 +38,52 @@ func TestTheMeteredPaths(t *testing.T) {
 func TestTheEstimate(t *testing.T) {
 	b := &binding{divisor: 3, allowance: 100, defaultMaxOutput: 4096}
 	for name, c := range map[string]struct {
-		kind  kind
-		body  string
-		input int64
-		max   int64
-		count bool
+		kind      kind
+		body      string
+		input     int64
+		estimated bool
+		max       int64
+		count     bool
 	}{
-		"text, rounded up":                    {kindChat, `{"messages":[{"role":"user","content":"abcdefg"}],"max_tokens":5}`, 4, 5, false},
-		"max_completion_tokens first":         {kindChat, `{"messages":[],"max_tokens":5,"max_completion_tokens":9}`, 1, 9, false},
-		"ids and signatures skipped":          {kindMessages, `{"max_tokens":10,"messages":[{"role":"assistant","content":[{"type":"thinking","thinking":"abc","signature":"zzzzzzzzzzzzzzzzzzzz"},{"type":"tool_use","id":"toolu_1","name":"f","input":{"q":"ab"}}]}]}`, 5, 10, true},
-		"parts at the allowance":              {kindResponses, `{"input":[{"role":"user","content":[{"type":"input_image","image_url":"data:image/png;base64,AAAA"},{"type":"input_file","file_id":"file_1"}]}]}`, 202, 4096, true},
-		"a text document by its text":         {kindMessages, `{"max_tokens":1,"messages":[{"role":"user","content":[{"type":"document","source":{"type":"text","media_type":"text/plain","data":"abcdefghi"}}]}]}`, 5, 1, true},
-		"a url image cannot be counted":       {kindMessages, `{"max_tokens":1,"messages":[{"role":"user","content":[{"type":"image","source":{"type":"url","url":"https://x"}}]}]}`, 102, 1, false},
-		"the MCP connector cannot be counted": {kindMessages, `{"max_tokens":1,"mcp_servers":[],"messages":[]}`, 1, 1, false},
-		"the advisor tool can be counted":     {kindMessages, `{"max_tokens":1,"tools":[{"type":"advisor_20260301","name":"advisor"}],"messages":[]}`, 3, 1, true},
-		"embeddings of strings":               {kindEmbeddings, `{"input":["abc","def"]}`, 2, 0, false},
-		"instructions and tools":              {kindResponses, `{"instructions":"abc","tools":[{"type":"function","name":"fn","parameters":{}}],"input":"d"}`, 2, 4096, true},
+		"text, rounded up, the role left out":  {kindChat, `{"model":"m","messages":[{"role":"user","content":"abcdefg"}],"max_tokens":5}`, 3, true, 5, false},
+		"max_completion_tokens first":          {kindChat, `{"model":"m","messages":[],"max_tokens":5,"max_completion_tokens":9}`, 1, false, 9, false},
+		"ids and signatures left out":          {kindMessages, `{"model":"m","max_tokens":10,"messages":[{"role":"assistant","content":[{"type":"thinking","thinking":"abc","signature":"zzzzzzzzzzzzzzzzzzzz"},{"type":"tool_use","id":"toolu_1","name":"f","input":{"q":"ab"}}]}]}`, 2, true, 10, true},
+		"parts at the allowance":               {kindResponses, `{"model":"m","input":[{"role":"user","content":[{"type":"input_image","image_url":"data:image/png;base64,AAAA","detail":"high"},{"type":"input_file","file_id":"file_1"}]}]}`, 200, true, 4096, true},
+		"a text document by its text":          {kindMessages, `{"model":"m","max_tokens":1,"messages":[{"role":"user","content":[{"type":"document","title":"ab","source":{"type":"text","media_type":"text/plain","data":"abcdefg"}}]}]}`, 3, true, 1, true},
+		"a url image cannot be counted":        {kindMessages, `{"model":"m","max_tokens":1,"messages":[{"role":"user","content":[{"type":"image","source":{"type":"url","url":"https://x"}}]}]}`, 100, true, 1, false},
+		"a container upload cannot be counted": {kindMessages, `{"model":"m","max_tokens":1,"messages":[{"role":"user","content":[{"type":"container_upload","file_id":"file_1"}]}]}`, 100, true, 1, false},
+		"the MCP connector cannot be counted":  {kindMessages, `{"model":"m","max_tokens":1,"mcp_servers":[],"messages":[]}`, 1, false, 1, false},
+		"a server tool cannot be counted":      {kindMessages, `{"model":"m","max_tokens":1,"tools":[{"type":"web_search_20260318","name":"web_search"}],"messages":[]}`, 18, true, 1, false},
+		"the advisor tool, whole":              {kindMessages, `{"model":"m","max_tokens":1,"tools":[{"type":"advisor_20260301","name":"advisor"}],"messages":[]}`, 16, true, 1, true},
+		"a client tool, whole":                 {kindMessages, `{"model":"m","max_tokens":1,"tools":[{"name":"get_weather","input_schema":{"type":"object"}}],"messages":[]}`, 19, true, 1, true},
+		"embeddings of strings":                {kindEmbeddings, `{"model":"m","input":["abc","def"]}`, 2, true, 0, false},
+		"embeddings of token ids":              {kindEmbeddings, `{"model":"m","input":[[1,2,3],[4,5,6]]}`, 6, false, 0, false},
+		"embeddings of one list of ids":        {kindEmbeddings, `{"model":"m","input":[1,2,3]}`, 3, false, 0, false},
+		"instructions and tools":               {kindResponses, `{"model":"m","instructions":"abc","tools":[{"type":"function","name":"fn","parameters":{}}],"input":"d"}`, 18, true, 4096, true},
+		"a stored prompt cannot be counted":    {kindResponses, `{"model":"m","prompt":{"id":"pmpt_1"},"input":"abc"}`, 1, true, 4096, false},
 	} {
-		r, ok := parseRequest(c.kind, []byte(c.body), &url.URL{Path: "/v1/x"}, b)
-		if !ok {
-			t.Errorf("%s: not parsed", name)
+		r, why := parseRequest(c.kind, []byte(c.body), &url.URL{Path: "/v1/x"}, b)
+		if why != "" {
+			t.Errorf("%s: %s", name, why)
 			continue
 		}
-		if r.estimate != c.input || r.maxOutput != c.max || r.countable != c.count {
-			t.Errorf("%s: input %d, max %d, countable %v; want %d, %d, %v", name, r.estimate, r.maxOutput, r.countable, c.input, c.max, c.count)
+		if r.estimate != c.input || r.estimated != c.estimated || r.maxOutput != c.max || r.countable != c.count {
+			t.Errorf("%s: input %d estimated %v, max %d, countable %v; want %d %v, %d, %v",
+				name, r.estimate, r.estimated, r.maxOutput, r.countable, c.input, c.estimated, c.max, c.count)
 		}
 	}
 	r, _ := parseRequest(kindChat, []byte(`{"messages":[]}`), &url.URL{Path: "/openai/deployments/gpt-x/chat/completions"}, b)
-	if r.model != "gpt-x" {
-		t.Errorf("an Azure deployment's model: %q", r.model)
+	if r == nil || r.model != "gpt-x" {
+		t.Errorf("an Azure deployment's model: %+v", r)
 	}
-	if _, ok := parseRequest(kindChat, []byte(`[1]`), &url.URL{}, b); ok {
-		t.Error("an array was parsed")
+	for body, want := range map[string]string{
+		`[1]`:                  "the request body is not a JSON object",
+		`{"messages":[]}`:      "the request names no model",
+		`{"model":"","input"}`: "the request body is not a JSON object",
+	} {
+		if _, why := parseRequest(kindMessages, []byte(body), &url.URL{Path: "/v1/messages"}, b); why != want {
+			t.Errorf("%s: %q", body, why)
+		}
 	}
 }
 

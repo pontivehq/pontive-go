@@ -58,14 +58,14 @@ func Example() {
 	_ = handler
 }
 
-// Hold and settle a call under your own transaction id, the same on every
-// retry of it, such as the request's Idempotency-Key.
-func ExampleWithTransactionID() {
+// Hold and settle a request's calls under its own transaction id, the same
+// on every retry of the request, such as its Idempotency-Key: the first call
+// takes it, the next ones {id}.2, {id}.3.
+func ExampleTransactionID() {
 	b, _ := billing.New(billing.Config{})
 	handler := func(w http.ResponseWriter, r *http.Request) {
 		p := resourceserver.PrincipalFrom(r.Context())
-		ctx := ai.Bind(r.Context(), b.Entitlements.FromToken(p))
-		ctx = ai.WithTransactionID(ctx, r.Header.Get("Idempotency-Key"))
+		ctx := ai.Bind(r.Context(), b.Entitlements.FromToken(p), ai.TransactionID(r.Header.Get("Idempotency-Key")))
 		_ = ctx // client.Responses.New(ctx, params)
 	}
 	_ = handler

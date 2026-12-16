@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 )
 
@@ -27,21 +28,27 @@ const (
 	providerAnthropic = "anthropic"
 )
 
+// threadMessages is OpenAI's Assistants path for a thread's messages, which
+// is no LLM call.
+var threadMessages = regexp.MustCompile(`/threads/[^/]+/messages$`)
+
 // kindOf is the request's wire format, by its method and its path's end.
 func kindOf(r *http.Request) kind {
 	if r.Method != http.MethodPost || r.URL == nil {
 		return kindNone
 	}
-	p := strings.TrimSuffix(r.URL.Path, "/")
+	p := strings.TrimRight(r.URL.Path, "/")
 	switch {
+	case threadMessages.MatchString(p):
+		return kindNone
 	case strings.HasSuffix(p, "/chat/completions"):
 		return kindChat
 	case strings.HasSuffix(p, "/responses"):
 		return kindResponses
-	case strings.HasSuffix(p, "/messages"):
-		return kindMessages
 	case strings.HasSuffix(p, "/embeddings"):
 		return kindEmbeddings
+	case strings.HasSuffix(p, "/messages"):
+		return kindMessages
 	}
 	return kindNone
 }
@@ -53,35 +60,26 @@ func (k kind) provider() string {
 	return providerOpenAI
 }
 
-// inputFields are the top-level fields whose content the model reads as
-// input, by wire format.
-var inputFields = map[kind][]string{
-	kindMessages:   {"system", "messages", "tools", "tool_choice", "output_config"},
-	kindChat:       {"messages", "tools", "functions", "response_format"},
-	kindResponses:  {"instructions", "input", "tools", "text"},
-	kindEmbeddings: {"input"},
-}
-
 // countFields are the fields each count endpoint takes: Anthropic's
-// POST /v1/messages/count_tokens and OpenAI's POST
-// /v1/responses/input_tokens. The rest of the call's body is left out.
+// POST …/messages/count_tokens and OpenAI's POST …/responses/input_tokens.
+// The rest of the call's body, such as max_tokens and stream, is left out.
 var countFields = map[kind][]string{
-	kindMessages: {"model", "messages", "system", "tools", "tool_choice", "thinking", "output_config", "cache_control", "speed"},
+	kindMessages: {"model", "messages", "system", "tools", "tool_choice", "thinking", "output_config", "speed", "cache_control"},
 	kindResponses: {
 		"model", "input", "instructions", "tools", "tool_choice", "parallel_tool_calls", "previous_response_id",
 		"conversation", "reasoning", "text", "truncation", "personality", "access_programs",
 	},
 }
 
-// countPaths are each format's count endpoint, beside the call's path.
-var countPaths = map[kind][2]string{
-	kindMessages:  {"/messages", "/messages/count_tokens"},
-	kindResponses: {"/responses", "/responses/input_tokens"},
+// countSegments are each format's count endpoint, under the call's path.
+var countSegments = map[kind]string{
+	kindMessages:  "count_tokens",
+	kindResponses: "input_tokens",
 }
 
-// Anthropic's server tools the count endpoint refuses: every one but the
-// advisor tool, by the type's prefix.
-var serverToolPrefixes = []string{"web_search_", "web_fetch_", "code_execution_", "tool_search_tool_", "mcp_toolset"}
+// countableTool is an Anthropic tool type the count endpoint takes: a
+// client tool, an Anthropic-defined client tool, or the advisor tool.
+var countableTool = regexp.MustCompile(`^(custom$|bash_|text_editor_|computer_|memory_|advisor_)`)
 
 // request is an LLM call as the transport read it.
 type request struct {
@@ -89,29 +87,27 @@ type request struct {
 	model     string
 	stream    bool
 	maxOutput int64 // 0 for embeddings
-	estimate  int64 // the input's estimated tokens
+	estimate  int64 // the input's tokens, at least 1
+	estimated bool  // estimate is an estimate; embeddings of token ids are exact
 	countable bool  // the count endpoint can count it
 	body      []byte
 	fields    map[string]json.RawMessage
 }
 
-// parseRequest reads a call's body. ok is false for a body that is not the
-// format's: not a JSON object, or, for /messages, without messages, such as
-// another API's message on a thread.
-func parseRequest(k kind, body []byte, u *url.URL, b *binding) (*request, bool) {
+// parseRequest reads a call's body. why says why it cannot be metered: not
+// a JSON object, or no model.
+func parseRequest(k kind, body []byte, u *url.URL, b *binding) (r *request, why string) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(body, &fields); err != nil || fields == nil {
-		return nil, false
+		return nil, "the request body is not a JSON object"
 	}
-	if k == kindMessages {
-		if _, ok := fields["messages"]; !ok {
-			return nil, false
-		}
-	}
-	r := &request{kind: k, body: body, fields: fields}
+	r = &request{kind: k, body: body, fields: fields}
 	_ = json.Unmarshal(fields["model"], &r.model)
-	if r.model == "" {
+	if r.model == "" && k != kindMessages {
 		r.model = deployment(u)
+	}
+	if r.model == "" {
+		return nil, "the request names no model"
 	}
 	_ = json.Unmarshal(fields["stream"], &r.stream)
 
@@ -133,23 +129,15 @@ func parseRequest(k kind, body []byte, u *url.URL, b *binding) (*request, bool) 
 		r.maxOutput *= n
 	}
 
-	e := estimator{embeddings: k == kindEmbeddings}
-	for _, f := range inputFields[k] {
-		if raw, ok := fields[f]; ok {
-			var v any
-			if json.Unmarshal(raw, &v) == nil {
-				e.walk(v)
-			}
-		}
-	}
-	r.estimate = max(1, int64(math.Ceil(float64(e.bytes)/b.divisor))+e.parts*b.allowance+e.tokens)
-	_, counted := countPaths[k]
-	r.countable = counted && !e.uncountable && countableTools(k, fields)
+	t := estimateInput(k, fields)
+	r.estimate = max(1, t.exact+int64(math.Ceil(float64(t.bytes)/b.divisor))+t.parts*b.allowance)
+	r.estimated = t.bytes > 0 || t.parts > 0
+	r.countable = countable(k, fields)
 
 	if k == kindChat && r.stream {
 		r.body = includeUsage(body, fields)
 	}
-	return r, true
+	return r, ""
 }
 
 // deployment is an Azure OpenAI path's deployment, the model of a body that
@@ -160,7 +148,7 @@ func deployment(u *url.URL) string {
 	}
 	parts := strings.Split(u.Path, "/")
 	for i, p := range parts {
-		if p == "deployments" && i+1 < len(parts) {
+		if p == "deployments" && i+2 < len(parts) {
 			return parts[i+1]
 		}
 	}
@@ -176,28 +164,74 @@ func intField(fields map[string]json.RawMessage, name string) int64 {
 	return int64(n)
 }
 
-// countableTools reports whether the count endpoint takes the request's
-// tools: Anthropic's refuses its server tools, other than the advisor
-// tool, and the MCP connector.
-func countableTools(k kind, fields map[string]json.RawMessage) bool {
-	if k != kindMessages {
-		return true
-	}
-	if _, ok := fields["mcp_servers"]; ok {
-		return false
-	}
-	var tools []struct {
-		Type string `json:"type"`
-	}
-	_ = json.Unmarshal(fields["tools"], &tools)
-	for _, t := range tools {
-		for _, p := range serverToolPrefixes {
-			if strings.HasPrefix(t.Type, p) {
+// present reports whether a field is set to something other than null.
+func present(raw json.RawMessage) bool {
+	s := bytes.TrimSpace(raw)
+	return len(s) > 0 && !bytes.Equal(s, []byte("null"))
+}
+
+// countable reports whether the format's count endpoint takes the request.
+// Anthropic's refuses server tools other than the advisor tool, the MCP
+// connector, container uploads, and image or document blocks with a url or
+// file source; such a request is not stripped and counted in part, since
+// what remains may not be a valid request. OpenAI's takes no stored prompt.
+// Chat Completions and Embeddings have no count endpoint.
+func countable(k kind, fields map[string]json.RawMessage) bool {
+	switch k {
+	case kindResponses:
+		return !present(fields["prompt"])
+	case kindMessages:
+		if present(fields["mcp_servers"]) {
+			return false
+		}
+		var tools []map[string]any
+		_ = json.Unmarshal(fields["tools"], &tools)
+		for _, tool := range tools {
+			if t, ok := tool["type"]; ok && t != nil {
+				s, isString := t.(string)
+				if !isString || !countableTool.MatchString(s) {
+					return false
+				}
+			}
+		}
+		for _, f := range [...]string{"messages", "system"} {
+			var v any
+			if json.Unmarshal(fields[f], &v) == nil && uncountableSource(v) {
 				return false
 			}
 		}
+		return true
 	}
-	return true
+	return false
+}
+
+// uncountableSource reports whether content holds a container upload, or
+// an image or a document with a url or file source.
+func uncountableSource(v any) bool {
+	switch x := v.(type) {
+	case []any:
+		for _, y := range x {
+			if uncountableSource(y) {
+				return true
+			}
+		}
+	case map[string]any:
+		t, _ := x["type"].(string)
+		if t == "container_upload" {
+			return true
+		}
+		if src, ok := x["source"].(map[string]any); ok && (t == "image" || t == "document") {
+			if st, _ := src["type"].(string); st == "url" || st == "file" {
+				return true
+			}
+		}
+		for _, y := range x {
+			if uncountableSource(y) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // includeUsage sets stream_options.include_usage on a streamed Chat
@@ -249,72 +283,138 @@ func (r *request) countBody() []byte {
 	return b
 }
 
-// estimator estimates a request's input tokens (pontive-spec 57 §7.4): the
-// UTF-8 bytes of its text, the parts that are not text, and an embeddings
-// request's token ids.
-type estimator struct {
-	embeddings  bool
-	bytes       int64
-	parts       int64
-	tokens      int64
-	uncountable bool
+// tally is a request's input as the estimate counts it (pontive-spec 57
+// §7.4, OD-11): the UTF-8 bytes of its text, the parts priced by size, and
+// the tokens given as token ids, which need no estimate.
+type tally struct {
+	bytes, parts, exact int64
 }
 
-// skipped are keys whose values the model does not read as text: ids,
-// signatures, encrypted reasoning and markers.
-var skipped = map[string]bool{
-	"type": true, "id": true, "tool_use_id": true, "call_id": true, "signature": true,
-	"encrypted_content": true, "cache_control": true, "media_type": true,
+// media are the parts priced by size, not by bytes of text: each takes the
+// allowance.
+var media = map[string]bool{
+	"image": true, "image_url": true, "input_image": true, "document": true, "file": true, "input_file": true,
+	"input_audio": true, "audio": true, "container_upload": true,
 }
 
-func (e *estimator) walk(v any) {
+// notText are keys that carry ids, enums or signatures, not text the model
+// reads.
+var notText = map[string]bool{
+	"type": true, "role": true, "id": true, "tool_use_id": true, "call_id": true, "cache_control": true,
+	"signature": true, "media_type": true, "detail": true, "status": true, "prompt_cache_breakpoint": true,
+}
+
+// estimateInput tallies the fields of the request the model reads as input.
+func estimateInput(k kind, fields map[string]json.RawMessage) tally {
+	var t tally
+	walkField := func(name string) {
+		var v any
+		if json.Unmarshal(fields[name], &v) == nil {
+			t.walk(v)
+		}
+	}
+	switch k {
+	case kindMessages:
+		walkField("system")
+		walkField("messages")
+		t.definition(fields["tools"])
+	case kindChat:
+		walkField("messages")
+		if present(fields["tools"]) {
+			t.definition(fields["tools"])
+		} else {
+			t.definition(fields["functions"])
+		}
+		t.definition(fields["response_format"])
+	case kindResponses:
+		walkField("instructions")
+		walkField("input")
+		t.definition(fields["tools"])
+		var text struct {
+			Format json.RawMessage `json:"format"`
+		}
+		_ = json.Unmarshal(fields["text"], &text)
+		t.definition(text.Format)
+	case kindEmbeddings:
+		// Strings, or token ids: a list of numbers, or a list of such lists.
+		var input any
+		_ = json.Unmarshal(fields["input"], &input)
+		items := []any{input}
+		if list, ok := input.([]any); ok && len(list) > 0 {
+			if _, number := list[0].(float64); !number {
+				items = list
+			}
+		}
+		for _, item := range items {
+			if ids, ok := tokenIDs(item); ok {
+				t.exact += ids
+			} else {
+				t.walk(item)
+			}
+		}
+	}
+	return t
+}
+
+// tokenIDs is the length of a list of numbers.
+func tokenIDs(v any) (int64, bool) {
+	list, ok := v.([]any)
+	if !ok {
+		return 0, false
+	}
+	for _, x := range list {
+		if _, number := x.(float64); !number {
+			return 0, false
+		}
+	}
+	return int64(len(list)), true
+}
+
+// walk tallies text in any shape of content: strings by their bytes, media
+// parts at the allowance.
+func (t *tally) walk(v any) {
 	switch x := v.(type) {
 	case string:
-		e.bytes += int64(len(x))
-	case float64:
-		if e.embeddings {
-			e.tokens++ // an embeddings input of token ids
-		}
+		t.bytes += int64(len(x))
 	case []any:
 		for _, y := range x {
-			e.walk(y)
+			t.walk(y)
 		}
 	case map[string]any:
-		if e.part(x) {
+		if typ, _ := x["type"].(string); media[typ] {
+			// A plain-text or content document is text the model reads; any
+			// other is priced by its size.
+			src, _ := x["source"].(map[string]any)
+			st, _ := src["type"].(string)
+			if typ == "document" && (st == "text" || st == "content") {
+				if data, ok := src["data"]; ok && data != nil {
+					t.walk(data)
+				} else {
+					t.walk(src["content"])
+				}
+				t.walk(x["title"])
+				t.walk(x["context"])
+				return
+			}
+			t.parts++
 			return
 		}
 		for k, y := range x {
-			if !skipped[k] {
-				e.walk(y)
+			if !notText[k] {
+				t.walk(y)
 			}
 		}
 	}
 }
 
-// part counts an image, audio, file or document part at the allowance, and
-// a document of text by its text; false for any other object. An Anthropic
-// part with a url or file source cannot be counted.
-func (e *estimator) part(m map[string]any) bool {
-	t, _ := m["type"].(string)
-	src, _ := m["source"].(map[string]any)
-	srcType, _ := src["type"].(string)
-	switch t {
-	case "image", "image_url", "input_image", "input_audio", "audio", "file", "input_file":
-	case "document":
-		switch srcType {
-		case "text":
-			e.walk(src["data"])
-			return true
-		case "content":
-			e.walk(src["content"])
-			return true
-		}
-	default:
-		return false
+// definition tallies a definition the model reads whole, keys included:
+// tools and output schemas.
+func (t *tally) definition(raw json.RawMessage) {
+	if !present(raw) {
+		return
 	}
-	if srcType == "url" || srcType == "file" {
-		e.uncountable = true
+	var compact bytes.Buffer
+	if json.Compact(&compact, raw) == nil {
+		t.bytes += int64(compact.Len())
 	}
-	e.parts++
-	return true
 }

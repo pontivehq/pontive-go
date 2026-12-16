@@ -31,10 +31,16 @@ const (
 	DefaultPartAllowance = 1600
 )
 
-// PresetStarter is the ai_credits_starter catalog template's feature keys
-// (pontive-spec 57 §7.1): llm_input_tokens, llm_cached_input_tokens,
-// llm_cache_write_tokens and llm_output_tokens, on the event type llm_call.
+// PresetStarter is the ai_credits_starter catalog template's token
+// features (pontive-spec 57 §7.1): llm_input_tokens,
+// llm_cached_input_tokens, llm_cache_write_tokens and llm_output_tokens.
+// Its ai_requests is left out, since a plan without that feature would
+// refuse every call not_entitled; add it with Features after the preset.
 const PresetStarter = "ai_credits_starter"
+
+// maxTransactionID is the longest transaction id a call takes, so that
+// {id}:{n} fits billing's 128 characters.
+const maxTransactionID = 120
 
 var presets = map[string]FeatureKeys{
 	PresetStarter: {
@@ -42,19 +48,29 @@ var presets = map[string]FeatureKeys{
 		CachedInput: "llm_cached_input_tokens",
 		CacheWrite:  "llm_cache_write_tokens",
 		Output:      "llm_output_tokens",
-		EventType:   "llm_call",
 	},
 }
 
-var (
-	// ErrUnbound is a call to a metered path whose context has no binding,
-	// on a Strict transport. Nothing was sent.
-	ErrUnbound = errors.New("ai: an LLM call without a binding; bind it with ai.Bind")
-	// ErrInvalidBinding is wrapped by the error of a call whose binding is
-	// invalid: no entitlements, an unknown preset, or an option out of
-	// range. Nothing was sent.
-	ErrInvalidBinding = errors.New("ai: invalid binding")
-)
+// ErrInvalidBinding is wrapped by the error of a call whose binding is
+// invalid: no entitlements, an unknown preset, no feature, or an option
+// out of range. Nothing was sent.
+var ErrInvalidBinding = errors.New("ai: invalid binding")
+
+// UnmeteredError is a call on a metered path the transport could not
+// meter, refused on a [Strict] transport: its context has no binding, its
+// body is not a JSON object, or it names no model. Nothing was sent.
+// Without Strict such a call is sent unmetered, with a warning the first
+// time.
+type UnmeteredError struct {
+	// Why is why the call could not be metered.
+	Why string
+	// URL is the call's, without its query.
+	URL string
+}
+
+func (e *UnmeteredError) Error() string {
+	return fmt.Sprintf("ai: strict: the LLM call to %s was not sent: %s", e.URL, e.Why)
+}
 
 // RefusedError is a call billing refused before the provider was called
 // (pontive-spec 57 §8): its hold was refused for not_entitled,
@@ -97,10 +113,11 @@ func refused(h *billing.Hold) *RefusedError {
 	return &RefusedError{Reason: h.Reason, Feature: h.Feature, Limit: h.Limit, Warnings: h.Warnings, Hold: h}
 }
 
-// FeatureKeys are the metered features a call's tokens are held and
-// settled on, by token type. Input and Output are required; a call's
-// cached and cache-write input tokens are settled on Input when their own
-// key is empty.
+// FeatureKeys are the metered features a call is held and settled on, by
+// token type, each line on the usage event type llm_call. A type with no
+// key is not a line: cached and cache-write input fold into Input, and
+// output or requests not named are not metered. At least one of Input,
+// Output and Requests is needed.
 type FeatureKeys struct {
 	// Input is the feature of uncached input tokens.
 	Input string
@@ -111,9 +128,9 @@ type FeatureKeys struct {
 	CachedInput string
 	// CacheWrite is the feature of input tokens written to it.
 	CacheWrite string
-	// EventType is the lines' usage event type; empty when each feature's
-	// meter has one.
-	EventType string
+	// Requests is a feature on a count meter, one per call: ai_requests in
+	// the starter template, which Free allows 50 a month.
+	Requests string
 }
 
 // CountMode says when the provider's count endpoint is called before a
@@ -136,26 +153,74 @@ const (
 // Option configures a binding.
 type Option func(*binding)
 
-// Preset takes the feature keys of a catalog template: PresetStarter, the
-// default.
+// Preset takes the feature keys of a catalog template, PresetStarter. A
+// binding with neither Preset nor Features takes PresetStarter's.
 func Preset(key string) Option {
 	return func(b *binding) {
-		f, ok := presets[key]
-		if !ok {
+		if _, ok := presets[key]; !ok {
 			b.fail("unknown preset %q", key)
 			return
 		}
-		b.features = f
+		b.preset = key
 	}
 }
 
-// Features takes your own feature keys.
+// Features takes your own feature keys; with Preset, merged over the
+// preset's, so a key left empty keeps the preset's.
 func Features(f FeatureKeys) Option {
-	return func(b *binding) { b.features = f }
+	return func(b *binding) { b.own = f }
 }
 
-// Properties are added to every line's usage event properties, beside
-// provider and model.
+// resolve is the binding's feature keys, from its Preset and Features.
+func (b *binding) resolve() {
+	if b.preset == "" && b.own == (FeatureKeys{}) {
+		b.preset = PresetStarter
+	}
+	b.features = presets[b.preset]
+	for _, k := range [...]struct {
+		to *string
+		v  string
+	}{
+		{&b.features.Input, b.own.Input}, {&b.features.Output, b.own.Output}, {&b.features.CachedInput, b.own.CachedInput},
+		{&b.features.CacheWrite, b.own.CacheWrite}, {&b.features.Requests, b.own.Requests},
+	} {
+		if k.v != "" {
+			*k.to = k.v
+		}
+	}
+}
+
+// TransactionID is the binding's first call's transaction id, which its
+// hold is keyed on and its usage events are named after, {id}:{n}; a
+// binding that makes more calls numbers the rest {id}.2, {id}.3 and so on.
+// The SDK's retry of a call keeps the call's id. At most 120 printable
+// ASCII characters. Default: one made up per call.
+func TransactionID(id string) Option {
+	return func(b *binding) {
+		if !validTransactionID(id) {
+			b.fail("TransactionID is 1 to %d printable ASCII characters", maxTransactionID)
+			return
+		}
+		b.transactionID = id
+	}
+}
+
+// validTransactionID reports whether id is 1 to 120 printable ASCII
+// characters.
+func validTransactionID(id string) bool {
+	if len(id) == 0 || len(id) > maxTransactionID {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		if id[i] < 0x21 || id[i] > 0x7e {
+			return false
+		}
+	}
+	return true
+}
+
+// Properties are added to every line's usage event properties. Their
+// provider replaces the call's, for a gateway; model is always the call's.
 func Properties(p map[string]any) Option {
 	return func(b *binding) { b.properties = p }
 }
@@ -220,6 +285,8 @@ func Estimate(divisor float64, allowance int64) Option {
 // binding is what Bind put on a context.
 type binding struct {
 	ents             *billing.TokenEntitlements
+	preset           string
+	own              FeatureKeys
 	features         FeatureKeys
 	properties       map[string]any
 	ttl              time.Duration
@@ -228,6 +295,7 @@ type binding struct {
 	margin           string
 	divisor          float64
 	allowance        int64
+	transactionID    string
 	err              error
 	calls            calls
 }
@@ -250,7 +318,6 @@ type bindingKey struct{}
 func Bind(ctx context.Context, ents *billing.TokenEntitlements, opts ...Option) context.Context {
 	b := &binding{
 		ents:             ents,
-		features:         presets[PresetStarter],
 		defaultMaxOutput: DefaultMaxOutputTokens,
 		count:            CountNearLimit,
 		margin:           strconv.FormatFloat(DefaultCountMargin, 'f', -1, 64),
@@ -260,11 +327,12 @@ func Bind(ctx context.Context, ents *billing.TokenEntitlements, opts ...Option) 
 	for _, o := range opts {
 		o(b)
 	}
+	b.resolve()
 	switch {
 	case ents == nil:
 		b.fail("Bind needs the entitlements of a verified principal")
-	case b.features.Input == "" || b.features.Output == "":
-		b.fail("the feature keys need an Input and an Output")
+	case b.features.Input == "" && b.features.Output == "" && b.features.Requests == "":
+		b.fail("the feature keys need an Input, an Output or Requests")
 	case b.ttl != 0 && (b.ttl < 30*time.Second || b.ttl > time.Hour || b.ttl%time.Second != 0):
 		b.fail("HoldTTL is 30s to 1h, in whole seconds")
 	}
@@ -276,32 +344,20 @@ func bindingFrom(ctx context.Context) *binding {
 	return b
 }
 
-type transactionKey struct{}
-
-// WithTransactionID returns a context whose next LLM call is held and
-// settled under id, the same on every retry of it, rather than an id made
-// up per call. Give each call its own: a second call under the same id
-// answers the first's hold.
-func WithTransactionID(ctx context.Context, id string) context.Context {
-	return context.WithValue(ctx, transactionKey{}, id)
-}
-
-func transactionIDFrom(ctx context.Context) string {
-	id, _ := ctx.Value(transactionKey{}).(string)
-	return id
-}
-
 // TransportOption configures a [Transport].
 type TransportOption func(*transport)
 
-// Strict refuses a call to a metered path that has no binding with
-// ErrUnbound, rather than sending it unmetered with a one-time warning.
+// Strict refuses, with an *UnmeteredError, a call on a metered path the
+// transport cannot meter, rather than send it unmetered with a warning the
+// first time: one whose context has no binding, whose body is not a JSON
+// object, or that names no model.
 func Strict() TransportOption {
 	return func(t *transport) { t.strict = true }
 }
 
-// Logger receives the transport's warnings: an unbound call, and a settle
-// or release that could not be queued. slog.Default() otherwise.
+// Logger receives the transport's warnings: a call sent unmetered, a
+// replayed transaction not paid again, and a settle or release that could
+// not be queued. slog.Default() otherwise.
 func Logger(l *slog.Logger) TransportOption {
 	return func(t *transport) { t.logger = l }
 }
@@ -309,8 +365,8 @@ func Logger(l *slog.Logger) TransportOption {
 // Transport returns an http.RoundTripper that meters the LLM calls sent
 // through base, http.DefaultTransport when nil: a POST to a path ending in
 // /chat/completions, /responses, /messages or /embeddings, under any base
-// URL. Every other request is sent through unchanged. Give it to the
-// provider SDK's HTTP client:
+// URL, other than OpenAI's /threads/{id}/messages. Every other request is
+// sent through unchanged. Give it to the provider SDK's HTTP client:
 //
 //	hc := &http.Client{Transport: ai.Transport(nil)}
 //	client := openai.NewClient(option.WithHTTPClient(hc))

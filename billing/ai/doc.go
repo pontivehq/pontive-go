@@ -8,11 +8,14 @@
 //
 //  1. reads the request: the model, the most output it may make, whether
 //     it streams, and its input, estimated at the UTF-8 bytes of its text
-//     divided by 3, plus an allowance per image, audio or file part;
+//     divided by 3, plus 1,600 tokens per image, audio, file or document
+//     part;
 //  2. holds the worst case for the Customer, attributed as the token
-//     attributes it: input at the estimate, marked estimated, output at its
-//     maximum. This hold is the only call the transport waits for before
-//     the provider is called;
+//     attributes it, a line for each feature the binding meters, all on the
+//     usage event type llm_call: the input at the estimate, marked
+//     estimated, the cached and cache-write input at a token each, so the
+//     settle may name them, and the output at its maximum. This hold is the
+//     only call the transport waits for before the provider is called;
 //  3. when the hold is refused for an amount, or allowed near a limit, asks
 //     the provider's free count endpoint for the exact input and holds
 //     again: Anthropic's POST /v1/messages/count_tokens, OpenAI's POST
@@ -48,10 +51,14 @@
 // b.Entitlements.FromToken(nil, billing.TokenOptions{CustomerID: "cus_…"}),
 // unattributed.
 //
-// The SDKs retry a failed attempt. The transport tells a retry from a new
-// call by the SDK's X-Stainless-Retry-Count header and the request's
-// method, URL and body: a retry is held under the same transaction id, and
-// a refusal is answered again without asking billing. The SDKs retry any
-// error a transport returns, so a refusal reaches the caller after their
-// retry waits, about a second and a half at their default of two retries.
+// The SDKs retry a failed attempt. The transport knows a retry by the
+// request's method, URL and body: it keeps the call's transaction id once
+// the failed attempt's release has landed, and takes {id}-r{n} while it is
+// still on its way, so a retry never meets the hold being released. A
+// refusal is answered again on the SDK's retries, told by their
+// X-Stainless-Retry-Count header, without asking billing. The SDKs retry
+// any error a transport returns and keep it as the cause of theirs, so
+// errors.As finds a *RefusedError through it; it reaches the caller after
+// their retry waits, about a second and a half at their default of two
+// retries.
 package ai

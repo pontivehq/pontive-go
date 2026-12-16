@@ -404,6 +404,17 @@ func lines(t testing.TB, body map[string]any) map[string]map[string]any {
 	return out
 }
 
+// featureOrder are a body's lines' features, in order.
+func featureOrder(t testing.TB, body map[string]any) []string {
+	t.Helper()
+	var out []string
+	ls, _ := body["lines"].([]any)
+	for _, l := range ls {
+		out = append(out, l.(map[string]any)["feature"].(string))
+	}
+	return out
+}
+
 // quantities are a body's lines' quantities, by feature.
 func quantities(t testing.TB, body map[string]any) map[string]string {
 	t.Helper()

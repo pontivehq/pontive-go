@@ -3,11 +3,13 @@ package ai
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"io"
 	"log/slog"
 	"net/http"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -24,11 +26,10 @@ const (
 	messagesURL   = "https://api.anthropic.test/v1/messages"
 )
 
-// chatBody is 30 bytes of text, its role's and its content's: an estimate
-// of 10 tokens.
-const chatBody = `{"model":"gpt-x","max_completion_tokens":800,"messages":[{"role":"user","content":"abcdefghijabcdefghijabcdef"}]}`
+// chatBody is 30 bytes of text: an estimate of 10 tokens.
+const chatBody = `{"model":"gpt-x","max_completion_tokens":800,"messages":[{"role":"user","content":"abcdefghijabcdefghijabcdefghij"}]}`
 
-// messagesBody is an Anthropic call of 34 bytes of text: an estimate of 12
+// messagesBody is an Anthropic call of 30 bytes of text: an estimate of 10
 // tokens.
 const messagesBody = `{"model":"claude-x","max_tokens":64,"messages":[{"role":"user","content":"abcdefghijabcdefghijabcdefghij"}]}`
 
@@ -62,6 +63,10 @@ func TestAChatCompletionIsHeldThenSettledFromItsUsage(t *testing.T) {
 			t.Fatalf("held: %v", quantities(t, hold))
 		case in["estimated"] != true, held["llm_output_tokens"]["estimated"] != nil, in["event_type"] != "llm_call":
 			t.Fatalf("input line: %v", in)
+		case held["llm_cached_input_tokens"]["estimated"] != true, held["llm_cache_write_tokens"]["estimated"] != true:
+			t.Fatalf("cache lines: %v", held)
+		case !reflect.DeepEqual(featureOrder(t, hold), []string{"llm_input_tokens", "llm_cached_input_tokens", "llm_cache_write_tokens", "llm_output_tokens"}):
+			t.Fatalf("the hold's order: %v", featureOrder(t, hold))
 		case !reflect.DeepEqual(in["properties"], wantProps):
 			t.Fatalf("properties: %v", in["properties"])
 		}
@@ -72,6 +77,9 @@ func TestAChatCompletionIsHeldThenSettledFromItsUsage(t *testing.T) {
 		}
 		if got := quantities(t, settles[0]); !reflect.DeepEqual(got, map[string]string{"llm_input_tokens": "800", "llm_cached_input_tokens": "200", "llm_output_tokens": "50"}) {
 			t.Fatalf("settled: %v", got)
+		}
+		if got := featureOrder(t, settles[0]); !reflect.DeepEqual(got, []string{"llm_input_tokens", "llm_cached_input_tokens", "llm_output_tokens"}) {
+			t.Fatalf("the settle's order: %v", got)
 		}
 		props := lines(t, settles[0])["llm_output_tokens"]["properties"]
 		if !reflect.DeepEqual(props, map[string]any{"model": "gpt-x-2026-01-01", "request_id": "req_123"}) {
@@ -132,7 +140,7 @@ func TestAStreamClosedBeforeItsUsageSettlesTheEstimateAndItsDeltas(t *testing.T)
 			`data: {"id":"c1","model":"gpt-x","choices":[{"index":0,"delta":{"content":"b"}}]}`,
 			`data: {"id":"c1","model":"gpt-x","choices":[{"index":0,"delta":{"content":"c"}}]}`,
 		))
-		body := `{"model":"gpt-x","stream":true,"stream_options":{"include_obfuscation":false},"max_tokens":100,"messages":[{"role":"user","content":"abcdefghijabcdefghijabcdef"}]}`
+		body := `{"model":"gpt-x","stream":true,"stream_options":{"include_obfuscation":false},"max_tokens":100,"messages":[{"role":"user","content":"abcdefghijabcdefghijabcdefghij"}]}`
 		res, err := e.post(e.bind(t.Context()), t, chatURL, body, 0)
 		if err != nil {
 			t.Fatal(err)
@@ -178,8 +186,8 @@ func TestAnAnthropicStreamSettlesEachTokenType(t *testing.T) {
 		_ = read(t, res)
 		e.flush(t)
 		hold := e.billing.holds(t)[0]
-		// "be brief", "hello" and "user": 17 bytes, 6 tokens, and an image.
-		if held := quantities(t, hold); held["llm_input_tokens"] != "1606" || held["llm_output_tokens"] != "1024" {
+		// "be brief" and "hello": 13 bytes, 5 tokens, and an image.
+		if held := quantities(t, hold); held["llm_input_tokens"] != "1605" || held["llm_output_tokens"] != "1024" {
 			t.Fatalf("held: %v", held)
 		}
 		if p := lines(t, hold)["llm_input_tokens"]["properties"].(map[string]any); p["provider"] != "anthropic" || p["model"] != "claude-x" {
@@ -277,8 +285,10 @@ func TestAnEmbeddingsCallHoldsAndSettlesItsInputOnly(t *testing.T) {
 		}
 		_ = read(t, res)
 		e.flush(t)
-		if held := quantities(t, e.billing.holds(t)[0]); !reflect.DeepEqual(held, map[string]string{"llm_input_tokens": "6"}) {
-			t.Fatalf("held: %v", held)
+		hold := e.billing.holds(t)[0]
+		want := map[string]string{"llm_input_tokens": "6", "llm_cached_input_tokens": "1", "llm_cache_write_tokens": "1"}
+		if held := quantities(t, hold); !reflect.DeepEqual(held, want) || lines(t, hold)["llm_input_tokens"]["estimated"] != nil {
+			t.Fatalf("token ids are exact, and no output is held: %v", lines(t, hold))
 		}
 		if got := quantities(t, e.billing.settles(t)[0]); !reflect.DeepEqual(got, map[string]string{"llm_input_tokens": "6"}) {
 			t.Fatalf("settled: %v", got)
@@ -303,10 +313,15 @@ func TestAnAnswerWithoutUsageSettlesWhatWasHeld(t *testing.T) {
 		}
 		_ = res.Body.Close()
 		e.flush(t)
-		held := map[string]string{"llm_input_tokens": "10", "llm_output_tokens": "800", "llm_cached_input_tokens": "1", "llm_cache_write_tokens": "1"}
+		held := map[string]string{"llm_input_tokens": "10", "llm_output_tokens": "800"}
 		settles := e.billing.settles(t)
 		if len(settles) != 2 || !reflect.DeepEqual(quantities(t, settles[0]), held) || !reflect.DeepEqual(quantities(t, settles[1]), held) {
 			t.Fatalf("settled: %v", settles)
+		}
+		for f, l := range lines(t, settles[0]) {
+			if l["properties"].(map[string]any)["estimated"] != true {
+				t.Fatalf("%s is not marked estimated", f)
+			}
 		}
 	})
 }
@@ -366,7 +381,7 @@ func TestARefusalTheCountCannotHelpIsTheCallers(t *testing.T) {
 		},
 		"a count at the estimate": {
 			body:   messagesBody,
-			reply:  answerCount(12),
+			reply:  answerCount(10),
 			counts: 1,
 		},
 		"a count that fails": {
@@ -396,6 +411,47 @@ func TestARefusalTheCountCannotHelpIsTheCallers(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+func TestACountWhoseHoldBillingDoesNotAnswerIsRefusedAndReleased(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t)
+		e.billing.then(routeHold, refusal(management.ReasonBalanceExhausted, "llm_input_tokens"))
+		for range billing.DefaultMaxRetries + 1 {
+			e.billing.then(routeHold, apiError(http.StatusServiceUnavailable, "unavailable"))
+		}
+		e.provider.then(routeTokenCount, answerCount(6))
+		_, err := e.post(e.bind(t.Context(), TransactionID("req_7")), t, messagesURL, messagesBody, 0)
+		var refused *RefusedError
+		if !errors.As(err, &refused) || refused.Reason != management.ReasonBalanceExhausted {
+			t.Fatalf("err: %v", err)
+		}
+		e.flush(t)
+		rel := e.billing.of(routeReleaseByTransaction)
+		if len(rel) != 1 || rel[0].json(t)["transaction_id"] != "req_7" || len(e.provider.of(routeMessages)) != 0 {
+			t.Fatalf("a re-hold that may have landed was not released: %d", len(rel))
+		}
+	})
+}
+
+func TestTheRetryMemoryKeepsTheNewest(t *testing.T) {
+	var c calls
+	now := time.Now()
+	for i := range maxRemembered + 10 {
+		c.failed([sha256.Size]byte{byte(i), byte(i >> 8)}, "llm_"+strconv.Itoa(i), nil)
+		c.failures[[sha256.Size]byte{byte(i), byte(i >> 8)}].at = now.Add(time.Duration(i) * time.Millisecond)
+	}
+	c.failed([sha256.Size]byte{0xff, 0xff}, "stale", nil)
+	c.failures[[sha256.Size]byte{0xff, 0xff}].at = now.Add(-2 * retryWindow)
+	c.prune(now.Add(time.Second))
+	if len(c.failures) != maxRemembered {
+		t.Fatalf("%d remembered", len(c.failures))
+	}
+	for i := range 10 {
+		if _, kept := c.failures[[sha256.Size]byte{byte(i), byte(i >> 8)}]; kept {
+			t.Fatalf("attempt %d, among the oldest, was kept", i)
+		}
 	}
 }
 
@@ -489,6 +545,7 @@ func TestAFailedAttemptIsReleasedAndItsRetryHeldUnderTheSameTransaction(t *testi
 			t.Fatalf("attempt 1: %v", err)
 		}
 		_ = read(t, res)
+		time.Sleep(500 * time.Millisecond) // the SDK's backoff, while the release lands
 		res, err = e.post(ctx, t, chatURL, chatBody, 1)
 		if err != nil {
 			t.Fatal(err)
@@ -533,7 +590,7 @@ func TestAnAttemptTheNetworkFailsIsReleased(t *testing.T) {
 	})
 }
 
-func TestARetryAfterAReleaseThatDoesNotLandHoldsUnderANewTransaction(t *testing.T) {
+func TestARetryBeforeTheReleaseLandsHoldsUnderARetryID(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		e := newEnv(t)
 		slow := func(w http.ResponseWriter, r *http.Request) {
@@ -541,23 +598,59 @@ func TestARetryAfterAReleaseThatDoesNotLandHoldsUnderANewTransaction(t *testing.
 			writeJSON(w, http.StatusOK, map[string]any{"status": "released"})
 		}
 		e.billing.then(routeHoldPrefix+"hold_1/release", slow)
-		e.provider.then(routeChat, apiError(http.StatusTooManyRequests, "rate_limited"), answerJSON(`{"usage":{"prompt_tokens":5,"completion_tokens":5}}`))
-		ctx := e.bind(t.Context())
-		res, _ := e.post(ctx, t, chatURL, chatBody, 0)
-		_ = read(t, res)
-		start := time.Now()
-		res, err := e.post(ctx, t, chatURL, chatBody, 1)
+		e.provider.then(routeChat, apiError(http.StatusTooManyRequests, "rate_limited"), apiError(http.StatusTooManyRequests, "rate_limited"),
+			answerJSON(`{"usage":{"prompt_tokens":5,"completion_tokens":5}}`))
+		ctx := e.bind(t.Context(), TransactionID("req_42"))
+		for retry := range 3 {
+			res, err := e.post(ctx, t, chatURL, chatBody, retry)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = read(t, res)
+			time.Sleep(time.Second)
+		}
+		e.flush(t)
+		var ids []any
+		for _, h := range e.billing.holds(t) {
+			ids = append(ids, h["transaction_id"])
+		}
+		// The second attempt's release landed before the third.
+		if !reflect.DeepEqual(ids, []any{"req_42", "req_42-r1", "req_42-r1"}) {
+			t.Fatalf("transaction ids: %v", ids)
+		}
+	})
+}
+
+func TestAFixedTransactionIDNumbersTheBindingsLaterCalls(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t)
+		for range 3 {
+			e.provider.then(routeChat, answerJSON(`{"usage":{"prompt_tokens":5,"completion_tokens":5}}`))
+		}
+		ctx := e.bind(t.Context(), TransactionID("req_42"))
+		for _, content := range []string{"a", "b", "c"} {
+			res, err := e.post(ctx, t, chatURL, `{"model":"gpt-x","messages":[{"role":"user","content":"`+content+`"}]}`, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = read(t, res)
+		}
+		var ids []any
+		for _, h := range e.billing.holds(t) {
+			ids = append(ids, h["transaction_id"])
+		}
+		if !reflect.DeepEqual(ids, []any{"req_42", "req_42.2", "req_42.3"}) {
+			t.Fatalf("transaction ids: %v", ids)
+		}
+		long := e.bind(t.Context(), TransactionID(strings.Repeat("x", 119)))
+		e.provider.then(routeChat, answerJSON(`{}`))
+		res, err := e.post(long, t, chatURL, chatBody, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if d := time.Since(start); d != releaseWait {
-			t.Fatalf("the retry waited %v", d)
-		}
 		_ = read(t, res)
-		e.flush(t)
-		holds := e.billing.holds(t)
-		if len(holds) != 2 || holds[0]["transaction_id"] == holds[1]["transaction_id"] {
-			t.Fatalf("holds: %v", holds)
+		if _, err := e.post(long, t, chatURL, `{"model":"gpt-x","messages":[]}`, 0); !errors.Is(err, ErrInvalidBinding) {
+			t.Fatalf("an id over 120 characters: %v", err)
 		}
 	})
 }
@@ -593,7 +686,7 @@ func TestACallWhileBillingIsDownFollowsOnUnavailable(t *testing.T) {
 		for range billing.DefaultMaxRetries + 1 {
 			e.billing.then(routeHold, down)
 		}
-		ctx := WithTransactionID(e.bind(t.Context()), "txn_down")
+		ctx := e.bind(t.Context(), TransactionID("txn_down"))
 		_, err := e.post(ctx, t, chatURL, chatBody, 0)
 		if !errors.Is(err, billing.ErrUnavailable) {
 			t.Fatalf("never seen: %v", err)
@@ -617,7 +710,7 @@ func TestACallWhileBillingIsDownFollowsOnUnavailable(t *testing.T) {
 		for range billing.DefaultMaxRetries + 1 {
 			e.billing.then(routeHold, down)
 		}
-		res, err = e.post(WithTransactionID(e.bind(t.Context()), "txn_late"), t, chatURL, chatBody, 0)
+		res, err = e.post(e.bind(t.Context(), TransactionID("txn_late")), t, chatURL, chatBody, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -644,7 +737,7 @@ func TestUnboundCallsPassThroughOrAreRefused(t *testing.T) {
 			}
 			_ = read(t, res)
 		}
-		if n := strings.Count(logs.String(), "without ai.Bind"); n != 1 || len(e.billing.routes()) != 0 {
+		if n := strings.Count(logs.String(), "sent unmetered: its context has no ai.Bind"); n != 1 || len(e.billing.routes()) != 0 {
 			t.Fatalf("%d warnings, %d billing calls", n, len(e.billing.routes()))
 		}
 		req, _ := http.NewRequestWithContext(e.bind(t.Context()), http.MethodGet, "https://api.openai.test/v1/models", nil)
@@ -658,9 +751,18 @@ func TestUnboundCallsPassThroughOrAreRefused(t *testing.T) {
 		}
 
 		strict := Transport(e.provider, Strict())
-		req, _ = http.NewRequestWithContext(t.Context(), http.MethodPost, chatURL, strings.NewReader(chatBody))
-		if _, err := strict.RoundTrip(req); !errors.Is(err, ErrUnbound) {
-			t.Fatalf("strict: %v", err)
+		for ctx, body := range map[context.Context]string{
+			t.Context():         chatBody,
+			e.bind(t.Context()): `{"messages":[]}`,
+		} {
+			req, _ = http.NewRequestWithContext(ctx, http.MethodPost, chatURL, strings.NewReader(body))
+			var unmetered *UnmeteredError
+			if _, err := strict.RoundTrip(req); !errors.As(err, &unmetered) || unmetered.URL != chatURL {
+				t.Fatalf("strict: %v", err)
+			}
+		}
+		if len(e.provider.of(routeChat)) != 2 {
+			t.Fatal("a strict transport sent a call it could not meter")
 		}
 	})
 }
@@ -670,14 +772,15 @@ func TestAnInvalidBindingSendsNothing(t *testing.T) {
 		e := newEnv(t)
 		ents := e.bc.Entitlements.FromToken(alice)
 		for name, ctx := range map[string]context.Context{
-			"no entitlements": Bind(t.Context(), nil),
-			"unknown preset":  Bind(t.Context(), ents, Preset("nope")),
-			"no output key":   Bind(t.Context(), ents, Features(FeatureKeys{Input: "in"})),
-			"short ttl":       Bind(t.Context(), ents, HoldTTL(time.Second)),
-			"bad count mode":  Bind(t.Context(), ents, CountTokens("sometimes")),
-			"negative margin": Bind(t.Context(), ents, CountMargin(-1)),
-			"zero divisor":    Bind(t.Context(), ents, Estimate(0, 10)),
-			"zero max output": Bind(t.Context(), ents, DefaultMaxOutput(0)),
+			"no entitlements":  Bind(t.Context(), nil),
+			"unknown preset":   Bind(t.Context(), ents, Preset("nope")),
+			"a long id":        Bind(t.Context(), ents, TransactionID(strings.Repeat("x", 121))),
+			"a space in an id": Bind(t.Context(), ents, TransactionID("req 1")),
+			"short ttl":        Bind(t.Context(), ents, HoldTTL(time.Second)),
+			"bad count mode":   Bind(t.Context(), ents, CountTokens("sometimes")),
+			"negative margin":  Bind(t.Context(), ents, CountMargin(-1)),
+			"zero divisor":     Bind(t.Context(), ents, Estimate(0, 10)),
+			"zero max output":  Bind(t.Context(), ents, DefaultMaxOutput(0)),
 		} {
 			if _, err := e.post(ctx, t, chatURL, chatBody, 0); !errors.Is(err, ErrInvalidBinding) {
 				t.Errorf("%s: %v", name, err)
@@ -701,12 +804,12 @@ func TestOwnFeaturesFoldCachedInputIntoInput(t *testing.T) {
 		_ = read(t, res)
 		e.flush(t)
 		hold := e.billing.holds(t)[0]
-		// "user" and "abcdef", 10 bytes at 1 a token; 3 choices of 10.
-		if got := quantities(t, hold); !reflect.DeepEqual(got, map[string]string{"tokens_in": "10", "tokens_out": "30"}) || hold["ttl"] != 60.0 {
+		// "abcdef", 6 bytes at 1 a token; 3 choices of 10.
+		if got := quantities(t, hold); !reflect.DeepEqual(got, map[string]string{"tokens_in": "6", "tokens_out": "30"}) || hold["ttl"] != 60.0 {
 			t.Fatalf("hold: %v", hold)
 		}
-		if lines(t, hold)["tokens_in"]["event_type"] != nil {
-			t.Fatal("an event type was sent without one")
+		if lines(t, hold)["tokens_in"]["event_type"] != "llm_call" {
+			t.Fatal("a line is not an llm_call")
 		}
 		if got := quantities(t, e.billing.settles(t)[0]); !reflect.DeepEqual(got, map[string]string{"tokens_in": "100", "tokens_out": "5"}) {
 			t.Fatalf("settled: %v", got)
@@ -714,7 +817,7 @@ func TestOwnFeaturesFoldCachedInputIntoInput(t *testing.T) {
 	})
 }
 
-func TestABodyThatIsNotTheFormatsPassesThrough(t *testing.T) {
+func TestACallThatCannotBeMeteredPassesThrough(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		e := newEnv(t)
 		e.provider.then(routeMessages, answerJSON(`{}`))
@@ -728,7 +831,87 @@ func TestABodyThatIsNotTheFormatsPassesThrough(t *testing.T) {
 			_ = read(t, res)
 		}
 		if len(e.billing.routes()) != 0 {
-			t.Fatal("a body without messages was held")
+			t.Fatal("a thread's message, or a call without a model, was held")
+		}
+	})
+}
+
+func TestTheRequestsFeatureIsOneACall(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t)
+		e.provider.then(routeChat, answerJSON(`{"usage":{"prompt_tokens":5,"completion_tokens":0}}`))
+		ctx := e.bind(t.Context(), Preset(PresetStarter), Features(FeatureKeys{Requests: "ai_requests"}),
+			Properties(map[string]any{"provider": "openrouter"}))
+		res, err := e.post(ctx, t, chatURL, chatBody, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = read(t, res)
+		e.flush(t)
+		hold := e.billing.holds(t)[0]
+		if got := featureOrder(t, hold); !reflect.DeepEqual(got, []string{"llm_input_tokens", "llm_cached_input_tokens", "llm_cache_write_tokens", "llm_output_tokens", "ai_requests"}) {
+			t.Fatalf("held: %v", got)
+		}
+		if p := lines(t, hold)["ai_requests"]["properties"].(map[string]any); p["provider"] != "openrouter" || p["model"] != "gpt-x" {
+			t.Fatalf("a gateway's provider: %v", p)
+		}
+		if got := quantities(t, e.billing.settles(t)[0]); !reflect.DeepEqual(got, map[string]string{"llm_input_tokens": "5", "ai_requests": "1"}) {
+			t.Fatalf("settled: %v", got)
+		}
+	})
+}
+
+func TestACount405IsNotAskedAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t)
+		e.billing.then(routeHold, e.billing.nearLimit(), e.billing.nearLimit())
+		e.provider.then(routeTokenCount, apiError(http.StatusMethodNotAllowed, "method_not_allowed"))
+		e.provider.then(routeMessages, answerJSON(`{"usage":{"input_tokens":1,"output_tokens":1}}`), answerJSON(`{"usage":{"input_tokens":1,"output_tokens":1}}`))
+		ctx := e.bind(t.Context())
+		for range 2 {
+			res, err := e.post(ctx, t, messagesURL, messagesBody, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = read(t, res)
+		}
+		if n := len(e.provider.of(routeTokenCount)); n != 1 {
+			t.Fatalf("%d counts", n)
+		}
+	})
+}
+
+func TestAReplayOfAClosedTransactionIsSentAndNotPaidAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t)
+		e.billing.then(routeHold, func(w http.ResponseWriter, r *http.Request) {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"object": "entitlement_hold", "allowed": true, "replayed": true, "warnings": []any{}, "on_unavailable": map[string]string{},
+				"hold": map[string]any{"hold_id": "hold_9", "status": "settled", "lines": []any{}},
+			})
+		})
+		e.provider.then(routeChat, answerJSON(`{"usage":{"prompt_tokens":5,"completion_tokens":5}}`))
+		res, err := e.post(e.bind(t.Context(), TransactionID("req_1")), t, chatURL, chatBody, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = read(t, res)
+		e.flush(t)
+		if len(e.billing.settles(t)) != 0 || len(e.billing.releases()) != 0 {
+			t.Fatal("a settled transaction was settled again")
+		}
+	})
+}
+
+func TestTheRefusalReachesTheCallerThroughAnSDKsWrapping(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t)
+		e.billing.then(routeHold, refusal(management.ReasonBalanceExhausted, "llm_input_tokens"))
+		req, _ := http.NewRequestWithContext(e.bind(t.Context()), http.MethodPost, chatURL, strings.NewReader(chatBody))
+		_, err := e.hc.Do(req) // a *url.Error, as an SDK's HTTP client answers it
+		var refused *RefusedError
+		if !errors.As(err, &refused) || refused.Reason != management.ReasonBalanceExhausted {
+			t.Fatalf("err: %v", err)
 		}
 	})
 }

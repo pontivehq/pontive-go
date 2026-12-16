@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"mime"
@@ -23,14 +24,13 @@ const (
 	// retryHeader is the attempt number the OpenAI and Anthropic SDKs send,
 	// 0 on a call's first attempt.
 	retryHeader = "X-Stainless-Retry-Count"
-	// releaseWait bounds how long a retry waits for its failed attempt's
-	// release before it holds under a fresh transaction id instead.
-	releaseWait = time.Second
-	// callMemory is how long a failed or refused attempt is remembered for
+	// retryWindow is how long a failed or refused attempt is remembered for
 	// the SDK's retry of it.
-	callMemory = 2 * time.Minute
-	// maxCalls bounds the attempts a binding remembers.
-	maxCalls   = 1000
+	retryWindow = time.Minute
+	// maxRemembered bounds the attempts a binding remembers.
+	maxRemembered = 256
+	// eventType is every line's usage event type (pontive-spec 57 §7.4).
+	eventType  = "llm_call"
 	warnPrefix = "[pontive] "
 )
 
@@ -44,11 +44,11 @@ var forAnAmount = map[string]bool{
 
 // transport meters LLM calls through base.
 type transport struct {
-	base    http.RoundTripper
-	strict  bool
-	logger  *slog.Logger
-	warned  sync.Once
-	noCount sync.Map // base URL → struct{}: answered 404 to a count
+	base      http.RoundTripper
+	strict    bool
+	logger    *slog.Logger
+	warned    sync.Map // warning key → struct{}: given once per process
+	uncounted sync.Map // count URL → struct{}: answered 404 or 405
 }
 
 func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
@@ -58,15 +58,7 @@ func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	}
 	b := bindingFrom(req.Context())
 	if b == nil {
-		if t.strict {
-			closeBody(req)
-			return nil, ErrUnbound
-		}
-		t.warned.Do(func() {
-			t.logger.Warn(warnPrefix+"an LLM call without ai.Bind was sent unmetered; bind the call's context, or use ai.Strict to refuse it",
-				"path", req.URL.Path)
-		})
-		return t.base.RoundTrip(req)
+		return t.unmetered(req, nil, "its context has no ai.Bind")
 	}
 	if b.err != nil {
 		closeBody(req)
@@ -76,40 +68,85 @@ func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if err != nil {
 		return nil, err
 	}
-	r, ok := parseRequest(k, raw, req.URL, b)
-	if !ok {
-		// Not the format's: the provider refuses it, or it is not a call.
-		return t.base.RoundTrip(withBody(req, raw))
+	r, why := parseRequest(k, raw, req.URL, b)
+	if why != "" {
+		return t.unmetered(req, raw, why)
 	}
 
 	fp := fingerprint(req, raw)
-	st := b.calls.begin(req, fp)
-	if st.refusal != nil {
-		b.calls.keep(fp, st)
-		return nil, st.refusal
+	if retry, _ := strconv.Atoi(req.Header.Get(retryHeader)); retry > 0 {
+		// The SDK's retry of a call refused before the provider: the same
+		// answer, billing not asked again.
+		if err := b.calls.final(fp); err != nil {
+			return nil, err
+		}
 	}
-	t.afterRelease(req.Context(), st)
-	h, err := t.decide(req, r, b, st)
+	res, err := t.attempt(req, b, r, fp)
+	if err != nil && final(err) {
+		b.calls.keepFinal(fp, err)
+	}
+	return res, err
+}
+
+// unmetered sends a call the transport cannot meter, with a warning the
+// first time, or refuses it on a Strict transport.
+func (t *transport) unmetered(req *http.Request, raw []byte, why string) (*http.Response, error) {
+	where := req.URL.Scheme + "://" + req.URL.Host + req.URL.Path
+	if t.strict {
+		closeBody(req)
+		return nil, &UnmeteredError{Why: why, URL: where}
+	}
+	t.warnOnce("unmetered:"+why, "an LLM call was sent unmetered: "+why, "url", where)
+	if raw != nil {
+		return t.base.RoundTrip(withBody(req, raw))
+	}
+	return t.base.RoundTrip(req)
+}
+
+func (t *transport) warnOnce(key, msg string, args ...any) {
+	if _, seen := t.warned.LoadOrStore(key, struct{}{}); !seen {
+		t.logger.Warn(warnPrefix+msg, args...)
+	}
+}
+
+// attempt is one attempt of a metered call: the hold, the provider's call,
+// and its settle or release off the response path.
+func (t *transport) attempt(req *http.Request, b *binding, r *request, fp [sha256.Size]byte) (*http.Response, error) {
+	txid, err := b.calls.transactionID(b.transactionID, fp)
+	if err != nil {
+		return nil, err
+	}
+	st := &held{txid: txid, input: r.estimate, estimated: r.estimated}
+	h, err := t.decide(req, r, b, st, fp)
 	if err != nil {
 		if mayHaveLanded(err) {
-			// Billing did not answer a hold it may have made all the same.
-			t.releaseTransaction(b, st)
-		}
-		if deterministic(err) {
-			st.refusal = err
-			b.calls.keep(fp, st)
+			// Billing did not answer a hold it may have made all the same:
+			// released by its transaction id, which the SDK's retry keeps
+			// once that lands.
+			b.calls.failed(fp, txid, t.releaseTransaction(b, txid))
 		}
 		return nil, err
+	}
+	if h.Closed() {
+		// A replay of a transaction already settled or expired: it was paid
+		// for, and is not paid again.
+		t.warnOnce("closed:"+txid, fmt.Sprintf("transaction %s was already %s; the call is sent and not paid again", txid, h.Status))
+		res, err := t.base.RoundTrip(withBody(req, r.body))
+		if err != nil || res.StatusCode < 200 || res.StatusCode > 299 {
+			b.calls.failed(fp, txid, nil)
+		}
+		return res, err
 	}
 
 	res, err := t.base.RoundTrip(withBody(req, r.body))
 	if err != nil || res.StatusCode < 200 || res.StatusCode > 299 {
-		// The provider charges only for an answered call: the hold is freed
-		// for the SDK's retry, under the same transaction id.
-		t.release(h, st)
-		b.calls.keep(fp, st)
+		// The provider charges only for an answered call: the hold is freed,
+		// and the SDK's retry holds again under the same transaction id once
+		// the release lands.
+		b.calls.failed(fp, txid, t.release(h, txid))
 		return res, err
 	}
+	b.calls.succeeded(fp)
 	stream := r.stream
 	if ct, _, err := mime.ParseMediaType(res.Header.Get("Content-Type")); err == nil {
 		stream = ct == "text/event-stream"
@@ -121,149 +158,158 @@ func (t *transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	return res, nil
 }
 
+// held is what an attempt held: its transaction id, and the input, an
+// estimate or a count.
+type held struct {
+	txid      string
+	input     int64
+	estimated bool
+}
+
 // decide holds the call's worst case: the estimate, or a count where it
 // matters (pontive-spec 57 §7.4, step 2). It answers the hold to settle,
 // or the refusal, after releasing anything it still holds.
-func (t *transport) decide(req *http.Request, r *request, b *binding, st *call) (*billing.Hold, error) {
+func (t *transport) decide(req *http.Request, r *request, b *binding, st *held, fp [sha256.Size]byte) (*billing.Hold, error) {
 	ctx := req.Context()
-	input, counted := r.estimate, false
-	switch {
-	case st.counted:
-		input, counted = st.count, true
-	case b.count == CountAlways:
+	countable := func() bool {
+		return st.estimated && b.count != CountNever && r.countable && !t.noCount(countKey(req.URL, r.kind))
+	}
+	if b.count == CountAlways && countable() {
 		if n, ok := t.count(ctx, req, r); ok {
-			input, counted = n, true
+			st.input, st.estimated = n, false
 		}
 	}
-	st.count, st.counted = input, counted
 
-	h, err := b.ents.Hold(ctx, b.hold(r, st.txid, input, !counted))
+	h, err := b.ents.Hold(ctx, b.hold(r, st.txid, st.input, st.estimated))
 	if err != nil || h.Unavailable {
 		return h, err
 	}
-	canCount := !counted && b.count != CountNever && r.countable
-	switch {
-	case !h.Allowed:
-		if !canCount || !forAnAmount[h.Reason] {
-			return nil, refused(h)
+	nearOrShort := h.NearLimit
+	if !h.Allowed {
+		nearOrShort = forAnAmount[h.Reason]
+	}
+	if nearOrShort && countable() {
+		if n, ok := t.count(ctx, req, r); ok {
+			exact := b.hold(r, st.txid, n, false)
+			switch {
+			case h.Allowed:
+				// A re-hold in place: the count replaces the estimate. Refused,
+				// the estimate's hold stands, and is released; not answered,
+				// it stands and is settled.
+				again, err := b.ents.Hold(ctx, exact)
+				switch {
+				case err == nil && !again.Unavailable && !again.Allowed:
+					t.release(h, st.txid)
+					return nil, refused(again)
+				case err == nil && !again.Unavailable:
+					h = again
+				}
+				st.input, st.estimated = n, false
+			case n < st.input:
+				// A count at or above the refused estimate would be refused
+				// again, and is not asked (pontive-spec 57 §7.4).
+				again, err := b.ents.Hold(ctx, exact)
+				if err != nil || again.Unavailable {
+					if err == nil || mayHaveLanded(err) {
+						// Not answered, it may have been made: released by the
+						// transaction id, as a lost first hold is.
+						b.calls.failed(fp, st.txid, t.releaseTransaction(b, st.txid))
+					}
+					return nil, refused(h)
+				}
+				h = again
+				st.input, st.estimated = n, false
+			}
 		}
-		n, ok := t.count(ctx, req, r)
-		if !ok || n >= input {
-			return nil, refused(h)
-		}
-		st.count, st.counted = n, true
-		again, err := b.ents.Hold(ctx, b.hold(r, st.txid, n, false))
-		switch {
-		case err != nil:
-			return nil, err
-		case !again.Allowed:
-			return nil, refused(again)
-		}
-		return again, nil
-	case h.NearLimit && canCount:
-		n, ok := t.count(ctx, req, r)
-		if !ok || n == input {
-			return h, nil
-		}
-		// A re-hold under the same transaction id replaces the estimate in
-		// place; refused, the estimate's hold stands and is released. One
-		// billing did not answer leaves the estimate's hold, which the
-		// settle replaces.
-		again, err := b.ents.Hold(ctx, b.hold(r, st.txid, n, false))
-		if err != nil || again.Unavailable {
-			t.logger.Debug(warnPrefix+"the counted re-hold was not answered; the estimate's hold stands", "transaction_id", st.txid, "error", err)
-			return h, nil
-		}
-		st.count, st.counted = n, true
-		if !again.Allowed {
-			t.release(h, st)
-			return nil, refused(again)
-		}
-		return again, nil
+	}
+	if !h.Allowed {
+		return nil, refused(h)
 	}
 	return h, nil
 }
 
-// hold is the hold of a call's worst case: the input, the output at its
-// maximum, and the cached and cache-write input at a token each, so the
-// settle may name them (pontive-spec 57 §7.4).
+// hold is the hold of a call's worst case, a line for each feature the
+// binding meters, in this order: the input, the cached and cache-write
+// input at a token each, marked estimated, so the settle may name them,
+// the output at its maximum, and the request (pontive-spec 57 §7.4).
 func (b *binding) hold(r *request, transactionID string, input int64, estimated bool) billing.HoldRequest {
 	props := make(map[string]any, len(b.properties)+2)
 	for k, v := range b.properties {
 		props[k] = v
 	}
-	props["provider"], props["model"] = r.kind.provider(), r.model
-	f := b.features
-	line := func(feature string, quantity int64) billing.HoldLine {
-		return billing.HoldLine{Feature: feature, Quantity: strconv.FormatInt(max(1, quantity), 10), EventType: f.EventType, Properties: props}
+	if _, own := props["provider"]; !own {
+		props["provider"] = r.kind.provider()
 	}
-	in := line(f.Input, input)
-	in.Estimated = estimated
-	lines := []billing.HoldLine{in}
-	if r.kind != kindEmbeddings {
-		lines = append(lines, line(f.Output, r.maxOutput))
-		if f.CachedInput != "" {
-			lines = append(lines, line(f.CachedInput, 1))
-		}
-		if f.CacheWrite != "" {
-			lines = append(lines, line(f.CacheWrite, 1))
-		}
+	props["model"] = r.model
+	line := func(feature string, quantity int64, estimated bool) billing.HoldLine {
+		return billing.HoldLine{Feature: feature, Quantity: strconv.FormatInt(max(1, quantity), 10), EventType: eventType, Properties: props, Estimated: estimated}
+	}
+	f := b.features
+	var lines []billing.HoldLine
+	if f.Input != "" {
+		lines = append(lines, line(f.Input, input, estimated))
+	}
+	if f.CachedInput != "" {
+		lines = append(lines, line(f.CachedInput, 1, true))
+	}
+	if f.CacheWrite != "" {
+		lines = append(lines, line(f.CacheWrite, 1, true))
+	}
+	if f.Output != "" && r.maxOutput > 0 {
+		lines = append(lines, line(f.Output, r.maxOutput, false))
+	}
+	if f.Requests != "" {
+		lines = append(lines, line(f.Requests, 1, false))
 	}
 	return billing.HoldRequest{Lines: lines, TransactionID: transactionID, TTL: b.ttl, EstimateMargin: b.margin}
 }
 
 // settle settles the call from the usage the response reported, off the
 // response path, once its body ended or was closed (pontive-spec 57 §7.4,
-// steps 4 and 5).
-func (t *transport) settle(h *billing.Hold, b *binding, r *request, st *call, m *meter, header http.Header) {
-	tk, reported := m.tokens(st.count)
+// steps 4 and 5): one line per held token type above zero, in the hold's
+// order. An answer that reported no usage settles the input as held and the
+// most output, marked estimated.
+func (t *transport) settle(h *billing.Hold, b *binding, r *request, st *held, m *meter, header http.Header) {
+	tk, reported := m.tokens(st.input, st.estimated)
 	if !reported {
-		// A JSON answer without its usage, or one closed before it was read:
-		// the provider charged it, at most what was held.
-		if err := h.SettleHeld(); err != nil {
-			t.logger.Error(warnPrefix+"an LLM call's settle was not sent", "transaction_id", st.txid, "error", err)
-		}
-		return
+		tk = tokens{input: st.input, inputEstimated: st.estimated, output: r.maxOutput, outputEstimated: true}
 	}
+	model := m.model
+	if model == "" {
+		model = r.model
+	}
+	requestID := requestID(header, m.id)
 	f := b.features
-	props := func(estimated bool) map[string]any {
-		p := map[string]any{}
-		if m.model != "" {
-			p["model"] = m.model
-		}
-		if id := requestID(header, m.id); id != "" {
-			p["request_id"] = id
-		}
-		if estimated {
-			p["estimated"] = true
-		}
-		return p
-	}
-	input := tk.input
 	var lines []billing.SettleLine
 	add := func(feature string, quantity int64, estimated bool) {
-		if quantity > 0 {
-			lines = append(lines, billing.SettleLine{Feature: feature, Quantity: strconv.FormatInt(quantity, 10), Properties: props(estimated)})
+		if feature == "" || quantity <= 0 {
+			return
 		}
+		props := map[string]any{"model": model}
+		if requestID != "" {
+			props["request_id"] = requestID
+		}
+		if estimated {
+			props["estimated"] = true
+		}
+		lines = append(lines, billing.SettleLine{Feature: feature, Quantity: strconv.FormatInt(quantity, 10), Properties: props})
 	}
-	cachedOwn := f.CachedInput != "" && r.kind != kindEmbeddings
-	writeOwn := f.CacheWrite != "" && r.kind != kindEmbeddings
-	if !cachedOwn {
+	// A token type without a feature of its own is billed as input.
+	input := tk.input
+	if f.CachedInput == "" {
 		input += tk.cached
 	}
-	if !writeOwn {
+	if f.CacheWrite == "" {
 		input += tk.cacheWrite
 	}
 	add(f.Input, input, tk.inputEstimated)
-	if r.kind != kindEmbeddings {
+	add(f.CachedInput, tk.cached, false)
+	add(f.CacheWrite, tk.cacheWrite, false)
+	if r.maxOutput > 0 {
 		add(f.Output, tk.output, tk.outputEstimated)
 	}
-	if cachedOwn {
-		add(f.CachedInput, tk.cached, false)
-	}
-	if writeOwn {
-		add(f.CacheWrite, tk.cacheWrite, false)
-	}
+	add(f.Requests, 1, false)
+
 	var err error
 	if len(lines) == 0 {
 		err = h.Release()
@@ -286,62 +332,45 @@ func requestID(h http.Header, id string) string {
 	return id
 }
 
-// release releases an attempt's hold in the background, for the SDK's
-// retry of it.
-func (t *transport) release(h *billing.Hold, st *call) {
+// release releases an attempt's hold in the background; the channel is
+// closed once the release lands or is given up, nil when none was sent.
+func (t *transport) release(h *billing.Hold, txid string) <-chan struct{} {
 	if err := h.Release(); err != nil {
-		t.logger.Error(warnPrefix+"an LLM call's release was not sent", "transaction_id", st.txid, "error", err)
-		return
+		t.logger.Error(warnPrefix+"an LLM call's release was not sent", "transaction_id", txid, "error", err)
+		return nil
 	}
-	st.released = h.Done()
-}
-
-// afterRelease waits for the release of the attempt a retry repeats, so
-// its hold under the same transaction id is a new one, not the one being
-// released. A release that has not landed within releaseWait leaves the
-// retry a fresh transaction id, unless the caller fixed it.
-func (t *transport) afterRelease(ctx context.Context, st *call) {
-	if st.released == nil {
-		return
-	}
-	released := st.released
-	st.released = nil
-	if st.fixed {
-		select {
-		case <-released:
-		case <-ctx.Done():
-		}
-		return
-	}
-	timer := time.NewTimer(releaseWait)
-	defer timer.Stop()
-	select {
-	case <-released:
-	case <-timer.C:
-		st.txid = newTransactionID()
-	case <-ctx.Done():
-	}
+	return h.Done()
 }
 
 // releaseTransaction releases the call's hold by its transaction id in the
-// background; a retry of the call waits for it as for any release.
-func (t *transport) releaseTransaction(b *binding, st *call) {
-	done, err := b.ents.ReleaseHold(st.txid)
+// background, for a hold billing may have made without answering.
+func (t *transport) releaseTransaction(b *binding, txid string) <-chan struct{} {
+	done, err := b.ents.ReleaseHold(txid)
 	if err != nil {
-		t.logger.Error(warnPrefix+"an LLM call's release was not sent", "transaction_id", st.txid, "error", err)
-		return
+		t.logger.Error(warnPrefix+"an LLM call's release was not sent", "transaction_id", txid, "error", err)
+		return nil
 	}
-	st.released = done
+	return done
 }
 
-// deterministic reports whether an attempt's error would be the same on
-// the SDK's retry, answered again at once rather than asked again: a
-// refusal, an unresolved payer, an invalid hold, and billing unavailable,
-// which the billing client already retried.
-func deterministic(err error) bool {
+// final reports whether an attempt's error would be the same on the SDK's
+// retry, answered again at once rather than asked again: a refusal, an
+// unresolved payer, a hold billing refused as invalid, an invalid binding,
+// and billing unavailable, which the billing client already retried.
+func final(err error) bool {
 	var refusal *RefusedError
-	return errors.As(err, &refusal) || errors.Is(err, billing.ErrCustomerUnresolved) ||
-		errors.Is(err, billing.ErrInvalidRequest) || errors.Is(err, billing.ErrUnavailable)
+	var unmetered *UnmeteredError
+	var apiErr *management.APIError
+	switch {
+	case errors.As(err, &refusal), errors.As(err, &unmetered),
+		errors.Is(err, billing.ErrCustomerUnresolved), errors.Is(err, billing.ErrInvalidRequest),
+		errors.Is(err, billing.ErrUnavailable), errors.Is(err, ErrInvalidBinding):
+		return true
+	case errors.As(err, &apiErr):
+		s := apiErr.StatusCode
+		return s >= 400 && s < 500 && s != http.StatusRequestTimeout && s != http.StatusTooManyRequests
+	}
+	return false
 }
 
 // mayHaveLanded reports whether a hold that failed may have been made all
@@ -358,58 +387,137 @@ func mayHaveLanded(err error) bool {
 	return errors.As(err, &connErr)
 }
 
-// call is a call's state across the attempts the SDK makes of it.
-type call struct {
-	txid     string
-	fixed    bool // txid came from WithTransactionID
-	refusal  error
-	released <-chan struct{}
-	count    int64
-	counted  bool
+// calls are a binding's calls: the transaction ids it numbered, and the
+// attempts it remembers for the SDK's retries, by the request's
+// fingerprint.
+type calls struct {
+	mu       sync.Mutex
+	sequence int
+	failures map[[sha256.Size]byte]*failure
+	finals   map[[sha256.Size]byte]finalAnswer
+}
+
+// failure is a failed attempt, kept for its SDK's retry.
+type failure struct {
+	callID   string          // the call's transaction id
+	lastID   string          // the failed attempt's: the call's, or {callID}-r{n}
+	released <-chan struct{} // closed once its release landed or was given up
+	retries  int
 	at       time.Time
 }
 
-// calls remembers a binding's failed and refused attempts, by the
-// request's fingerprint, for the SDK's retries of them.
-type calls struct {
-	mu sync.Mutex
-	m  map[[sha256.Size]byte]*call
+// freed reports whether the attempt's hold is freed, so a new hold under
+// its id is decided afresh.
+func (f *failure) freed() bool {
+	if f.released == nil {
+		return true
+	}
+	select {
+	case <-f.released:
+		return true
+	default:
+		return false
+	}
 }
 
-// begin is an attempt's call: the one a retry repeats, taken from the
-// remembered, or a new one.
-func (c *calls) begin(req *http.Request, fp [sha256.Size]byte) *call {
-	if retry, _ := strconv.Atoi(req.Header.Get(retryHeader)); retry > 0 {
-		c.mu.Lock()
-		st, ok := c.m[fp]
-		delete(c.m, fp) // taken: an identical call's retry beside it starts afresh
-		c.mu.Unlock()
-		if ok && time.Since(st.at) <= callMemory {
-			return st
-		}
-	}
-	if id := transactionIDFrom(req.Context()); id != "" {
-		return &call{txid: id, fixed: true, at: time.Now()}
-	}
-	return &call{txid: newTransactionID(), at: time.Now()}
+// finalAnswer is an answer retrying cannot change, kept so the SDK's
+// retries of the call get it at once.
+type finalAnswer struct {
+	err error
+	at  time.Time
 }
 
-func (c *calls) keep(fp [sha256.Size]byte, st *call) {
+// transactionID is the attempt's transaction id. A retry of a failed
+// attempt keeps the call's, which the release freed (pontive-spec 57 §7.4,
+// step 3); while that release is still on its way, the retry takes
+// {id}-r{n}, so it never meets the hold being released. A new call takes
+// the binding's TransactionID, numbered {id}.2, {id}.3 after the first, or
+// one made up.
+func (c *calls) transactionID(fixed string, fp [sha256.Size]byte) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.m == nil {
-		c.m = map[[sha256.Size]byte]*call{}
+	c.prune(time.Now())
+	if f, ok := c.failures[fp]; ok {
+		if f.freed() {
+			return f.lastID, nil
+		}
+		f.retries++
+		return fmt.Sprintf("%s-r%d", f.callID, f.retries), nil
 	}
-	now := time.Now()
-	if len(c.m) >= maxCalls {
-		for k, v := range c.m {
-			if now.Sub(v.at) > callMemory || len(c.m) >= maxCalls {
-				delete(c.m, k)
-			}
+	c.sequence++
+	switch {
+	case fixed == "":
+		return newTransactionID(), nil
+	case c.sequence == 1:
+		return fixed, nil
+	}
+	id := fixed + "." + strconv.Itoa(c.sequence)
+	if !validTransactionID(id) {
+		return "", fmt.Errorf("%w: the transaction id %s is over %d characters", ErrInvalidBinding, id, maxTransactionID)
+	}
+	return id, nil
+}
+
+// failed remembers a failed attempt for its SDK's retry, which keeps the
+// transaction id once released is closed.
+func (c *calls) failed(fp [sha256.Size]byte, txid string, released <-chan struct{}) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.failures == nil {
+		c.failures = map[[sha256.Size]byte]*failure{}
+	}
+	f := &failure{callID: txid, lastID: txid, released: released, at: time.Now()}
+	if prev, ok := c.failures[fp]; ok {
+		f.callID, f.retries = prev.callID, prev.retries
+	}
+	c.failures[fp] = f
+}
+
+func (c *calls) succeeded(fp [sha256.Size]byte) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.failures, fp)
+}
+
+func (c *calls) final(fp [sha256.Size]byte) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.prune(time.Now())
+	return c.finals[fp].err
+}
+
+func (c *calls) keepFinal(fp [sha256.Size]byte, err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.finals == nil {
+		c.finals = map[[sha256.Size]byte]finalAnswer{}
+	}
+	c.finals[fp] = finalAnswer{err: err, at: time.Now()}
+}
+
+// prune forgets attempts past the retry window, and the oldest past the
+// bound.
+func (c *calls) prune(now time.Time) {
+	pruneMap(c.failures, now, func(f *failure) time.Time { return f.at })
+	pruneMap(c.finals, now, func(f finalAnswer) time.Time { return f.at })
+}
+
+func pruneMap[V any](m map[[sha256.Size]byte]V, now time.Time, at func(V) time.Time) {
+	for fp, v := range m {
+		if now.Sub(at(v)) > retryWindow {
+			delete(m, fp)
 		}
 	}
-	st.at = now
-	c.m[fp] = st
+	for len(m) > maxRemembered {
+		var oldest [sha256.Size]byte
+		var first time.Time
+		for fp, v := range m {
+			if first.IsZero() || at(v).Before(first) {
+				oldest, first = fp, at(v)
+			}
+		}
+		delete(m, oldest)
+	}
 }
 
 // fingerprint tells a call's attempts apart from other calls: its method,
@@ -423,7 +531,7 @@ func fingerprint(req *http.Request, body []byte) [sha256.Size]byte {
 	return out
 }
 
-// newTransactionID is a call's transaction id when the caller fixed none.
+// newTransactionID is a call's transaction id when the binding fixed none.
 func newTransactionID() string {
 	var b [16]byte
 	_, _ = rand.Read(b[:])
