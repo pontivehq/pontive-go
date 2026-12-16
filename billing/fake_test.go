@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"sync"
 	"testing"
 
@@ -23,6 +24,12 @@ const (
 	routeCheck   = "POST authz.us.pontive.com/v1/entitlements/check"
 	routeConsume = "POST authz.us.pontive.com/v1/entitlements/consume"
 	routeIngest  = "POST ingest.us.pontive.com/v1/usage/events"
+	routeHold    = "POST authz.us.pontive.com/v1/entitlements/holds"
+	// routeReleaseByTransaction releases a hold by its transaction id.
+	routeReleaseByTransaction = "POST authz.us.pontive.com/v1/entitlements/holds/release"
+	// routeHoldPrefix is a hold's own routes, …/{hold_id}/settle and
+	// …/{hold_id}/release.
+	routeHoldPrefix = "POST authz.us.pontive.com/v1/entitlements/holds/"
 )
 
 // managementKey is the secret key the test clients send.
@@ -116,6 +123,37 @@ func (f *fakeAPI) answer(route string) http.HandlerFunc {
 				return
 			}
 			writeJSON(w, http.StatusOK, map[string]any{"object": "entitlement_consumption", "allowed": true, "event_id": "usage_1", "warnings": []any{}})
+		}
+	case routeHold:
+		return func(w http.ResponseWriter, r *http.Request) {
+			var body struct {
+				TransactionID string           `json:"transaction_id"`
+				Lines         []map[string]any `json:"lines"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			onUnavailable := map[string]string{}
+			for _, l := range body.Lines {
+				onUnavailable[l["feature"].(string)] = "allow"
+			}
+			writeJSON(w, http.StatusOK, map[string]any{
+				"object": "entitlement_hold", "allowed": true, "near_limit": false, "replayed": false, "warnings": []any{},
+				"on_unavailable": onUnavailable,
+				"hold":           map[string]any{"hold_id": "hold_1", "status": "held", "expires_at": "2000-01-01T00:10:00Z", "lines": body.Lines},
+			})
+		}
+	case routeReleaseByTransaction:
+		return func(w http.ResponseWriter, r *http.Request) {
+			writeJSON(w, http.StatusOK, map[string]any{"object": "hold", "hold_id": "hold_1", "status": "released"})
+		}
+	}
+	if strings.HasPrefix(route, routeHoldPrefix) {
+		return func(w http.ResponseWriter, r *http.Request) {
+			switch {
+			case strings.HasSuffix(route, "/settle"):
+				writeJSON(w, http.StatusOK, map[string]any{"object": "hold_settlement", "event_ids": []string{"usage_1"}, "hold": map[string]any{"status": "settled"}})
+			default:
+				writeJSON(w, http.StatusOK, map[string]any{"object": "hold", "status": "released"})
+			}
 		}
 	}
 	return func(w http.ResponseWriter, r *http.Request) { apiError(w, http.StatusNotFound, "route_not_found") }

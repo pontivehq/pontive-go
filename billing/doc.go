@@ -77,6 +77,24 @@
 // matches management.ErrConsumeBusy, and its RetryAfter says when to try
 // again with the same transaction id.
 //
+// # Holds
+//
+// A call priced only after it runs, such as an LLM call, holds its worst
+// case first with [TokenEntitlements.Hold], attributed as a consume: every
+// line is held, or none, and a refusal is an answer, not an error. Once the
+// call has run, [Hold.Settle] records what it used, or [Hold.Release] frees
+// the hold of a call that did not run. Both return at once and are sent in
+// the background, retried by the hold's id until billing answers, the hold
+// expires or Close's context ends; a failure reaches [Config].OnError as a
+// *[HoldError]. A hold neither settled nor released expires and charges its
+// held amounts. The billing/ai package holds and settles LLM calls this way.
+//
+// When billing does not answer a hold, each line's feature's
+// on_unavailable decides, as this process last saw it in a hold's answer
+// for the same payer (pontive-spec 56 §5.8): all allow is an allowed hold
+// marked Unavailable, whose settle holds and settles under the same
+// transaction id once billing answers; otherwise an *[UnavailableError].
+//
 // # Actor limits
 //
 // A limit on a member, an agent or third-party clients denies with Reason

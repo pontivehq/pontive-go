@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/pontivehq/pontive-go/internal/holds"
 	"github.com/pontivehq/pontive-go/management"
 )
 
@@ -53,7 +54,7 @@ var (
 	// ErrQueueFull is Track refusing an event while Config.MaxPending events
 	// already wait to be sent.
 	ErrQueueFull = errors.New("billing: too many events waiting to be sent")
-	// ErrClosed is Track called after Close.
+	// ErrClosed is Track, or a hold's settle or release, called after Close.
 	ErrClosed = errors.New("billing: the client is closed")
 )
 
@@ -84,10 +85,12 @@ type Config struct {
 	// DefaultCustomerTTL when zero.
 	CustomerTTL time.Duration
 	// OnError receives what a send could not deliver: a *RejectedError for
-	// each event the ingest host rejected, such as customer_not_found, and a
+	// each event the ingest host rejected, such as customer_not_found, a
 	// *DeliveryError for a batch that failed after its retries or was still
-	// pending when Close's context ended. It is called from the goroutine
-	// that sends, so it must not block for long. Default: logged.
+	// pending when Close's context ended, and a *HoldError for a hold's
+	// settle or release sent in the background that failed. It is called
+	// from the goroutine that sends, so it must not block for long.
+	// Default: logged.
 	OnError func(error)
 	// Logger receives delivery failures, when OnError is nil, and the
 	// warnings ingest answers for accepted events. slog.Default() when nil.
@@ -108,6 +111,8 @@ type Client struct {
 	logger     *slog.Logger
 	customers  *customers
 	batcher    *batcher
+	memory     *holds.Memory
+	queue      *holds.Queue
 }
 
 // New returns a client and starts its sender. Close it on shutdown, to send
@@ -165,18 +170,33 @@ func New(cfg Config) (*Client, error) {
 	c.Entitlements = &Entitlements{c: c}
 	c.customers = newCustomers(c, ttl)
 	c.batcher = newBatcher(c, size, interval, pending)
+	c.memory = holds.NewMemory()
+	c.queue = holds.NewQueue(c.report, ErrClosed)
 	return c, nil
 }
 
-// Flush sends every event tracked before it and waits until each is
-// delivered or reported to OnError, or ctx ends.
-func (c *Client) Flush(ctx context.Context) error { return c.batcher.flush(ctx) }
+// Flush sends every event tracked before it, and every hold's settle and
+// release, and waits until each is delivered or reported to OnError, or ctx
+// ends.
+func (c *Client) Flush(ctx context.Context) error {
+	if err := c.batcher.flush(ctx); err != nil {
+		return err
+	}
+	return c.queue.Wait(ctx)
+}
 
-// Close stops taking events, sends what is pending and waits for it. When
-// ctx ends first, what is still unsent is abandoned, reported to OnError as a
-// *DeliveryError, and Close returns ctx's error. Checks and consumes still
-// work after Close; Track answers ErrClosed.
-func (c *Client) Close(ctx context.Context) error { return c.batcher.close(ctx) }
+// Close stops taking events, settles and releases, sends what is pending
+// and waits for it. When ctx ends first, what is still unsent is abandoned
+// and reported to OnError, a *DeliveryError or a *HoldError, and Close
+// returns ctx's error. Checks, consumes and holds still work after Close;
+// Track, a settle and a release answer ErrClosed.
+func (c *Client) Close(ctx context.Context) error {
+	err := c.batcher.close(ctx)
+	if qerr := c.queue.Close(ctx); qerr != nil && err == nil {
+		err = fmt.Errorf("billing: closed before every settle and release was sent: %w", qerr)
+	}
+	return err
+}
 
 // report hands an undelivered send to OnError, or logs it.
 func (c *Client) report(err error) {
