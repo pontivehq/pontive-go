@@ -29,7 +29,8 @@ const (
 	retryWindow = time.Minute
 	// maxRemembered bounds the attempts a binding remembers.
 	maxRemembered = 256
-	// eventType is every line's usage event type (pontive-spec 57 §7.4).
+	// eventType is every line's usage event type, before any KeyPrefix
+	// (pontive-spec 57 §7.4).
 	eventType  = "llm_call"
 	warnPrefix = "[pontive] "
 )
@@ -242,7 +243,7 @@ func (b *binding) hold(r *request, transactionID string, input int64, estimated 
 	}
 	props["model"] = r.model
 	line := func(feature string, quantity int64, estimated bool) billing.HoldLine {
-		return billing.HoldLine{Feature: feature, Quantity: strconv.FormatInt(max(1, quantity), 10), EventType: eventType, Properties: props, Estimated: estimated}
+		return billing.HoldLine{Feature: feature, Quantity: strconv.FormatInt(max(1, quantity), 10), EventType: b.eventType, Properties: props, Estimated: estimated}
 	}
 	f := b.features
 	var lines []billing.HoldLine

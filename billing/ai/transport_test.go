@@ -861,6 +861,69 @@ func TestTheRequestsFeatureIsOneACall(t *testing.T) {
 	})
 }
 
+func TestAKeyPrefixNamesThePresetsKeysAndTheEventTypeAsBillingRendersThem(t *testing.T) {
+	for _, prefix := range []string{"acme", "acme_"} {
+		t.Run(prefix, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				e := newEnv(t)
+				e.provider.then(routeChat, answerJSON(`{"usage":{"prompt_tokens":5,"completion_tokens":2}}`))
+				ctx := e.bind(t.Context(), KeyPrefix(prefix), Features(FeatureKeys{Requests: "ai_requests"}), Preset(PresetStarter))
+				res, err := e.post(ctx, t, chatURL, chatBody, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_ = read(t, res)
+				e.flush(t)
+				hold := e.billing.holds(t)[0]
+				want := []string{"acme_llm_input_tokens", "acme_llm_cached_input_tokens", "acme_llm_cache_write_tokens", "acme_llm_output_tokens", "ai_requests"}
+				if got := featureOrder(t, hold); !reflect.DeepEqual(got, want) {
+					t.Fatalf("held: %v", got)
+				}
+				for f, l := range lines(t, hold) {
+					if l["event_type"] != "acme_llm_call" {
+						t.Fatalf("%s: event type %v", f, l["event_type"])
+					}
+				}
+				if got := quantities(t, e.billing.settles(t)[0]); !reflect.DeepEqual(got, map[string]string{"acme_llm_input_tokens": "5", "acme_llm_output_tokens": "2", "ai_requests": "1"}) {
+					t.Fatalf("settled: %v", got)
+				}
+			})
+		})
+	}
+}
+
+func TestAKeyPrefixLeavesYourOwnFeaturesAsGiven(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		e := newEnv(t)
+		e.provider.then(routeChat, answerJSON(`{"usage":{"prompt_tokens":5,"completion_tokens":2}}`))
+		ctx := e.bind(t.Context(), KeyPrefix("acme"), Features(FeatureKeys{Input: "tokens_in", Output: "tokens_out"}))
+		res, err := e.post(ctx, t, chatURL, chatBody, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = read(t, res)
+		e.flush(t)
+		hold := e.billing.holds(t)[0]
+		if got := featureOrder(t, hold); !reflect.DeepEqual(got, []string{"tokens_in", "tokens_out"}) || lines(t, hold)["tokens_in"]["event_type"] != "acme_llm_call" {
+			t.Fatalf("held: %v", lines(t, hold))
+		}
+	})
+}
+
+func TestJoinKeyIsBillings(t *testing.T) {
+	for _, c := range []struct{ prefix, want string }{
+		{"", "llm_call"},
+		{"acme", "acme_llm_call"},
+		{"acme_", "acme_llm_call"},
+		// billing drops one trailing underscore, not all of them.
+		{"acme__", "acme__llm_call"},
+	} {
+		if got := joinKey(c.prefix, "llm_call"); got != c.want {
+			t.Errorf("%q: %q, want %q", c.prefix, got, c.want)
+		}
+	}
+}
+
 func TestACount405IsNotAskedAgain(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		e := newEnv(t)

@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/pontivehq/pontive-go/billing"
@@ -166,17 +167,45 @@ func Preset(key string) Option {
 }
 
 // Features takes your own feature keys; with Preset, merged over the
-// preset's, so a key left empty keeps the preset's.
+// preset's, so a key left empty keeps the preset's. They are taken as
+// given, without the KeyPrefix.
 func Features(f FeatureKeys) Option {
 	return func(b *binding) { b.own = f }
 }
 
-// resolve is the binding's feature keys, from its Preset and Features.
+// KeyPrefix is the key_prefix the catalog template was rendered with, so
+// the preset's feature keys and the lines' event type are the keys billing
+// rendered: {prefix}_{key}, one trailing underscore of the prefix dropped,
+// or the key alone when the prefix is empty. Keys given with Features are
+// taken as given.
+func KeyPrefix(prefix string) Option {
+	return func(b *binding) { b.keyPrefix = prefix }
+}
+
+// joinKey is a key under a catalog template's key_prefix, as billing
+// renders it.
+func joinKey(prefix, name string) string {
+	if prefix == "" {
+		return name
+	}
+	return strings.TrimSuffix(prefix, "_") + "_" + name
+}
+
+// resolve is the binding's feature keys, from its Preset, KeyPrefix and
+// Features, and its lines' event type.
 func (b *binding) resolve() {
 	if b.preset == "" && b.own == (FeatureKeys{}) {
 		b.preset = PresetStarter
 	}
+	b.eventType = joinKey(b.keyPrefix, eventType)
 	b.features = presets[b.preset]
+	for _, k := range [...]*string{
+		&b.features.Input, &b.features.Output, &b.features.CachedInput, &b.features.CacheWrite, &b.features.Requests,
+	} {
+		if *k != "" {
+			*k = joinKey(b.keyPrefix, *k)
+		}
+	}
 	for _, k := range [...]struct {
 		to *string
 		v  string
@@ -286,8 +315,10 @@ func Estimate(divisor float64, allowance int64) Option {
 type binding struct {
 	ents             *billing.TokenEntitlements
 	preset           string
+	keyPrefix        string
 	own              FeatureKeys
 	features         FeatureKeys
+	eventType        string
 	properties       map[string]any
 	ttl              time.Duration
 	defaultMaxOutput int64
