@@ -37,7 +37,7 @@ func Example() {
 		var apiErr *management.APIError
 		switch {
 		case errors.Is(err, billing.ErrCustomerUnresolved):
-			http.Error(w, "no billing account for this caller", http.StatusPaymentRequired)
+			http.Error(w, "no billing account for this caller", http.StatusUnprocessableEntity) // customer_unresolved, as the API answers it
 			return
 		case errors.Is(err, management.ErrConsumeBusy) && errors.As(err, &apiErr):
 			// Still busy after the retries: ask the caller to come back.

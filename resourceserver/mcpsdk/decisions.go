@@ -3,13 +3,23 @@ package mcpsdk
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/pontivehq/pontive-go/approval"
 	"github.com/pontivehq/pontive-go/decisions"
+)
+
+// The input request a 2026-07-28 client is asked to fulfill for a
+// decision's approval, and the state its retry echoes: the approval
+// request's id. Distinct from ToolScopes', so both may be mounted.
+const (
+	decisionInputKey    = "pontive_decision_approval"
+	decisionStatePrefix = "pontive_decision_approval:"
 )
 
 // ToolDecision is how a paid tool's calls are decided (pontive-spec 56):
@@ -30,8 +40,18 @@ type ToolDecision struct {
 // the decision allowed it, with the decision in its context
 // (decisions.DecisionFrom), or the hold (decisions.HoldFrom), which the
 // tool settles with what the call used. A refusal is the call's tool error
-// result naming the reason, and the approval page when a person must
-// approve; the client's next call goes ahead once approved.
+// result naming the reason.
+//
+// While a person must approve the call, a client that declared URL-mode
+// elicitation is asked to open the approval page, as ToolScopes does for
+// its gate, and once it answers the call is decided again with the same
+// transaction id: the tool runs if the person approved by then. A client on
+// MCP 2025-11-25 or earlier is sent elicitation/create during the call; one
+// on 2026-07-28 gets an input-required result carrying it, and its retry
+// carries the answer. Otherwise, or when the retry still waits, the tool
+// error names the approval page, and the client's next call goes ahead once
+// approved. Do not use the input request key "pontive_decision_approval" in
+// a tool.
 //
 // A hold the tool left open when it returns is released when the call
 // failed (an error, a tool error result or a panic) and settled at its held
@@ -64,16 +84,19 @@ func ToolDecisions(d *decisions.Client, tools map[string]ToolDecision) mcp.Middl
 			if !ok || (td.Consume == nil && td.Hold == nil) {
 				return next(ctx, method, req)
 			}
-			run := func(ctx context.Context) (mcp.Result, error) { return next(ctx, method, req) }
+			// A 2026-07-28 client's retry carries its answer to the approval
+			// elicitation; the tool sees the call without it.
+			answered, call := decisionAnswer(call)
+			run := func(ctx context.Context) (mcp.Result, error) { return next(ctx, method, call) }
 			if td.Hold != nil {
-				return decideHold(ctx, d, call, td.Hold, run)
+				return decideHold(ctx, d, call, answered, td.Hold, run)
 			}
-			return decideConsume(ctx, d, call, td.Consume, run)
+			return decideConsume(ctx, d, call, answered, td.Consume, run)
 		}
 	}
 }
 
-func decideConsume(ctx context.Context, d *decisions.Client, call *mcp.CallToolRequest, build func(*mcp.CallToolRequest) (decisions.ConsumeRequest, error), run func(context.Context) (mcp.Result, error)) (mcp.Result, error) {
+func decideConsume(ctx context.Context, d *decisions.Client, call *mcp.CallToolRequest, answered bool, build func(*mcp.CallToolRequest) (decisions.ConsumeRequest, error), run func(context.Context) (mcp.Result, error)) (mcp.Result, error) {
 	p := PrincipalFrom(call)
 	if p == nil {
 		return unverified(call.Params.Name), nil
@@ -86,14 +109,14 @@ func decideConsume(ctx context.Context, d *decisions.Client, call *mcp.CallToolR
 		return undecided(call.Params.Name, err), nil
 	}
 	req.Approval = approvalOf(call, req.Approval)
-	dec, err := d.RequireAndConsume(ctx, p, req)
-	if err != nil {
-		return refusedDecision(ctx, call.Params.Name, err)
+	dec, answer, err := withApproval(ctx, call, answered, func() (*decisions.Decision, error) { return d.RequireAndConsume(ctx, p, req) })
+	if answer != nil || err != nil {
+		return answer, err
 	}
 	return run(decisions.WithDecision(ctx, dec))
 }
 
-func decideHold(ctx context.Context, d *decisions.Client, call *mcp.CallToolRequest, build func(*mcp.CallToolRequest) (decisions.HoldRequest, error), run func(context.Context) (mcp.Result, error)) (res mcp.Result, err error) {
+func decideHold(ctx context.Context, d *decisions.Client, call *mcp.CallToolRequest, answered bool, build func(*mcp.CallToolRequest) (decisions.HoldRequest, error), run func(context.Context) (mcp.Result, error)) (res mcp.Result, err error) {
 	p := PrincipalFrom(call)
 	if p == nil {
 		return unverified(call.Params.Name), nil
@@ -106,9 +129,9 @@ func decideHold(ctx context.Context, d *decisions.Client, call *mcp.CallToolRequ
 		return undecided(call.Params.Name, err), nil
 	}
 	req.Approval = approvalOf(call, req.Approval)
-	h, err := d.RequireAndHold(ctx, p, req)
-	if err != nil {
-		return refusedDecision(ctx, call.Params.Name, err)
+	h, answer, err := withApproval(ctx, call, answered, func() (*decisions.Hold, error) { return d.RequireAndHold(ctx, p, req) })
+	if answer != nil || err != nil {
+		return answer, err
 	}
 	defer func() {
 		if v := recover(); v != nil {
@@ -122,6 +145,79 @@ func decideHold(ctx context.Context, d *decisions.Client, call *mcp.CallToolRequ
 		finishHold(ctx, h, err != nil || r == nil || r.IsError)
 	}()
 	return run(decisions.WithHold(ctx, h))
+}
+
+// withApproval decides the call, and when a person must approve it first
+// and the client declared URL-mode elicitation, asks the client to open the
+// approval page, as ToolScopes does for its gate, then decides again with
+// the same transaction id: during the call on MCP 2025-11-25 and earlier,
+// and on 2026-07-28 by an input-required result whose retry carries the
+// answer, which is decided again whatever the client answered, as
+// ToolScopes checks its gate again, and never elicited twice. answer, when
+// set, is the call's result instead: a refusal's tool error, naming the
+// approval page when the client cannot elicit, or the input-required
+// result.
+func withApproval[T any](ctx context.Context, call *mcp.CallToolRequest, answered bool, decide func() (T, error)) (v T, answer mcp.Result, err error) {
+	name := call.Params.Name
+	v, err = decide()
+	if err == nil {
+		return v, nil, nil
+	}
+	var ae *approval.RequiredError
+	if answered || !errors.As(err, &ae) || ae.Reason != approval.ReasonRequired || ae.URL() == "" || ae.RequestID() == "" || !elicitsURL(call) {
+		// A retry that answered the elicitation is not asked again.
+		answer, err = refusedDecision(ctx, name, err)
+		return v, answer, err
+	}
+	params := &mcp.ElicitParams{
+		Mode:          "url",
+		Message:       fmt.Sprintf("The call to %s needs a person's approval. Open the page to approve or deny it.", name),
+		URL:           ae.URL(),
+		ElicitationID: ae.RequestID(),
+	}
+	if call.ProtocolVersion() >= protocolMRTR {
+		return v, &mcp.CallToolResult{
+			InputRequests: mcp.InputRequestMap{decisionInputKey: params},
+			RequestState:  decisionStatePrefix + ae.RequestID(),
+		}, nil
+	}
+	res, elicitErr := call.Session.Elicit(ctx, params)
+	if ctx.Err() != nil {
+		return v, nil, ctx.Err()
+	}
+	if elicitErr != nil || res == nil || res.Action != "accept" {
+		// No back channel, the client failed, or the user would not open
+		// the page: the tool error still names the URL.
+		answer, err = refusedDecision(ctx, name, err)
+		return v, answer, err
+	}
+	if v, err = decide(); err != nil {
+		answer, err = refusedDecision(ctx, name, err)
+	}
+	return v, answer, err
+}
+
+// decisionAnswer finds the client's answer to a decision's approval
+// elicitation in a retried call, and the call as the tool sees it: without
+// that answer and the state that came with it.
+func decisionAnswer(call *mcp.CallToolRequest) (bool, *mcp.CallToolRequest) {
+	if _, ok := call.Params.InputResponses[decisionInputKey]; !ok {
+		return false, call
+	}
+	params := *call.Params
+	params.InputResponses = make(mcp.InputResponseMap, len(call.Params.InputResponses))
+	for k, v := range call.Params.InputResponses {
+		if k != decisionInputKey {
+			params.InputResponses[k] = v
+		}
+	}
+	if len(params.InputResponses) == 0 {
+		params.InputResponses = nil
+	}
+	if strings.HasPrefix(params.RequestState, decisionStatePrefix) {
+		params.RequestState = ""
+	}
+	return true, &mcp.CallToolRequest{Session: call.Session, Params: &params, Extra: call.Extra, ID: call.ID}
 }
 
 // finishHold closes a hold its tool left open: released when the call

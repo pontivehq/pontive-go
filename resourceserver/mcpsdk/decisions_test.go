@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -90,10 +91,18 @@ type paidFixture struct {
 // newPaidFixture serves an MCP server whose tools pay and summarize are
 // decided by ToolDecisions: pay consumes, summarize holds, and settles
 // what its arguments name.
-func newPaidFixture(t *testing.T, stateless bool, withTransactionID bool) *paidFixture {
+func newPaidFixture(t *testing.T, stateless, withTransactionID, scoped bool) *paidFixture {
 	t.Helper()
 	f := &paidFixture{is: testissuer.New(t), host: &decisionsHost{}}
-	rs, err := resourceserver.New(resourceserver.Config{Issuers: []string{f.is.URL}, Resource: resource})
+	cfg := resourceserver.Config{Issuers: []string{f.is.URL}, Resource: resource}
+	if scoped {
+		// ToolScopes before the decisions, as their docs say to mount them;
+		// its gate asks the authz host nothing for a tool no approval scope
+		// reaches, and its continuation key is the credential's.
+		cfg.Scopes = []resourceserver.Scope{{Key: "invoices:pay", Tools: []resourceserver.Tool{{Name: "pay"}}}}
+		cfg.Approvals = &resourceserver.Approvals{Credential: pontive.SecretKey("pontive_sk_us_test"), AuthzURL: "http://127.0.0.1:1", APIID: "api_1"}
+	}
+	rs, err := resourceserver.New(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,6 +124,9 @@ func newPaidFixture(t *testing.T, stateless bool, withTransactionID bool) *paidF
 		f.record("pay")
 		if decisions.DecisionFrom(ctx) == nil {
 			return nil, nil, errorText("pay ran without its decision")
+		}
+		if req.Params.RequestState != "" || req.Params.InputResponses != nil {
+			return nil, nil, errorText("pay saw the approval's answer")
 		}
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "paid"}}}, nil, nil
 	})
@@ -142,6 +154,9 @@ func newPaidFixture(t *testing.T, stateless bool, withTransactionID bool) *paidF
 		_ = json.Unmarshal(call.Params.Arguments, &args)
 		s, _ := args["idempotency_key"].(string)
 		return s
+	}
+	if scoped {
+		server.AddReceivingMiddleware(mcpsdk.ToolScopes(rs))
 	}
 	server.AddReceivingMiddleware(mcpsdk.ToolDecisions(f.d, map[string]mcpsdk.ToolDecision{
 		"pay": {Consume: func(call *mcp.CallToolRequest) (decisions.ConsumeRequest, error) {
@@ -183,13 +198,31 @@ func (f *paidFixture) runs() int {
 
 func (f *paidFixture) connect(t *testing.T, stateless bool) *mcp.ClientSession {
 	t.Helper()
-	token := f.is.AccessToken(resource, testissuer.Claims{"org_id": "org_acme", "act": map[string]any{"sub": "agt_1"}})
+	return f.connectEliciting(t, stateless, "", nil)
+}
+
+// connectEliciting is a client declaring URL-mode elicitation when answer
+// is set, answering it so and noting each request in elicited.
+func (f *paidFixture) connectEliciting(t *testing.T, stateless bool, answer string, elicited *[]*mcp.ElicitParams) *mcp.ClientSession {
+	t.Helper()
+	token := f.is.AccessToken(resource, testissuer.Claims{"org_id": "org_acme", "act": map[string]any{"sub": "agt_1"}, "scope": "openid invoices:pay"})
 	version := legacy
 	if stateless {
 		version = ""
 	}
+	opts := &mcp.ClientOptions{}
+	if answer != "" {
+		var mu sync.Mutex
+		opts.Capabilities = &mcp.ClientCapabilities{Elicitation: &mcp.ElicitationCapabilities{URL: &mcp.URLElicitationCapabilities{}}}
+		opts.ElicitationHandler = func(_ context.Context, req *mcp.ElicitRequest) (*mcp.ElicitResult, error) {
+			mu.Lock()
+			*elicited = append(*elicited, req.Params)
+			mu.Unlock()
+			return &mcp.ElicitResult{Action: answer}, nil
+		}
+	}
 	transport := &mcp.StreamableClientTransport{Endpoint: f.url, HTTPClient: &http.Client{Transport: bearerTransport{token}}, MaxRetries: -1}
-	session, err := mcp.NewClient(&mcp.Implementation{Name: "agent", Version: "1.0.0"}, nil).
+	session, err := mcp.NewClient(&mcp.Implementation{Name: "agent", Version: "1.0.0"}, opts).
 		Connect(context.Background(), transport, &mcp.ClientSessionOptions{ProtocolVersion: version})
 	if err != nil {
 		t.Fatal(err)
@@ -208,7 +241,7 @@ func callTool(t *testing.T, s *mcp.ClientSession, name string, args map[string]a
 }
 
 func TestToolDecisionsConsumeBeforeTheToolRuns(t *testing.T) {
-	f := newPaidFixture(t, false, false)
+	f := newPaidFixture(t, false, false, false)
 	s := f.connect(t, false)
 	if text, isError := callTool(t, s, "pay", nil); isError || text != "paid" {
 		t.Fatalf("an allowed call: %v %q", isError, text)
@@ -246,13 +279,13 @@ func TestToolDecisionsConsumeBeforeTheToolRuns(t *testing.T) {
 }
 
 func TestToolDecisionsOnAStatelessServerNeedATransactionID(t *testing.T) {
-	f := newPaidFixture(t, true, false)
+	f := newPaidFixture(t, true, false, false)
 	s := f.connect(t, true)
 	if text, isError := callTool(t, s, "pay", nil); !isError || !strings.Contains(text, "TransactionID") || len(f.host.sent()) != 0 || f.runs() != 0 {
 		t.Fatalf("no session id: %v %q", isError, text)
 	}
 
-	f = newPaidFixture(t, true, true)
+	f = newPaidFixture(t, true, true, false)
 	s = f.connect(t, true)
 	if text, isError := callTool(t, s, "pay", map[string]any{"idempotency_key": "key_1"}); isError || text != "paid" {
 		t.Fatalf("the builder's transaction id: %v %q", isError, text)
@@ -263,7 +296,7 @@ func TestToolDecisionsOnAStatelessServerNeedATransactionID(t *testing.T) {
 }
 
 func TestToolDecisionsCloseTheHoldTheToolLeftOpen(t *testing.T) {
-	f := newPaidFixture(t, false, false)
+	f := newPaidFixture(t, false, false, false)
 	f.host.answers = []string{held, held, held}
 	s := f.connect(t, false)
 	for _, outcome := range []string{"settle", "fail", "nothing"} {
@@ -281,5 +314,60 @@ func TestToolDecisionsCloseTheHoldTheToolLeftOpen(t *testing.T) {
 	}
 	if f.host.decisions[0]["mode"] != "hold" {
 		t.Fatalf("the decision sent %v", f.host.decisions[0])
+	}
+}
+
+// pontive-spec 56 §6.2: a decision's approval is asked for by URL-mode
+// elicitation, as ToolScopes asks for its gate's, then decided again with
+// the same transaction id. MCP 2025-11-25 elicits during the call; 2026-07-28
+// answers input required, and the client's retry carries the answer.
+func TestToolDecisionsElicitTheApprovalThenDecideAgain(t *testing.T) {
+	for _, c := range []struct{ stateless, scoped bool }{{false, false}, {true, false}, {false, true}, {true, true}} {
+		stateless := c.stateless
+		f := newPaidFixture(t, stateless, stateless, c.scoped)
+		f.host.answers = []string{needsApproval, consumed}
+		var elicited []*mcp.ElicitParams
+		s := f.connectEliciting(t, stateless, "accept", &elicited)
+		args := map[string]any{"idempotency_key": "key_1"}
+		if text, isError := callTool(t, s, "pay", args); isError || text != "paid" || f.runs() != 1 {
+			t.Fatalf("%+v: %v %q, ran %d", c, isError, text, f.runs())
+		}
+		if len(elicited) != 1 || elicited[0].Mode != "url" || elicited[0].URL != approvalURL || elicited[0].ElicitationID != "apr_1" {
+			t.Fatalf("stateless %v: elicited %+v", stateless, elicited)
+		}
+		sent := f.host.sent()
+		if len(sent) != 2 || sent[0]["transaction_id"] != sent[1]["transaction_id"] || !reflect.DeepEqual(sent[0], sent[1]) {
+			t.Fatalf("stateless %v: the decision was not asked again as it was: %v", stateless, sent)
+		}
+	}
+}
+
+func TestToolDecisionsFallBackToTheToolErrorWhenTheApprovalWaits(t *testing.T) {
+	for _, stateless := range []bool{false, true} {
+		// The person has not approved by the time the client answers: the
+		// retry is not elicited again, and its tool error names the page.
+		f := newPaidFixture(t, stateless, stateless, false)
+		f.host.answers = []string{needsApproval, needsApproval}
+		var elicited []*mcp.ElicitParams
+		s := f.connectEliciting(t, stateless, "accept", &elicited)
+		text, isError := callTool(t, s, "pay", map[string]any{"idempotency_key": "key_1"})
+		if !isError || !strings.Contains(text, approvalURL) || f.runs() != 0 || len(elicited) != 1 || len(f.host.sent()) != 2 {
+			t.Fatalf("stateless %v: %v %q, ran %d, elicited %d, decided %d", stateless, isError, text, f.runs(), len(elicited), len(f.host.sent()))
+		}
+
+		// A client that declines the page is not asked twice. On 2026-07-28
+		// its retry is decided again, as ToolScopes checks its gate's again.
+		f = newPaidFixture(t, stateless, stateless, false)
+		f.host.answers = []string{needsApproval, needsApproval}
+		elicited = nil
+		s = f.connectEliciting(t, stateless, "decline", &elicited)
+		text, isError = callTool(t, s, "pay", map[string]any{"idempotency_key": "key_1"})
+		decided := 1
+		if stateless {
+			decided = 2
+		}
+		if !isError || !strings.Contains(text, approvalURL) || f.runs() != 0 || len(elicited) != 1 || len(f.host.sent()) != decided {
+			t.Fatalf("stateless %v, declined: %v %q, ran %d, elicited %d, decided %d", stateless, isError, text, f.runs(), len(elicited), len(f.host.sent()))
+		}
 	}
 }
