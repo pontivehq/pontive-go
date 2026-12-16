@@ -22,6 +22,7 @@ Go 1.25 or later. One dependency, [`go-jose`](https://github.com/go-jose/go-jose
 | [`authz`](https://pkg.go.dev/github.com/pontivehq/pontive-go/authz) | Permission checks and listings for a verified principal, delegated agents included (AuthZEN). |
 | [`approval`](https://pkg.go.dev/github.com/pontivehq/pontive-go/approval) | Agent approvals: the "approval required" error, the details digest, and CIBA for agents that ask a person in advance. |
 | [`billing`](https://pkg.go.dev/github.com/pontivehq/pontive-go/billing) | Usage billed to a verified caller's organization and attributed to who used, the user, the agent acting for them or the third-party client they came through: batched usage events, entitlement checks and consumes. |
+| [`billing/ai`](https://pkg.go.dev/github.com/pontivehq/pontive-go/billing/ai) | LLM calls made with the OpenAI and Anthropic Go SDKs metered for the verified caller: an `http.RoundTripper` that holds the worst case before the provider is called, counts tokens near a limit, and settles the tokens used, streamed or not, off the response path. |
 | [`decisions`](https://pkg.go.dev/github.com/pontivehq/pontive-go/decisions) | A paid call decided in one request: whether the verified caller may do it, its approval, and the consume or the hold of what it costs, with typed refusals, `net/http` middleware and holds settled off the response path. |
 | [`management`](https://pkg.go.dev/github.com/pontivehq/pontive-go/management) | The management API client: users, organizations, apps, roles, webhooks, billing and the rest, one method per operation. |
 
@@ -258,6 +259,31 @@ err = b.Usage.FromToken(p).Track(ctx, billing.Event{
 - **Checks and consumes.** `Check` and `Consume` name the same Customer and actor, and answer the API's `Warnings`; a denial is `Allowed: false` with a `Reason`, not an error. A consume is idempotent on its transaction id, so a `429 consume_busy` is retried after its `Retry-After`, as a 5xx is; one still busy after the retries matches `management.ErrConsumeBusy`, and `apiErr.RetryAfter()` says when to try again.
 - **Actor limits.** A limit on a member, an agent or third-party clients denies with `Reason` `actor_limit_reached`. The answer's `ActorLimitReached()` is then the actor limit that refused: its id, `Source` (`plan`, `manual` or `customer`), `Target`, `Counts`, `Measure`, `Allowance` and `Used` before the request; otherwise `MeteredLimit()` is the metered feature's. Both read the management client's own `Billing.Entitlements` answers and the end user's `Me.Billing.CheckEntitlement` too. The vendor's limits are `Billing.ActorLimits`; an end customer's, with their `me` token, `Me.Billing.ListActorLimits`, `SetActorLimit` and `DeleteActorLimit`.
 - **Without a token.** `b.Usage.Track(ctx, billing.Event{CustomerID: "cus_…", …})` names the Customer itself, and sends `Attribution` as you assert it, for an `external` actor of your own; a key with only the `usage_ingest` role can do this and nothing more.
+- **Holds.** `b.Entitlements.FromToken(p).Hold(ctx, billing.HoldRequest{Lines: …, TransactionID: …})` holds a call's worst case before it runs, every line or none; a refusal is `Allowed: false` with a `Reason`. `h.Settle(lines...)`, `h.SettleHeld()` and `h.Release()` return at once and are sent in the background, retried by the hold's id until billing answers or the hold expires; a failure reaches `Config.OnError` as a `*billing.HoldError`, and `Flush` and `Close` wait for them. When billing does not answer, the lines' features' `on_unavailable`, as this process last saw it for the payer, decides: all `allow` is an `Unavailable` hold whose settle writes the usage once billing answers; otherwise `billing.ErrUnavailable`. `ReleaseHold(transactionID)` frees a hold that may have landed when billing did not answer.
+
+## Meter LLM calls
+
+`billing/ai` meters the calls your backend makes with the official [OpenAI](https://github.com/openai/openai-go) and [Anthropic](https://github.com/anthropics/anthropic-sdk-go) Go SDKs, or any client that speaks their APIs, for the caller a resource server verified, on the `ai_credits_starter` catalog template's features. Give the SDK's HTTP client the transport, and bind each request's context:
+
+```go
+hc := &http.Client{Transport: ai.Transport(nil)} // wraps http.DefaultTransport
+client := openai.NewClient(option.WithHTTPClient(hc))
+
+ctx := ai.Bind(r.Context(), b.Entitlements.FromToken(p), ai.Preset(ai.PresetStarter))
+resp, err := client.Chat.Completions.New(ctx, params)
+var refused *ai.RefusedError
+if errors.As(err, &refused) {
+	// refused before the provider was called: refused.Reason, refused.ActorLimitReached()
+}
+```
+
+- **What is metered.** A POST to a path ending in `/chat/completions`, `/responses`, `/messages` or `/embeddings`, under any base URL, so Azure OpenAI and gateways that speak those APIs are metered too. Anything else passes through. A call whose context has no binding is sent unmetered with a one-time warning, or refused with `ai.ErrUnbound` on an `ai.Strict()` transport.
+- **One blocking call.** Each attempt holds its worst case for the caller's Customer, attributed as the token attributes it: the input at an estimate, the UTF-8 bytes of its text ÷ 3 plus 1,600 tokens per image, audio or file part, and the output at the request's maximum, or 4,096 when it names none. The hold is the only call made before the provider's.
+- **Counting near a limit.** When the hold is refused for an amount, or allowed near a limit (`estimate_margin` 0.5), the provider's free count endpoint gives the exact input, under the call's own credentials, and the call is held again with it: Anthropic's `POST /v1/messages/count_tokens`, OpenAI's `POST /v1/responses/input_tokens`. Chat Completions, Embeddings, a request with an Anthropic server tool or a `url` or `file` source, and a base URL whose count answers 404 keep the estimate. `ai.CountTokens(ai.CountAlways)` counts before every hold; `ai.CountNever` never does.
+- **Settle and release.** The tokens the response reports are settled once its body ends or is closed, one line per token type, cached and cache-write input apart, with the response's `model` and `request_id`. A streamed Chat Completions call gets `stream_options.include_usage` when it does not set it. A stream stopped early settles the last usage the provider reported, or the input held and a token per content delta received, marked `estimated`. A provider error or a network failure releases the hold; the SDK's retry is held again under the same transaction id. Settles and releases go through the billing client in the background, so `Close` it on shutdown.
+- **Retries.** The SDKs retry an attempt that failed, an error the transport returns included. The transport tells a retry from a new call by the SDK's `X-Stainless-Retry-Count` header and the request itself, holds it under the call's transaction id, and answers a refusal again without asking billing. `ai.WithTransactionID(ctx, id)` fixes the call's id; otherwise each call gets its own.
+- **When billing does not answer.** The template's token features are `on_unavailable: deny`, so the call fails with `billing.ErrUnavailable`; with `allow` on every line it goes ahead and its usage is written once billing answers.
+- **Options.** `ai.Preset`, or `ai.Features` for your own feature keys; `ai.Properties`, added to every line's usage event; `ai.HoldTTL`; `ai.DefaultMaxOutput`; `ai.CountTokens`; `ai.CountMargin`; `ai.Estimate(divisor, allowance)`. A failed settle reaches the billing client's `Config.OnError`.
 
 ## Decide a paid call
 
@@ -372,11 +398,12 @@ case errors.Is(err, platform.ErrTenancyModeB2B): // already b2b
 
 ## Examples
 
-[`examples/`](examples) is a separate module (so chi never reaches your `go.sum`):
+[`examples/`](examples) is a separate module (so chi and the provider SDKs never reach your `go.sum`):
 
 - [`examples/api`](examples/api): an API on `net/http`.
 - [`examples/api-chi`](examples/api-chi): the same API on chi, with a test against a local mock issuer.
 - [`examples/mcp`](examples/mcp): an MCP server on the official MCP Go SDK, with per-tool scopes, the approval gate and a test.
+- [`examples/ai`](examples/ai): an API whose OpenAI and Anthropic calls are metered for the caller, with a test running both SDKs against fake providers.
 - [`examples/webapp`](examples/webapp): a web app with sign-in.
 
 ## Design notes
