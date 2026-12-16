@@ -70,3 +70,72 @@ func ExampleOnResponse() {
 		log.Println("the policy changed since it was read")
 	}
 }
+
+// Render the AI credits starter and import it with mode create_only, which
+// adds what the catalog lacks and never changes what it has: a dry run
+// first, then the plan applied.
+func ExampleBillingCatalogTemplatesService_Render() {
+	ctx := context.Background()
+	client, _ := management.New(management.Config{})
+
+	rendered, err := client.Billing.Catalog.Templates.Render(ctx, management.TemplateAICreditsStarter, &management.RenderCatalogTemplateRequest{
+		Parameters: map[string]any{"currency": "EUR", "key_prefix": "ai", "markup": "0.25"},
+	})
+	var apiErr *management.APIError
+	if errors.Is(err, management.ErrTemplateParametersInvalid) && errors.As(err, &apiErr) {
+		for _, d := range apiErr.Details {
+			log.Printf("%s: %s", d.Field, d.Message) // parameters.markup: …
+		}
+		return
+	}
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	req := rendered.ImportRequest() // a dry run
+	plan, err := client.Billing.Catalog.Import(ctx, req)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if len(plan.Conflicts) > 0 {
+		log.Fatalf("the catalog has %d of these objects already", len(plan.Conflicts))
+	}
+	req.DryRun = management.Ptr(false)
+	if _, err := client.Billing.Catalog.Import(ctx, req); err != nil {
+		log.Fatal(err)
+	}
+}
+
+// Cap the agents an organization installs, and tell the user which limit
+// refused an install.
+func ExampleAPIError_InstalledAgentLimitReached() {
+	ctx := context.Background()
+	client, _ := management.New(management.Config{})
+
+	// At most 2 instance agents keyed research, and 10 agents in all.
+	_, err := client.Organizations.ReplaceAgentLimits(ctx, "org_…", management.AgentLimitSourceManual, &management.SetAgentLimitsRequest{
+		Limits: []management.AgentLimitInput{
+			{Agents: &management.OrganizationAgentFilter{Definer: management.AgentDefinerInstance, Keys: []string{"research"}}, Limit: 2},
+			{Agents: &management.OrganizationAgentFilter{Definer: management.AgentDefinerAny}, Limit: 10},
+		},
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	_, err = client.Organizations.ResumeAgentInstallation(ctx, "org_…", "ain_…")
+	var apiErr *management.APIError
+	if errors.As(err, &apiErr) {
+		if l := apiErr.InstalledAgentLimitReached(); l != nil {
+			fmt.Printf("at most %d %s agents\n", l.Limit, l.Agents.Definer)
+		}
+	}
+
+	limits, err := client.Organizations.GetAgentLimits(ctx, "org_…")
+	if err != nil {
+		log.Fatal(err)
+	}
+	for _, l := range limits.AgentLimitEffective {
+		fmt.Printf("%d of %d, %d left\n", l.Count, l.Limit, l.Remaining())
+	}
+}

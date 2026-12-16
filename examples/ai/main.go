@@ -11,8 +11,9 @@
 //	PONTIVE_SECRET_KEY=… OPENAI_API_KEY=… ANTHROPIC_API_KEY=… \
 //	go run ./ai
 //
-// Import the ai_credits_starter catalog template in the Pontive dashboard
-// first: its features are the ones the calls are held and settled on.
+// Import the ai_credits_starter catalog template first, in the Pontive
+// dashboard or with ../templates: its features are the ones the calls are
+// held and settled on.
 package main
 
 import (

@@ -263,7 +263,7 @@ err = b.Usage.FromToken(p).Track(ctx, billing.Event{
 
 ## Meter LLM calls
 
-`billing/ai` meters the calls your backend makes with the official [OpenAI](https://github.com/openai/openai-go) and [Anthropic](https://github.com/anthropics/anthropic-sdk-go) Go SDKs, or any client that speaks their APIs, for the caller a resource server verified, on the `ai_credits_starter` catalog template's features. Give the SDK's HTTP client the transport, and bind each request's context:
+`billing/ai` meters the calls your backend makes with the official [OpenAI](https://github.com/openai/openai-go) and [Anthropic](https://github.com/anthropics/anthropic-sdk-go) Go SDKs, or any client that speaks their APIs, for the caller a resource server verified, on the `ai_credits_starter` catalog template's features ([import it](#catalog-templates) first). Give the SDK's HTTP client the transport, and bind each request's context:
 
 ```go
 hc := &http.Client{Transport: ai.Transport(nil)} // wraps http.DefaultTransport
@@ -363,12 +363,79 @@ for u, err := range client.Users.All(ctx, &management.ListUsersParams{Search: "a
 - **Credentials.** `Credential` is a `pontive.SecretKey` (the instance's `pontive_sk_…` key, which names its instance and region), a `pontive.TokenFunc`, or `pontive.ClientCredentials` (a service account's, exchanged at `Issuer` and cached). The region picks `https://api.{region}.pontive.com` and the `authz.` and `ingest.` hosts beside it; `ManagementURL` overrides it.
 - **Shape.** Services and methods follow the API's namespaces and operation ids: `client.Users.ListSessions`, `client.Billing.Invoices.GetPDF`, `client.Authn.PasswordPolicy.Update`. Optional body fields are pointers (`management.Ptr`); query and header parameters are a `…Params` struct whose zero values are left out.
 - **Retries.** A 429, a 5xx or a network failure is retried twice with backoff, honouring `Retry-After`, when the call is safe to repeat: any method but `POST`, or a `POST` that takes an idempotency key, which the client sets for you (`management.WithIdempotencyKey` to choose it).
-- **Errors.** A refusal is an `*management.APIError` with the API's `Code`, `Message`, `Details` and `RequestID`; `errors.Is(err, management.ErrNotFound)` and the other sentinels match by status. Actor limits' refusals match their own beside their status's: `ErrActorLimitConflict`, `ErrActorLimitQuotaReached` and `ErrActorLimitFromPlan` (409), `ErrActorLimitNotAllowed` and `ErrActorLimitNotEditable` (403), `ErrActorLimitTargetInvalid` and `ErrActorLimitMeasureUnsupported` (422).
+- **Errors.** A refusal is an `*management.APIError` with the API's `Code`, `Message`, `Details` and `RequestID`; `errors.Is(err, management.ErrNotFound)` and the other sentinels match by status. Actor limits' refusals match their own beside their status's: `ErrActorLimitConflict`, `ErrActorLimitQuotaReached` and `ErrActorLimitFromPlan` (409), `ErrActorLimitNotAllowed` and `ErrActorLimitNotEditable` (403), `ErrActorLimitTargetInvalid` and `ErrActorLimitMeasureUnsupported` (422). So do `ErrInstalledAgentLimitReached` (409) and the catalog templates' `ErrTemplateNotFound` (404) and `ErrTemplateParametersInvalid` (422).
 - **Null.** An optional request field is a pointer, set with `management.Ptr`, and nil leaves it out. Only a field where null clears something, an update's field the API resets when it is null, is a `management.Nullable[T]`, because it has three states a pointer cannot tell apart: its zero value leaves the field out, so the API keeps what it has, `management.Null[T]()` sends null, which clears it, and `management.Value(v)` sends `v`, as in `&management.UpdateAgentRequest{JWKSURI: management.Null[string]()}` or `&management.UpdateActorLimitRequest{WarnAt: management.Value([]int64{50, 80})}`. An answer's field that may be null is a pointer, nil when null, such as an actor limit's `Used`.
 - **Lists in requests.** A nil slice or map is left out; an empty one is sent as `[]` or `{}`, which clears a list the API replaces whole, such as an agent's `Metadata`.
 - **Headers.** `management.OnResponse(func(*http.Response))` reads a response header, such as the `ETag` an `If-Match` update needs.
 - **Billing** is typed like the rest: `client.Billing.Customers.Create(ctx, &management.CreateCustomerRequest{Name: management.Ptr("Acme")})` returns a `*management.Customer`, and `client.Billing.Usage.CreateEvents` takes `[]management.SentUsageEventInput`.
 The client is generated from the management API's OpenAPI documents; `zz_generated_*.go` is not edited by hand.
+
+### Catalog templates
+
+Billing renders ready-made catalogs, such as `ai_credits_starter`: prepaid AI credits over token meters, priced per model from the providers' list prices, with a free plan, a per-seat plan and an agents add-on, which `billing/ai` meters LLM calls against. Render one with your parameters and import it with mode `create_only`, which adds what your catalog lacks and never changes what it has:
+
+```go
+for t, err := range client.Billing.Catalog.Templates.All(ctx, nil) {
+	// t.Key, t.Version, t.Versions, t.Parameters: each one's Key, Type, Required, DefaultValue, Min, Max, Values
+}
+
+rendered, err := client.Billing.Catalog.Templates.Render(ctx, management.TemplateAICreditsStarter, &management.RenderCatalogTemplateRequest{
+	Parameters: map[string]any{"currency": "EUR", "key_prefix": "ai", "markup": "0.25"}, // the rest at their defaults
+})
+req := rendered.ImportRequest() // mode create_only, a dry run
+plan, err := client.Billing.Catalog.Import(ctx, req)
+// plan.Created, plan.Conflicts: an object the catalog has already, with a difference
+req.DryRun = management.Ptr(false)
+_, err = client.Billing.Catalog.Import(ctx, req)
+```
+
+- **Versions.** `Version` picks one of `t.Versions`, `YYYY-MM`; unset is the latest. A released version never changes, so a render is the same tomorrow.
+- **Parameters.** A decimal is given as a string, a list as `[]string`, and one left out takes its default. An unknown template or version matches `management.ErrTemplateNotFound`; a parameter out of range `management.ErrTemplateParametersInvalid`, with one `Details` entry per parameter, its `Field` `parameters.<key>`.
+- **The document** is an ordinary catalog document, headed by the template's key and version, which the import's `catalog.imported` event and audit entry repeat. It has no catalog rules, which stay yours.
+- **The key.** Listing and rendering need `sys:billing:read` and write nothing; the import needs `sys:billing:manage`. [`examples/templates`](examples/templates) does it from the command line.
+
+### Agents pricing and installed-agent limits
+
+A subscription in quantity mode `agents` is priced per agent installed in the organization: its quantity follows the distinct agents its filter counts, on the organization and its resources.
+
+```go
+_, err := client.Billing.Packages.Create(ctx, &management.CreatePackageRequest{
+	Key: management.Ptr("team"),
+	Subscriptions: []management.PackageSubscriptionInput{{
+		ProductID: management.Ptr("prod_…"),
+		Quantity: &management.CatalogSubscriptionQuantityInput{
+			Mode:   management.Ptr(management.QuantityModeAgents),
+			Agents: management.InstanceAgents("research", "triage"), // or InstanceAgents(), OrganizationAgents(), AnyAgents()
+			Max:    management.Ptr("10"),
+		},
+	}},
+})
+```
+
+- **The filter.** `definer` is `instance`, `organization` or `any`; `InstanceAgents(keys...)` counts the instance agents with one of those `Agent.Key`s, and with none every instance agent no keyed filter of the package names. An `agents` subscription is an organization Customer's only, is never given an initial quantity, and refuses a `set_quantity` edit.
+- **The cap.** A subscription's `Max` becomes the Customer's `AgentLimits` in `client.Billing.Customers.GetAccess`, which billing writes to the organization as its `billing` installed-agent limits. Your own go in the `manual` source:
+
+```go
+_, err = client.Organizations.ReplaceAgentLimits(ctx, "org_…", management.AgentLimitSourceManual, &management.SetAgentLimitsRequest{
+	Limits: []management.AgentLimitInput{
+		{Agents: &management.OrganizationAgentFilter{Definer: management.AgentDefinerAny}, Limit: 10}, // a Limit of 0 blocks every install
+	},
+})
+limits, err := client.Organizations.GetAgentLimits(ctx, "org_…") // an organization member's agent-read token may read it
+for _, l := range limits.AgentLimitEffective {
+	fmt.Printf("%d of %d, %d left\n", l.Count, l.Limit, l.Remaining())
+}
+
+_, err = client.Organizations.ResumeAgentInstallation(ctx, "org_…", "ain_…")
+var apiErr *management.APIError
+if errors.As(err, &apiErr) {
+	if l := apiErr.InstalledAgentLimitReached(); l != nil { // errors.Is(err, management.ErrInstalledAgentLimitReached)
+		// l.Agents.Definer, l.Agents.Keys, l.Limit
+	}
+}
+```
+
+- **What is refused.** An install, an organization agent's creation or a resume that would pass a limit of either source is `409 installed_agent_limit_reached`, and its details name the limit's filter and limit. Lowering a limit removes no installation. `DeleteAgentLimits` removes one source's; while billing is on, only billing writes the `billing` source.
 
 ### The platform API
 
@@ -404,6 +471,7 @@ case errors.Is(err, platform.ErrTenancyModeB2B): // already b2b
 - [`examples/api-chi`](examples/api-chi): the same API on chi, with a test against a local mock issuer.
 - [`examples/mcp`](examples/mcp): an MCP server on the official MCP Go SDK, with per-tool scopes, the approval gate and a test.
 - [`examples/ai`](examples/ai): an API whose OpenAI and Anthropic calls are metered for the caller, with a test running both SDKs against fake providers.
+- [`examples/templates`](examples/templates): a command that lists the catalog templates, renders one and imports it with mode `create_only`, with a test.
 - [`examples/webapp`](examples/webapp): a web app with sign-in.
 
 ## Design notes

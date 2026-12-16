@@ -61,7 +61,10 @@
 // [ErrActorLimitNotAllowed], [ErrActorLimitNotEditable],
 // [ErrActorLimitTargetInvalid] and [ErrActorLimitMeasureUnsupported]; a
 // consume still busy after the retries matches [ErrConsumeBusy], and
-// [APIError.RetryAfter] says when to try again.
+// [APIError.RetryAfter] says when to try again. An install past an
+// organization's installed-agent limit matches
+// [ErrInstalledAgentLimitReached], and a catalog template's render
+// [ErrTemplateNotFound] or [ErrTemplateParametersInvalid].
 //
 // # Entitlement decisions
 //
@@ -74,6 +77,37 @@
 //	if l := res.ActorLimitReached(); l != nil {
 //		// l.ActorLimitID, l.Source, l.Target, l.Used
 //	}
+//
+// # Agents pricing and installed-agent limits
+//
+// A subscription in quantity mode [QuantityModeAgents] counts the distinct
+// agents installed in an organization that its agents filter names:
+// [InstanceAgents], with keys for the instance agents with one of them,
+// [OrganizationAgents] or [AnyAgents]. A Customer's access answers
+// AgentLimits, the max of each such filter, which billing writes to the
+// organization as its [AgentLimitSourceBilling] installed-agent limits.
+// Organizations.ReplaceAgentLimits, GetAgentLimits and DeleteAgentLimits
+// manage them by source; each limit in force comes with its Count, and
+// [EffectiveAgentLimit.Remaining] is what it still admits. An install past
+// a limit is an [*APIError] whose [APIError.InstalledAgentLimitReached] is
+// that limit:
+//
+//	_, err := client.Organizations.ResumeAgentInstallation(ctx, "org_…", "ain_…")
+//	var apiErr *management.APIError
+//	if errors.As(err, &apiErr) {
+//		if l := apiErr.InstalledAgentLimitReached(); l != nil {
+//			// l.Agents.Definer, l.Agents.Keys, l.Limit
+//		}
+//	}
+//
+// # Catalog templates
+//
+// Billing.Catalog.Templates lists the catalog templates billing renders,
+// such as [TemplateAICreditsStarter], with their parameters, and Render
+// renders one into an ordinary catalog document. Import it with mode
+// [ImportModeCreateOnly], which adds what the catalog lacks and never
+// changes what it has: [RenderCatalogTemplateResponse.ImportRequest] is
+// that import, a dry run until DryRun is set to false.
 //
 // [pontive.SecretKey]: https://pkg.go.dev/github.com/pontivehq/pontive-go#SecretKey
 // [pontive.TokenFunc]: https://pkg.go.dev/github.com/pontivehq/pontive-go#TokenFunc
