@@ -7,7 +7,6 @@ import (
 	"math"
 	mrand "math/rand/v2"
 	"net/http"
-	"strconv"
 	"sync"
 	"time"
 
@@ -18,7 +17,8 @@ import (
 
 // The background calls, a [BackgroundError]'s Op.
 const (
-	// OpSettle is a hold's settle.
+	// OpSettle is a hold's settle; for a call let through while billing did
+	// not answer, the hold made then settled.
 	OpSettle = "settle"
 	// OpRelease is a hold's release by its id.
 	OpRelease = "release"
@@ -26,9 +26,9 @@ const (
 	// by authorization in hold mode, or of a hold made while billing did not
 	// answer.
 	OpReleaseByTransaction = "release_by_transaction"
-	// OpIngest is the usage of a call let through while billing did not
-	// answer, sent by ingest.
-	OpIngest = "ingest"
+	// OpConsume is the consume of a call let through while billing did not
+	// answer, sent once billing answers.
+	OpConsume = "consume"
 )
 
 // defaultHoldTTL is billing's, for a hold whose request named none.
@@ -42,15 +42,16 @@ const maxRetryWait = time.Minute
 // the hold expired or Close's context ended. An unsettled hold expires and
 // charges its held amounts.
 type BackgroundError struct {
-	// Op is OpSettle, OpRelease, OpReleaseByTransaction or OpIngest.
+	// Op is OpSettle, OpRelease, OpReleaseByTransaction or OpConsume.
 	Op string
 	// HoldID is the hold's hold_… id, for a settle or a release by id.
 	HoldID string
 	// TransactionID is the call's.
 	TransactionID string
 	// Err is the last failure: a *management.APIError, a
-	// *management.ConnectionError, a context's error, or, for OpIngest,
-	// what the billing package reported.
+	// *management.ConnectionError, a context's error, or, for a call let
+	// through while billing did not answer, the *EntitlementRefusedError
+	// billing answered once it did.
 	Err error
 }
 
@@ -89,8 +90,8 @@ type Hold struct {
 	// Decision is the allowed decision that made the hold.
 	Decision *Decision
 	// ID is the hold's hold_… id; "" for a call let through while billing
-	// did not answer (Decision.Unavailable), whose usage Settle sends by
-	// ingest.
+	// did not answer (Decision.Unavailable), whose Settle holds the lines
+	// and settles them once billing answers.
 	ID string
 	// TransactionID is the call's; the settled lines' usage events are
 	// {TransactionID}:{n}, n the line's place in the hold, from 1.
@@ -178,11 +179,9 @@ func (h *Hold) Closed() bool {
 // error only for lines it refuses before sending (ErrInvalidRequest), a
 // hold already settled or released (ErrHoldClosed), or ErrClosed.
 //
-// For a call let through while billing did not answer, the lines are sent
-// by ingest as the settle would record them, under {TransactionID}:{n},
-// each with its held line's event type and properties merged under its
-// own: ingest counts what it is given, so a sum meter's quantity must be
-// among them.
+// For a call let through while billing did not answer, Settle holds the
+// request's lines under the transaction id once billing answers, attributed
+// from the token as the decision would have, and settles that hold.
 func (h *Hold) Settle(lines ...SettleLine) error {
 	if len(lines) == 0 {
 		return fmt.Errorf("%w: Settle needs a line; Release a hold whose call used nothing", ErrInvalidRequest)
@@ -205,7 +204,7 @@ func (h *Hold) Settle(lines ...SettleLine) error {
 		return err
 	}
 	if h.ID == "" {
-		return h.settleByIngest(lines)
+		return h.settleLater(body)
 	}
 	return h.c.background.run(h.until(), func(ctx context.Context) error {
 		_, err := h.c.api.Billing.Entitlements.Holds.Settle(ctx, h.ID, body, management.WithMaxRetries(0))
@@ -266,53 +265,93 @@ func (h *Hold) until() time.Time {
 	return time.Now().Add(ttlOr(h.req.TTL))
 }
 
-// settleByIngest sends a settle's lines as usage events, for a hold billing
-// never answered: {TransactionID}:{n}, which billing deduplicates against
-// the settle or the expiry of a hold that did land.
-func (h *Hold) settleByIngest(lines []SettleLine) error {
-	usage := h.c.billing.Usage.FromToken(h.principal, billing.TokenOptions{CustomerID: h.c.memory.customer(h.payer)})
-	at := time.Now()
-	return h.c.background.run(time.Now().Add(ttlOr(h.req.TTL)), func(ctx context.Context) error {
-		for _, l := range lines {
-			n := h.place(l.Feature)
-			held := h.req.Lines[n-1]
-			props := make(map[string]any, len(held.Properties)+len(l.Properties))
-			for k, v := range held.Properties {
-				props[k] = v
-			}
-			for k, v := range l.Properties {
-				props[k] = v
-			}
-			err := usage.Track(ctx, billing.Event{
-				TransactionID: h.TransactionID + ":" + strconv.Itoa(n),
-				EventType:     held.EventType,
-				Timestamp:     at,
-				Properties:    props,
-			})
-			if err != nil {
-				return err // a lookup that failed is retried; a refusal is not
-			}
+// settleLater holds and settles the lines of a call let through while
+// billing did not answer, once it does. A retry holds again under the same
+// transaction id, which replays the hold.
+func (h *Hold) settleLater(body *management.SettleHoldRequest) error {
+	hold := h.payer.hold(h.TransactionID)
+	attribute(billing.AttributionOf(h.principal), &hold.Actor, &hold.OnBehalfOf, &hold.ThirdPartyClientID, &hold.Via)
+	for _, l := range h.req.Lines {
+		in := management.HoldLineInput{Feature: management.Ptr(l.Feature), Quantity: management.Ptr(l.Quantity), EventType: optional(l.EventType)}
+		if l.Estimated {
+			in.Estimated = management.Ptr(true)
 		}
-		return nil
+		if len(l.Properties) > 0 {
+			in.Properties = l.Properties
+		}
+		hold.Lines = append(hold.Lines, in)
+	}
+	if h.req.TTL != 0 {
+		hold.TTL = management.Ptr(int64(h.req.TTL / time.Second))
+	}
+	return h.c.background.run(time.Now().Add(ttlOr(h.req.TTL)), func(ctx context.Context) error {
+		if err := h.payer.resolvable(); err != nil {
+			return err
+		}
+		res, err := h.c.api.Billing.Entitlements.Holds.Create(ctx, hold, management.WithMaxRetries(0))
+		if err != nil {
+			return err
+		}
+		if !res.Allowed || res.Hold == nil {
+			e := &EntitlementRefusedError{Reason: deref(res.Reason), Feature: deref(res.Feature), Limit: res.Limit}
+			if e.Feature == "" {
+				e.Feature = h.req.Lines[0].Feature
+			}
+			return e
+		}
+		if res.Replayed && res.Hold.Status == "settled" {
+			return nil // an earlier attempt settled it
+		}
+		_, err = h.c.api.Billing.Entitlements.Holds.Settle(ctx, res.Hold.HoldID, body, management.WithMaxRetries(0))
+		return err
 	}, func(err error) error {
-		return &BackgroundError{Op: OpIngest, TransactionID: h.TransactionID, Err: err}
+		return &BackgroundError{Op: OpSettle, TransactionID: h.TransactionID, Err: err}
 	})
 }
 
-// sendConsumed sends, by ingest, the usage of a consume-mode call let
-// through while billing did not answer, under its transaction id, which
-// billing deduplicates against a consume that did land.
-func (c *Client) sendConsumed(p *resourceserver.Principal, req ConsumeRequest, payer payer) {
-	usage := c.billing.Usage.FromToken(p, billing.TokenOptions{CustomerID: c.memory.customer(payer)})
-	at := time.Now()
+// consumeLater sends the consume of a consume-mode call let through while
+// billing did not answer, once it does, under the call's transaction id,
+// which replays a consume that did land.
+func (c *Client) consumeLater(p *resourceserver.Principal, req ConsumeRequest, payer payer) {
+	body := payer.consume(req.TransactionID)
+	body.Feature, body.Quantity, body.EventType = management.Ptr(req.Feature), optional(req.Quantity), optional(req.EventType)
+	if len(req.Properties) > 0 {
+		body.Properties = req.Properties
+	}
+	attribute(billing.AttributionOf(p), &body.Actor, &body.OnBehalfOf, &body.ThirdPartyClientID, &body.Via)
 	err := c.background.run(time.Now().Add(defaultHoldTTL), func(ctx context.Context) error {
-		return usage.Track(ctx, billing.Event{TransactionID: req.TransactionID, EventType: req.EventType, Timestamp: at, Properties: req.Properties})
+		if err := payer.resolvable(); err != nil {
+			return err
+		}
+		res, err := c.api.Billing.Entitlements.Consume(ctx, body, management.WithMaxRetries(0))
+		if err != nil {
+			return err
+		}
+		if !res.Allowed {
+			return &EntitlementRefusedError{Reason: deref(res.Reason), Feature: req.Feature, Limit: res.Limit}
+		}
+		return nil
 	}, func(err error) error {
-		return &BackgroundError{Op: OpIngest, TransactionID: req.TransactionID, Err: err}
+		return &BackgroundError{Op: OpConsume, TransactionID: req.TransactionID, Err: err}
 	})
 	if err != nil {
-		c.report(&BackgroundError{Op: OpIngest, TransactionID: req.TransactionID, Err: err})
+		c.report(&BackgroundError{Op: OpConsume, TransactionID: req.TransactionID, Err: err})
 	}
+}
+
+// attribute fills a request's attribution: who used, from the token, as
+// the decision attributes it.
+func attribute(a billing.Attribution, actor **management.ActorInput, onBehalfOf **management.ActorRefInput, client **string, via **management.ActorRefInput) {
+	if a.Actor != nil {
+		*actor = &management.ActorInput{Type: management.Ptr(string(a.Actor.Type)), ID: management.Ptr(a.Actor.ID), Instance: optional(a.Actor.Instance)}
+	}
+	ref := func(r *billing.ActorRef) *management.ActorRefInput {
+		if r == nil {
+			return nil
+		}
+		return &management.ActorRefInput{Type: management.Ptr(string(r.Type)), ID: management.Ptr(r.ID)}
+	}
+	*onBehalfOf, *client, *via = ref(a.OnBehalfOf), optional(a.ThirdPartyClientID), ref(a.Via)
 }
 
 // releaseByTransaction releases the transaction's hold in the background,

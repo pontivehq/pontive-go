@@ -19,19 +19,18 @@ const (
 // maxRemembered bounds each of the memory's maps.
 const maxRemembered = 10_000
 
-// memory is what this process last saw of each Customer's features while
+// memory is what this process last saw of each payer's features while
 // billing answered (the build plan's U2): each feature's on_unavailable,
-// from the entitlement halves' answers, and the Customer's id, when an
-// answer named it. A feature never seen is refused while billing does not
-// answer.
+// from the entitlement halves' answers, per payer as the decision named it,
+// the Customer passed or the token's organization. A feature never seen is
+// refused while billing does not answer.
 type memory struct {
 	mu            sync.Mutex
 	onUnavailable map[string]string // payer key, NUL, feature → allow or deny
-	customers     map[string]string // payer key → cus_…
 }
 
 func newMemory() *memory {
-	return &memory{onUnavailable: map[string]string{}, customers: map[string]string{}}
+	return &memory{onUnavailable: map[string]string{}}
 }
 
 // learn keeps what an answered decision says of the payer's features.
@@ -63,9 +62,6 @@ func (m *memory) learn(payer payer, d *management.Decision, features ...string) 
 		}
 		remember(m.onUnavailable, key, *v)
 	}
-	if d.CustomerID != nil && *d.CustomerID != "" && payer.customerID == "" {
-		remember(m.customers, payer.key(), *d.CustomerID)
-	}
 }
 
 // of is the feature's on_unavailable as last seen for the payer: allow,
@@ -74,18 +70,6 @@ func (m *memory) of(payer payer, feature string) string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.onUnavailable[payer.key()+"\x00"+feature]
-}
-
-// customer is the payer's Customer id: the caller's, or the one an answer
-// named for the organization; "" when neither is known, and the billing
-// client looks it up.
-func (m *memory) customer(payer payer) string {
-	if payer.customerID != "" {
-		return payer.customerID
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.customers[payer.key()]
 }
 
 // remember sets key, making room by forgetting any one entry when full.
@@ -121,11 +105,7 @@ func (c *Client) unavailable(err error, payer payer, transactionID string, featu
 			return nil, &UnavailableError{Half: HalfEntitlement, Feature: f, OnUnavailable: v, Authorization: auth, Err: err}, true
 		}
 	}
-	d = &management.Decision{Object: "decision", Allowed: true, TransactionID: transactionID, Authorization: auth}
-	if id := c.memory.customer(payer); id != "" {
-		d.CustomerID = management.Ptr(id)
-	}
-	return d, nil, true
+	return &management.Decision{Object: "decision", Allowed: true, TransactionID: transactionID, Authorization: auth}, nil, true
 }
 
 // authorizationOf is the authorization half entitlement_unavailable's

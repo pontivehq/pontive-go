@@ -39,6 +39,7 @@ const (
 	codeEntitlementUnavailable   = "entitlement_unavailable"
 	codeHoldNotFound             = "hold_not_found"
 	codeInvalidToken             = "invalid_token"
+	codeTransactionIDRequired    = "transaction_id_required"
 )
 
 const warnPrefix = "[pontive] "
@@ -49,6 +50,10 @@ var (
 	// ErrInvalidRequest is wrapped by the refusal of a decision, a settle or
 	// a release that lacks what the API requires; nothing was sent.
 	ErrInvalidRequest = errors.New("decisions: invalid request")
+	// ErrTransactionIDRequired is a decision without a TransactionID, which
+	// the SDK never makes up: nothing was asked. It wraps ErrInvalidRequest,
+	// and WriteError answers it 400 transaction_id_required.
+	ErrTransactionIDRequired = fmt.Errorf("%w: a TransactionID is required, the same on every retry of the call", ErrInvalidRequest)
 	// ErrCustomerUnresolved is a decision no Customer pays for
 	// (customer_unresolved, pontive-spec 33, Who pays, by token): the token
 	// names no organization and no CustomerID was passed, or the
@@ -71,20 +76,14 @@ type Config struct {
 	// does not hold. Default: management.New(management.Config{}),
 	// PONTIVE_SECRET_KEY.
 	Management *management.Client
-	// Billing sends, by ingest, the usage of a call let through while
-	// billing did not answer (see [Decision].Unavailable); a client of your
-	// own reports that usage's delivery failures to its own OnError, and
-	// Close flushes it. Default: a billing client over Management, closed by
-	// Close.
-	Billing *billing.Client
 	// BusyTimeout is how long a decision answered consume_busy is retried,
 	// after each Retry-After, when its context has no deadline; with one,
 	// the deadline bounds the retries. DefaultBusyTimeout when zero; a
 	// negative value turns the retries off.
 	BusyTimeout time.Duration
 	// OnError receives what was sent off the response path and failed: a
-	// *BackgroundError for a settle, a release or the usage of a call let
-	// through while billing did not answer. It is called from the goroutine
+	// *BackgroundError for a settle, a release, or the consume or hold of a
+	// call let through while billing did not answer. It is called from the goroutine
 	// that sent, so it must not block for long. Default: logged.
 	OnError func(error)
 	// Logger receives background failures when OnError is nil. slog.Default()
@@ -97,8 +96,6 @@ type Config struct {
 // so the settles and releases it sends in the background are delivered.
 type Client struct {
 	api         *management.Client
-	billing     *billing.Client
-	ownBilling  bool
 	busyTimeout time.Duration
 	onError     func(error)
 	logger      *slog.Logger
@@ -126,28 +123,16 @@ func New(cfg Config) (*Client, error) {
 	case busy < 0:
 		busy = 0
 	}
-	c := &Client{api: api, billing: cfg.Billing, busyTimeout: busy, onError: cfg.OnError, logger: logger, memory: newMemory()}
-	if c.billing == nil {
-		b, err := billing.New(billing.Config{Management: api, Logger: logger, OnError: func(err error) {
-			c.report(&BackgroundError{Op: OpIngest, Err: err})
-		}})
-		if err != nil {
-			return nil, fmt.Errorf("%w: %w", ErrInvalidConfig, err)
-		}
-		c.billing, c.ownBilling = b, true
-	}
+	c := &Client{api: api, busyTimeout: busy, onError: cfg.OnError, logger: logger, memory: newMemory()}
 	c.background = newBackground(c)
 	return c, nil
 }
 
 // Flush waits until everything sent in the background before it, the
-// settles, the releases and any usage, is delivered or reported to OnError,
-// or ctx ends.
+// settles, the releases and the consumes and holds of calls let through, is
+// delivered or reported to OnError, or ctx ends.
 func (c *Client) Flush(ctx context.Context) error {
-	if err := c.background.wait(ctx); err != nil {
-		return err
-	}
-	return c.billing.Flush(ctx)
+	return c.background.wait(ctx)
 }
 
 // Close stops taking settles and releases, and waits for what is pending.
@@ -155,13 +140,7 @@ func (c *Client) Flush(ctx context.Context) error {
 // OnError, and Close returns ctx's error. Decisions still work after Close;
 // a settle or a release answers ErrClosed.
 func (c *Client) Close(ctx context.Context) error {
-	err := c.background.close(ctx)
-	if c.ownBilling {
-		err = errors.Join(err, c.billing.Close(ctx))
-	} else if flushErr := c.billing.Flush(ctx); flushErr != nil {
-		err = errors.Join(err, flushErr)
-	}
-	return err
+	return c.background.close(ctx)
 }
 
 // report hands a background failure to OnError, or logs it.
@@ -217,13 +196,9 @@ type ConsumeRequest struct {
 	// generates one.
 	TransactionID string
 	// EventType is the usage event's type; required when the feature's meter
-	// has several. A call let through while billing did not answer (see
-	// [Decision].Unavailable) sends its usage by ingest, which needs it:
-	// without it that usage is a *BackgroundError, not recorded.
+	// has several.
 	EventType string
-	// Properties are the usage event's properties. Ingest counts what it is
-	// given, so for a call let through while billing did not answer, a sum
-	// meter's quantity property must be among them.
+	// Properties are the usage event's properties.
 	Properties map[string]any
 	// Approval is what an approver sees, where a rule applies.
 	Approval *Approval
@@ -298,13 +273,12 @@ type HoldRequest struct {
 type Decision struct {
 	*management.Decision
 	// Unavailable is true when billing did not answer and the feature's
-	// on_unavailable, as this process last saw it for the Customer, allowed
-	// the call (pontive-spec 56 §5.8). The entitlement half is then empty,
-	// and the usage is sent by ingest under the same transaction id, which
-	// billing deduplicates against a consume that did land: in consume
-	// mode at once, with the request's EventType and Properties; in hold
-	// mode when the hold is settled. Ingest counts what it is given, so a
-	// sum meter's quantity must be among the Properties for it to count.
+	// on_unavailable, as this process last saw it for the payer, allowed the
+	// call (pontive-spec 56 §5.8). The entitlement half is then empty, and
+	// the call's usage is sent in the background once billing answers,
+	// under the same transaction id, which replays a consume or a hold that
+	// did land: in consume mode the consume, at once; in hold mode a hold
+	// of the request's lines, made and settled when the Hold is settled.
 	Unavailable bool
 }
 
@@ -354,7 +328,7 @@ func (c *Client) RequireAndConsume(ctx context.Context, p *resourceserver.Princi
 			if refused != nil {
 				return nil, refused
 			}
-			c.sendConsumed(p, req, payer)
+			c.consumeLater(p, req, payer)
 			return &Decision{Decision: fallback, Unavailable: true}, nil
 		}
 		return nil, c.failure(err, payer)
@@ -547,12 +521,40 @@ func (p payer) key() string {
 // release is how a release by transaction id names the payer.
 func (p payer) release(transactionID string) *management.ReleaseHoldByTransactionRequest {
 	body := &management.ReleaseHoldByTransactionRequest{TransactionID: management.Ptr(transactionID)}
-	if p.customerID != "" {
-		body.CustomerID = management.Ptr(p.customerID)
-	} else {
-		body.Subject = &management.EntitlementSubjectInput{Type: management.Ptr("organization"), ID: management.Ptr(p.orgID)}
-	}
+	body.CustomerID, body.Subject = p.names()
 	return body
+}
+
+// consume is how a consume names the payer.
+func (p payer) consume(transactionID string) *management.ConsumeEntitlementRequest {
+	body := &management.ConsumeEntitlementRequest{TransactionID: management.Ptr(transactionID)}
+	body.CustomerID, body.Subject = p.names()
+	return body
+}
+
+// hold is how a hold names the payer.
+func (p payer) hold(transactionID string) *management.CreateHoldRequest {
+	body := &management.CreateHoldRequest{TransactionID: management.Ptr(transactionID)}
+	body.CustomerID, body.Subject = p.names()
+	return body
+}
+
+// names is the payer as billing's requests name it: the customer_id, else
+// the organization as the subject.
+func (p payer) names() (*string, *management.EntitlementSubjectInput) {
+	if p.customerID != "" {
+		return management.Ptr(p.customerID), nil
+	}
+	return nil, &management.EntitlementSubjectInput{Type: management.Ptr("organization"), ID: management.Ptr(p.orgID)}
+}
+
+// resolvable is ErrCustomerUnresolved for a payer billing cannot resolve:
+// neither a Customer nor an organization.
+func (p payer) resolvable() error {
+	if p.customerID == "" && p.orgID == "" {
+		return fmt.Errorf("%w: the token names no organization, and no CustomerID was passed", ErrCustomerUnresolved)
+	}
+	return nil
 }
 
 // missingScopes are the scopes the principal was not granted.
@@ -568,20 +570,23 @@ func missingScopes(p *resourceserver.Principal, scopes []string) []string {
 
 // insufficientScope is the 403 a token without a required scope gets, as
 // the resource server's middleware answers it.
-func insufficientScope(scopes, missing []string) *resourceserver.BearerError {
-	return &resourceserver.BearerError{
+func insufficientScope(scopes, missing []string) *InsufficientScopeError {
+	return &InsufficientScopeError{Missing: missing, BearerError: &resourceserver.BearerError{
 		Status:          http.StatusForbidden,
 		Code:            resourceserver.CodeInsufficientScope,
 		WWWAuthenticate: `Bearer error="insufficient_scope", scope="` + strings.Join(scopes, " ") + `"`,
-		Description:     "the token lacks a scope this call needs: " + strings.Join(missing, ", "),
-	}
+		Description:     "the token was not granted " + strings.Join(missing, ", "),
+	}}
 }
 
 // checkTransactionID refuses a transaction id the API would: empty, longer
 // than 128 characters, or not printable ASCII.
 func checkTransactionID(id string) error {
-	if n := len(id); n == 0 || n > maxTransactionID {
-		return fmt.Errorf("%w: TransactionID is required, 1 to %d characters", ErrInvalidRequest, maxTransactionID)
+	if id == "" {
+		return ErrTransactionIDRequired
+	}
+	if len(id) > maxTransactionID {
+		return fmt.Errorf("%w: TransactionID is 1 to %d characters", ErrInvalidRequest, maxTransactionID)
 	}
 	for i := 0; i < len(id); i++ {
 		if b := id[i]; b < 0x20 || b > 0x7e {

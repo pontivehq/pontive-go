@@ -209,12 +209,12 @@ func TestAnEntitlementRefusalNamesItsLimitNeverTheExplanation(t *testing.T) {
 	if w.Code != http.StatusPaymentRequired || !strings.Contains(body, `"code":"actor_limit_reached"`) || !strings.Contains(body, `"alim_1"`) {
 		t.Fatalf("WriteError: %d %s", w.Code, body)
 	}
-	for _, text := range []string{body, ent.Error(), ent.ToolResultText(), ToolResultText(err)} {
+	for _, text := range []string{body, ent.Error(), ent.ToolResultText("pay_invoice"), ToolResultText("pay_invoice", err)} {
 		if strings.Contains(text, "role_admin") || strings.Contains(text, "explanation") {
 			t.Fatalf("the explanation reached the caller: %s", text)
 		}
 	}
-	if got := ent.ToolResultText(); got != "This call was refused: the customer limit for this agent is reached: 496 of 500 ai_credits (actor_limit_reached)." {
+	if got := ent.ToolResultText("pay_invoice"); got != `The tool "pay_invoice" was not run: limit reached for this agent (496 of 500 ai_credits).` {
 		t.Fatalf("ToolResultText: %s", got)
 	}
 }
@@ -333,14 +333,17 @@ func TestOnUnavailableIsTheLastSeenPerCustomerAndFeature(t *testing.T) {
 	if err := c.Flush(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	events := f.events(t)
-	if len(events) != 1 {
-		t.Fatalf("%d usage events sent by ingest, want 1", len(events))
+	consumes := f.of(routeConsume)
+	if len(consumes) != 1 {
+		t.Fatalf("%d consumes sent once billing answered, want 1", len(consumes))
 	}
-	ev := events[0]
-	actor, _ := ev["actor"].(map[string]any)
-	if ev["transaction_id"] != "txn_1" || ev["event_type"] != "tool_call" || ev["customer_id"] != "cus_acme" || actor["id"] != "agt_research" {
-		t.Fatalf("the usage sent by ingest: %v", ev)
+	want := map[string]any{
+		"subject": map[string]any{"type": "organization", "id": "org_acme"}, "feature": "ai_credits", "quantity": "12", "transaction_id": "txn_1",
+		"event_type": "tool_call", "properties": map[string]any{"tool": "pay_invoice"},
+		"actor": map[string]any{"type": "agent", "id": "agt_research", "instance": "pod-7f3"}, "on_behalf_of": map[string]any{"type": "user", "id": "user_alice"},
+	}
+	if got := consumes[0].decoded(t); !reflect.DeepEqual(got, want) {
+		t.Fatalf("the consume sent once billing answered\n%v\nwant\n%v", got, want)
 	}
 
 	// Another Customer's feature was never seen.
@@ -571,7 +574,7 @@ func TestAHoldRefusalNamesTheRefusingLine(t *testing.T) {
 	if !errors.As(err, &ent) || ent.Feature != "llm_output_tokens" || ent.MeteredLimit() == nil || ent.MeteredLimit().Remaining != "500" {
 		t.Fatalf("RequireAndHold: %#v", err)
 	}
-	if got := ent.ToolResultText(); got != "This call was refused: 99500 of 100000 llm_output_tokens are used (allowance_exhausted)." {
+	if got := ent.ToolResultText("summarize"); got != `The tool "summarize" was not run: allowance used up (99500 of 100000 llm_output_tokens).` {
 		t.Fatalf("ToolResultText: %s", got)
 	}
 	if n := len(f.of(routeReleaseByTxn)); n != 0 {
@@ -579,42 +582,42 @@ func TestAHoldRefusalNamesTheRefusingLine(t *testing.T) {
 	}
 }
 
-// A hold-mode call let through while billing did not answer sends its settle
-// by ingest, {transaction_id}:{n} with n the line's place in the hold, and
-// its release by transaction id.
-func TestAHoldLetThroughWhileBillingIsDownSettlesByIngest(t *testing.T) {
+// A hold-mode call let through while billing did not answer holds and
+// settles once billing answers, and its release goes by transaction id.
+func TestAHoldLetThroughWhileBillingIsDownHoldsOnSettle(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newFakeAPI()
 		f.then(routeDecide, heldReply(map[string]string{"llm_input_tokens": "allow", "llm_output_tokens": "allow"}), entitlementUnavailable, entitlementUnavailable)
+		f.then(routeHoldCreate, apiError(http.StatusServiceUnavailable, "unavailable", "4"))
 		seen := &errorsSeen{}
 		c := newTestClient(t, f, seen)
 		if _, err := c.RequireAndHold(t.Context(), alice, generate()); err != nil {
 			t.Fatal(err)
 		}
 
-		req := generate()
-		req.Lines[1].Properties = map[string]any{"model": "m"}
-		h, err := c.RequireAndHold(t.Context(), alice, req)
-		if err != nil || h.ID != "" || !h.Decision.Unavailable || deref(h.Decision.CustomerID) != "cus_acme" {
+		h, err := c.RequireAndHold(t.Context(), alice, generate())
+		if err != nil || h.ID != "" || !h.Decision.Unavailable || h.Decision.CustomerID != nil {
 			t.Fatalf("on_unavailable allow: %+v, %v", h, err)
 		}
-		if err := h.Settle(SettleLine{Feature: "llm_output_tokens", Quantity: "412", Properties: map[string]any{"output_tokens": 412}}); err != nil {
+		if err := h.Settle(SettleLine{Feature: "llm_output_tokens", Quantity: "412"}); err != nil {
 			t.Fatal(err)
 		}
+		start := time.Now()
 		if err := c.Flush(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		events := f.events(t)
-		if len(events) != 1 {
-			t.Fatalf("%d events", len(events))
+		holds := f.of(routeHoldCreate)
+		if len(holds) != 2 || time.Since(start) != 4*time.Second {
+			t.Fatalf("%d holds in %v, want the 503 retried after its Retry-After", len(holds), time.Since(start))
 		}
-		props, _ := events[0]["properties"].(map[string]any)
-		if events[0]["transaction_id"] != "txn_1:2" || events[0]["event_type"] != "llm_call" || events[0]["customer_id"] != "cus_acme" ||
-			props["model"] != "m" || props["output_tokens"] != float64(412) {
-			t.Fatalf("the settle by ingest: %v", events[0])
+		body := holds[1].decoded(t)
+		lines, _ := body["lines"].([]any)
+		if body["transaction_id"] != "txn_1" || len(lines) != 2 || lines[0].(map[string]any)["estimated"] != true || body["actor"] == nil {
+			t.Fatalf("the hold made once billing answered: %v", body)
 		}
-		if len(f.of(routeLookup)) != 0 {
-			t.Fatal("the Customer an answer named was looked up")
+		settles := f.of(routeSettlePrefix + "2/settle")
+		if len(settles) != 1 || !strings.Contains(string(settles[0].body), `"412"`) {
+			t.Fatalf("the settle of the hold made then: %v", settles)
 		}
 
 		h2, err := c.RequireAndHold(t.Context(), alice, generate())
@@ -666,19 +669,18 @@ func TestCloseAbandonsWhatIsStillRetrying(t *testing.T) {
 	})
 }
 
-// Ingest needs an event type: a call let through without one is reported,
-// since its usage cannot be recorded.
-func TestAUsageLetThroughWithoutAnEventTypeIsReported(t *testing.T) {
+// A call let through whose consume billing refuses once it answers is
+// reported: the call ran, and its usage was not recorded.
+func TestAConsumeRefusedOnceBillingAnswersIsReported(t *testing.T) {
 	f := newFakeAPI()
 	f.then(routeDecide, raw(http.StatusOK, allowedConsumeReply), entitlementUnavailable)
+	f.then(routeConsume, raw(http.StatusOK, `{"object":"entitlement_consumption","allowed":false,"reason":"balance_exhausted","limit":null,"replayed":false,"warnings":[]}`))
 	seen := &errorsSeen{}
 	c := newTestClient(t, f, seen)
-	req := pay()
-	req.EventType = ""
-	if _, err := c.RequireAndConsume(t.Context(), alice, req); err != nil {
+	if _, err := c.RequireAndConsume(t.Context(), alice, pay()); err != nil {
 		t.Fatal(err)
 	}
-	if d, err := c.RequireAndConsume(t.Context(), alice, req); err != nil || !d.Unavailable {
+	if d, err := c.RequireAndConsume(t.Context(), alice, pay()); err != nil || !d.Unavailable {
 		t.Fatalf("on_unavailable allow: %v", err)
 	}
 	if err := c.Flush(t.Context()); err != nil {
@@ -686,7 +688,11 @@ func TestAUsageLetThroughWithoutAnEventTypeIsReported(t *testing.T) {
 	}
 	errs := seen.all()
 	var be *BackgroundError
-	if len(errs) != 1 || !errors.As(errs[0], &be) || be.Op != OpIngest || be.TransactionID != "txn_1" || len(f.events(t)) != 0 {
+	var ent *EntitlementRefusedError
+	if len(errs) != 1 || !errors.As(errs[0], &be) || be.Op != OpConsume || be.TransactionID != "txn_1" || !errors.As(errs[0], &ent) || ent.Reason != "balance_exhausted" {
 		t.Fatalf("reported %v", errs)
+	}
+	if n := len(f.of(routeConsume)); n != 1 {
+		t.Fatalf("a refusal was retried: %d consumes", n)
 	}
 }

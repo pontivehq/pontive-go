@@ -88,7 +88,7 @@ func decideConsume(ctx context.Context, d *decisions.Client, call *mcp.CallToolR
 	req.Approval = approvalOf(call, req.Approval)
 	dec, err := d.RequireAndConsume(ctx, p, req)
 	if err != nil {
-		return refusedDecision(ctx, err)
+		return refusedDecision(ctx, call.Params.Name, err)
 	}
 	return run(decisions.WithDecision(ctx, dec))
 }
@@ -108,7 +108,7 @@ func decideHold(ctx context.Context, d *decisions.Client, call *mcp.CallToolRequ
 	req.Approval = approvalOf(call, req.Approval)
 	h, err := d.RequireAndHold(ctx, p, req)
 	if err != nil {
-		return refusedDecision(ctx, err)
+		return refusedDecision(ctx, call.Params.Name, err)
 	}
 	defer func() {
 		if v := recover(); v != nil {
@@ -177,17 +177,17 @@ func approvalOf(call *mcp.CallToolRequest, given *decisions.Approval) *decisions
 
 // refusedDecision is a refused decision's tool error result; an error no
 // refusal explains, such as a canceled context, is returned.
-func refusedDecision(ctx context.Context, err error) (mcp.Result, error) {
+func refusedDecision(ctx context.Context, tool string, err error) (mcp.Result, error) {
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	return toolError(decisions.ToolResultText(err)), nil
+	return toolError(decisions.ToolResultText(tool, err)), nil
 }
 
 func unverified(name string) *mcp.CallToolResult {
-	return toolError(fmt.Sprintf("The tool %s needs a verified Pontive access token, which this server did not get.", name))
+	return toolError(fmt.Sprintf("The tool %q was not run: it needs a verified Pontive access token, which this server did not get.", name))
 }
 
 func undecided(name string, err error) *mcp.CallToolResult {
-	return toolError(fmt.Sprintf("The call to %s could not be decided, and was not made: %v", name, err))
+	return toolError(fmt.Sprintf("The tool %q was not run: it could not be decided: %v.", name, err))
 }

@@ -237,7 +237,7 @@ func TestToolDecisionsConsumeBeforeTheToolRuns(t *testing.T) {
 	f.host.mu.Lock()
 	f.host.answers = []string{exhausted, needsApproval}
 	f.host.mu.Unlock()
-	if text, isError := callTool(t, s, "pay", nil); !isError || !strings.Contains(text, "balance_exhausted") || f.runs() != 2 {
+	if text, isError := callTool(t, s, "pay", nil); !isError || text != `The tool "pay" was not run: the balance for ai_credits is used up.` || f.runs() != 2 {
 		t.Fatalf("an entitlement refusal: %v %q, ran %d", isError, text, f.runs())
 	}
 	if text, isError := callTool(t, s, "pay", nil); !isError || !strings.Contains(text, approvalURL) || f.runs() != 2 {

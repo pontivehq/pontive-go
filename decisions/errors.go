@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/pontivehq/pontive-go/approval"
@@ -64,19 +65,36 @@ func (e *AuthorizationRefusedError) WriteResponse(w http.ResponseWriter) {
 		Status:          http.StatusForbidden,
 		Code:            resourceserver.CodeInsufficientPermission,
 		WWWAuthenticate: `Bearer error="insufficient_permission"`,
-		Description:     fmt.Sprintf("the caller may not %s on this %s (%s)", e.Permission, e.Resource.Type, e.Reason),
+		Description:     e.why(),
 	}).WriteResponse(w)
 }
 
-// ToolResultText is the text of an MCP tool error result for the refusal.
-func (e *AuthorizationRefusedError) ToolResultText() string {
+// ToolResultText is the text of an MCP tool error result for the refusal
+// of a call to tool: `The tool "pay_invoice" was not run: the agent does
+// not hold the permission.`
+func (e *AuthorizationRefusedError) ToolResultText(tool string) string {
+	return notRun(tool, e.why())
+}
+
+// why is the refusal in words, the same in every Pontive server SDK.
+func (e *AuthorizationRefusedError) why() string {
 	switch e.Reason {
+	case management.ReasonNotPermitted:
+		switch e.RefusedSide {
+		case "subject":
+			return "the user does not hold the permission"
+		case "actor":
+			return "the agent does not hold the permission"
+		case "both":
+			return "neither the user nor the agent holds the permission"
+		}
+		return "the caller does not hold the permission"
 	case management.ReasonDelegationInactive:
-		return "This call was refused: the agent's delegation is no longer active (delegation_inactive)."
+		return "the user's delegation to the agent is no longer active"
 	case management.ReasonOutsideOrganization:
-		return "This call was refused: the object is outside the organization the token is bounded to (outside_organization)."
+		return "the resource is outside the token's organization"
 	}
-	return fmt.Sprintf("This call was refused: the caller may not %s on this %s (%s).", e.Permission, e.Resource.Type, e.Reason)
+	return "refused (" + e.Reason + ")"
 }
 
 // ApprovalRequiredError is a decision refused for approval (refused_by
@@ -134,38 +152,69 @@ func (e *EntitlementRefusedError) MeteredLimit() *management.MeteredEntitlement 
 }
 
 // WriteResponse answers an HTTP request with the refusal: 402, {"error":
-// {"code": the reason, "message", "limit"}} (pontive-spec 56 §6.1).
+// {"code": the reason, "message", "limit"}}, the limit null when the answer
+// named none (pontive-spec 56 §6.1).
 func (e *EntitlementRefusedError) WriteResponse(w http.ResponseWriter) {
-	body := map[string]any{"code": e.Reason, "message": e.ToolResultText()}
-	if !isNull(e.Limit) {
-		body["limit"] = e.Limit
+	limit := e.Limit
+	if isNull(limit) {
+		limit = json.RawMessage("null")
 	}
-	writeJSON(w, http.StatusPaymentRequired, map[string]any{"error": body})
+	writeJSON(w, http.StatusPaymentRequired, map[string]any{"error": map[string]any{"code": e.Reason, "message": e.why(), "limit": limit}})
 }
 
-// ToolResultText is the text of an MCP tool error result for the refusal,
-// naming the reason and the limit, never the explanation: "The agent's
-// customer limit is reached: 496 of 500 ai_credits."
-func (e *EntitlementRefusedError) ToolResultText() string {
-	if l := e.ActorLimitReached(); l != nil {
+// ToolResultText is the text of an MCP tool error result for the refusal
+// of a call to tool, naming the reason and the limit, never the
+// explanation: `The tool "pay_invoice" was not run: limit reached for this
+// agent (496 of 500 ai_credits).`
+func (e *EntitlementRefusedError) ToolResultText(tool string) string {
+	return notRun(tool, e.why())
+}
+
+// why is the refusal in words, the same in every Pontive server SDK.
+func (e *EntitlementRefusedError) why() string {
+	switch e.Reason {
+	case management.ReasonActorLimitReached:
+		l := e.ActorLimitReached()
+		if l == nil {
+			break
+		}
 		who := "actor"
 		switch {
 		case l.Target == nil:
-		case l.Target.ActorType != nil:
-			who = *l.Target.ActorType
+		case l.Target.ActorType != nil && *l.Target.ActorType != "":
+			who = strings.ReplaceAll(*l.Target.ActorType, "_", " ")
 		case l.Target.Type == "third_party_clients":
 			who = "third-party client"
 		}
-		msg := fmt.Sprintf("This call was refused: the %s limit for this %s is reached", l.Source, who)
-		if l.Used != nil {
-			msg += fmt.Sprintf(": %s of %s %s", *l.Used, l.Allowance, e.Feature)
+		unit := e.Feature
+		if m := l.Measure; m != nil {
+			switch {
+			case m.Feature != nil && *m.Feature != "":
+				unit = *m.Feature
+			case m.PricingUnit != nil && *m.PricingUnit != "":
+				unit = *m.PricingUnit
+			}
 		}
-		return msg + " (actor_limit_reached)."
+		used := "?"
+		if l.Used != nil {
+			used = *l.Used
+		}
+		return fmt.Sprintf("limit reached for this %s (%s of %s %s)", who, used, l.Allowance, unit)
+	case management.ReasonAllowanceExhausted:
+		if l := e.MeteredLimit(); l != nil && l.Allowance != "" && l.Used != "" {
+			return fmt.Sprintf("allowance used up (%s of %s %s)", l.Used, l.Allowance, e.Feature)
+		}
+		return "allowance used up for " + e.Feature
+	case management.ReasonBalanceExhausted:
+		return "the balance for " + e.Feature + " is used up"
+	case management.ReasonBudgetReached:
+		return "the budget for " + e.Feature + " is reached"
+	case management.ReasonNotEntitled:
+		return "the plan does not include " + e.Feature
+	case management.ReasonAccessRestricted:
+		return "access to " + e.Feature + " is restricted"
 	}
-	if l := e.MeteredLimit(); l != nil && l.Allowance != "" && l.Used != "" {
-		return fmt.Sprintf("This call was refused: %s of %s %s are used (%s).", l.Used, l.Allowance, e.Feature, e.Reason)
-	}
-	return fmt.Sprintf("This call was refused for %s (%s).", e.Feature, e.Reason)
+	return "refused (" + e.Reason + ")"
 }
 
 // UnavailableError is a decision a half of which did not answer
@@ -213,26 +262,59 @@ func (e *UnavailableError) Is(target error) bool {
 
 // WriteResponse answers 503, with the half's code.
 func (e *UnavailableError) WriteResponse(w http.ResponseWriter) {
-	code := codeEntitlementUnavailable
-	if e.Half == HalfAuthorization {
-		code = codeAuthorizationUnavailable
-	}
-	writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": map[string]any{"code": code, "message": e.ToolResultText()}})
+	writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": map[string]any{"code": e.code(), "message": e.why()}})
 }
 
-// ToolResultText is the text of an MCP tool error result for it.
-func (e *UnavailableError) ToolResultText() string {
+// ToolResultText is the text of an MCP tool error result for a call to
+// tool it stopped.
+func (e *UnavailableError) ToolResultText(tool string) string {
+	return notRun(tool, e.why())
+}
+
+func (e *UnavailableError) code() string {
 	if e.Half == HalfAuthorization {
-		return "This call could not be authorized right now (authorization_unavailable). It was not made."
+		return codeAuthorizationUnavailable
 	}
-	return "This call could not be paid for right now (entitlement_unavailable). It was not made."
+	return codeEntitlementUnavailable
+}
+
+func (e *UnavailableError) why() string {
+	if e.Half == HalfAuthorization {
+		return "Pontive could not authorize it right now (" + e.code() + ")"
+	}
+	return "Pontive could not reach billing to pay for it (" + e.code() + ")"
+}
+
+// InsufficientScopeError is a request whose Scopes the verified token was
+// not granted (pontive-spec 56 D7): nothing was asked. It is a
+// *resourceserver.BearerError, 403 insufficient_scope with the challenge
+// naming the scopes the call needs, which errors.As finds too.
+type InsufficientScopeError struct {
+	*resourceserver.BearerError
+	// Missing are the request's scopes the token lacks.
+	Missing []string
+}
+
+// Unwrap is the bearer error.
+func (e *InsufficientScopeError) Unwrap() error { return e.BearerError }
+
+// ToolResultText is the text of an MCP tool error result for a call to
+// tool it stopped.
+func (e *InsufficientScopeError) ToolResultText(tool string) string {
+	return notRun(tool, e.why())
+}
+
+func (e *InsufficientScopeError) why() string {
+	return "the token was not granted " + strings.Join(e.Missing, ", ")
 }
 
 // WriteError answers an HTTP request with a decision's error: each refusal
 // as its WriteResponse does, a token without a scope 403
-// insufficient_scope, consume_busy still busy after the retries 429 with
-// Retry-After, no Customer 402 customer_unresolved, and anything else 500,
-// for your logs. It never writes the explanation.
+// insufficient_scope, no transaction id 400 transaction_id_required,
+// consume_busy still busy after the retries 429 with Retry-After, a token
+// Pontive did not accept 401 invalid_token, no Customer 402
+// customer_unresolved, and anything else 500, for your logs. It never
+// writes the explanation.
 func WriteError(w http.ResponseWriter, err error) {
 	var (
 		bearer  *resourceserver.BearerError
@@ -245,6 +327,10 @@ func WriteError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.As(err, &bearer):
 		bearer.WriteResponse(w)
+	case errors.Is(err, ErrTransactionIDRequired):
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{
+			"code": codeTransactionIDRequired, "message": "The call needs a transaction id, the same on every retry of it.",
+		}})
 	case errors.As(err, &appr):
 		appr.WriteResponse(w)
 	case errors.As(err, &authz):
@@ -275,9 +361,12 @@ func WriteError(w http.ResponseWriter, err error) {
 }
 
 // ToolResultText is the text of an MCP tool error result for a decision's
-// error, as WriteError answers it, never with the explanation.
-func ToolResultText(err error) string {
+// error that stopped a call to tool, never with the explanation: `The tool
+// "pay_invoice" was not run: …`, the same words in every Pontive server SDK.
+// An approval's is the approval package's, naming the approval page.
+func ToolResultText(tool string, err error) string {
 	var (
+		scope   *InsufficientScopeError
 		bearer  *resourceserver.BearerError
 		appr    *approval.RequiredError
 		authz   *AuthorizationRefusedError
@@ -286,22 +375,33 @@ func ToolResultText(err error) string {
 		apiErr  *management.APIError
 	)
 	switch {
+	case errors.As(err, &scope):
+		return scope.ToolResultText(tool)
 	case errors.As(err, &bearer):
-		return bearer.Description
+		return notRun(tool, bearer.Description)
 	case errors.As(err, &appr):
 		return appr.ToolResultText()
 	case errors.As(err, &authz):
-		return authz.ToolResultText()
+		return authz.ToolResultText(tool)
 	case errors.As(err, &ent):
-		return ent.ToolResultText()
+		return ent.ToolResultText(tool)
 	case errors.As(err, &unavail):
-		return unavail.ToolResultText()
+		return unavail.ToolResultText(tool)
+	case errors.Is(err, ErrTransactionIDRequired):
+		return notRun(tool, "it has no transaction id ("+codeTransactionIDRequired+")")
 	case errors.Is(err, ErrCustomerUnresolved):
-		return "This call was refused: no billing account pays for this caller (customer_unresolved)."
+		return notRun(tool, "no billing account pays for this caller ("+codeCustomerUnresolved+")")
 	case errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusTooManyRequests:
-		return fmt.Sprintf("This call was not made: Pontive is busy (%s). Make the same call again shortly.", apiErr.Code)
+		return notRun(tool, "Pontive is busy ("+apiErr.Code+"); make the same call again shortly")
+	case errors.As(err, &apiErr) && apiErr.Code == codeInvalidToken:
+		return notRun(tool, "Pontive did not accept the token ("+codeInvalidToken+")")
 	}
-	return "This call could not be decided, and was not made."
+	return notRun(tool, "it could not be decided")
+}
+
+// notRun is a tool error's text.
+func notRun(tool, why string) string {
+	return `The tool "` + tool + `" was not run: ` + why + "."
 }
 
 // refusal is the error of a decision that was not allowed, or nil.

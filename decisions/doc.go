@@ -42,16 +42,22 @@
 //   - [*EntitlementRefusedError]: not_entitled, allowance_exhausted, an actor
 //     limit and the rest, with the limit.
 //
+// [WriteError] answers each as an HTTP response, never with the
+// explanation, and [ToolResultText] is its MCP tool error's text, the same
+// words in every Pontive server SDK: `The tool "pay_invoice" was not run:
+// the agent does not hold the permission.`
+//
 // The decision always asks Pontive, never the token's claims, so a revoked
 // delegation stops paying at once (56 D8). The Scopes of a request are
-// tested first, against the verified principal: a token without one is 403
-// insufficient_scope with nothing asked, so no approval is spent on a call
-// its scopes refuse (56 D7).
+// tested first, against the verified principal: a token without one is an
+// [*InsufficientScopeError], 403 insufficient_scope, with nothing asked, so
+// no approval is spent on a call its scopes refuse (56 D7).
 //
 // # Retries
 //
 // A TransactionID is the call's, fixed when it is made and the same on
-// every retry of it; the SDK never generates one. The authorization half is
+// every retry of it; the SDK never generates one, and a request without one
+// is [ErrTransactionIDRequired], with nothing asked. The authorization half is
 // decided again on each retry, so a revocation is honoured; the
 // entitlement half replays the first consume or hold, so a retry never
 // charges twice. A 429 consume_busy is retried after its Retry-After, up to
@@ -87,9 +93,10 @@
 // on_unavailable, as this process last saw it for the same Customer in an
 // earlier decision's answer, is allow; it is refused, an
 // [*UnavailableError], when it is deny or was never seen. A call let
-// through is [Decision].Unavailable, and its usage is sent by ingest under
-// its transaction id, which billing deduplicates against a consume or a
-// hold that did land. Authorization that does not answer always refuses.
+// through is [Decision].Unavailable, and its consume, or for a hold its hold
+// and settle, is sent in the background once billing answers, under its
+// transaction id, which replays a consume or a hold that did land.
+// Authorization that does not answer always refuses.
 //
 // # HTTP and MCP
 //

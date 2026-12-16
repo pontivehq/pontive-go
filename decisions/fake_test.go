@@ -22,8 +22,8 @@ const (
 	routeDecide         = "POST authz.us.pontive.com/v1/decisions"
 	routeSettlePrefix   = "POST authz.us.pontive.com/v1/entitlements/holds/hold_"
 	routeReleaseByTxn   = "POST authz.us.pontive.com/v1/entitlements/holds/release"
-	routeIngest         = "POST ingest.us.pontive.com/v1/usage/events"
-	routeLookup         = "GET authz.us.pontive.com/v1/entitlements/customer"
+	routeConsume        = "POST authz.us.pontive.com/v1/entitlements/consume"
+	routeHoldCreate     = "POST authz.us.pontive.com/v1/entitlements/holds"
 	routeSettleHold1    = "POST authz.us.pontive.com/v1/entitlements/holds/hold_1/settle"
 	routeReleaseHold1   = "POST authz.us.pontive.com/v1/entitlements/holds/hold_1/release"
 	managementKey       = pontive.SecretKey("pontive_sk_us_test")
@@ -103,14 +103,10 @@ func (f *fakeAPI) answer(route string) http.HandlerFunc {
 	switch {
 	case route == routeDecide:
 		return raw(http.StatusOK, allowedConsumeReply)
-	case route == routeIngest:
-		return func(w http.ResponseWriter, r *http.Request) {
-			var events []map[string]any
-			_ = json.NewDecoder(r.Body).Decode(&events)
-			writeJSON(w, http.StatusAccepted, map[string]any{"object": "ingest_result", "accepted": len(events), "results": []any{}})
-		}
-	case route == routeLookup:
-		return raw(http.StatusOK, `{"object":"entitlement_customer","customer_id":"cus_acme","status":"active"}`)
+	case route == routeConsume:
+		return raw(http.StatusOK, `{"object":"entitlement_consumption","allowed":true,"event_id":"usage_9","replayed":false,"warnings":[],"on_unavailable":"allow"}`)
+	case route == routeHoldCreate:
+		return raw(http.StatusOK, `{"object":"entitlement_hold","allowed":true,"hold":{"hold_id":"hold_2","status":"held","expires_at":"2099-01-01T00:00:00Z","lines":[]},"near_limit":false,"replayed":false,"warnings":[]}`)
 	case route == routeReleaseByTxn:
 		return apiError(http.StatusNotFound, "hold_not_found", "")
 	case strings.HasPrefix(route, routeSettlePrefix) && strings.HasSuffix(route, "/settle"):
@@ -130,20 +126,6 @@ func (f *fakeAPI) of(route string) []call {
 		if c.route == route {
 			out = append(out, c)
 		}
-	}
-	return out
-}
-
-// events are every usage event ingest received.
-func (f *fakeAPI) events(t testing.TB) []map[string]any {
-	t.Helper()
-	var out []map[string]any
-	for _, c := range f.of(routeIngest) {
-		var events []map[string]any
-		if err := json.Unmarshal(c.body, &events); err != nil {
-			t.Fatal(err)
-		}
-		out = append(out, events...)
 	}
 	return out
 }
