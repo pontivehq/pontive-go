@@ -13,7 +13,10 @@
 //
 // Scopes: Pontive does not interpret scopes in a check. Pass
 // CheckOptions.Scopes and the client applies your API's scope conjunct: the
-// answer is allowed only when the token was granted every one of them.
+// answer is allowed only when the token was granted every one of them. The
+// scopes are tested first, against the verified principal, and a token
+// without one is denied with nothing asked (pontive-spec 56 D7): an action
+// check never spends an approval on a call its scopes refuse.
 //
 // A denied check is not an error: it is false. A refused request is an
 // [*Error] with the authz host's status and code.
@@ -158,7 +161,9 @@ type CheckItem struct {
 // CheckOptions are a check's optional parts.
 type CheckOptions struct {
 	// Scopes the token must have been granted as well; the answer is a deny
-	// without any one of them.
+	// without any one of them. They are tested against the principal before
+	// anything is asked, so a check they refuse costs nothing and an action
+	// check spends no approval.
 	Scopes []string
 	// Approval, when set (even to the zero Context), makes the check an
 	// action check (pontive-spec 51 §6.3): the server is about to act, so
@@ -379,6 +384,11 @@ func answer(p *resourceserver.Principal, byToken bool, d *authzen.Decision, item
 // (the principal's token), actor_invalid and actor_refused stay an *Error.
 func (c *Client) Check(ctx context.Context, p *resourceserver.Principal, permission string, resource Resource, opts ...CheckOptions) (bool, error) {
 	o := firstOptions(opts)
+	// Scopes first (pontive-spec 56 D7): a call the scope conjunct refuses
+	// is never asked about, so no approval is spent or requested for it.
+	if !hasScopes(p.Scopes, o.Scopes) {
+		return false, nil
+	}
 	item := CheckItem{Permission: permission, Resource: resource}
 	action := o.Approval != nil
 	byToken := p.IsDelegated || (action && p.Token != "")
@@ -417,6 +427,13 @@ type Decision struct {
 func (c *Client) CheckBatch(ctx context.Context, p *resourceserver.Principal, items []CheckItem, opts ...CheckOptions) ([]Decision, error) {
 	scopes := firstOptions(opts).Scopes
 	out := make([]Decision, 0, len(items))
+	if !hasScopes(p.Scopes, scopes) {
+		// Without the API's scopes every item is denied: ask nothing.
+		for range items {
+			out = append(out, Decision{})
+		}
+		return out, nil
+	}
 	for chunk := range slices.Chunk(items, MaxBatchItems) {
 		evals := make([]map[string]any, len(chunk))
 		for i, item := range chunk {

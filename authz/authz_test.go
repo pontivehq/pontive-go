@@ -168,9 +168,36 @@ func TestCheck(t *testing.T) {
 		t.Fatal("a denial was allowed")
 	}
 
-	// The scope conjunct: a token without the API's scope is denied.
+	// The scope conjunct: a token without the API's scope is denied, and
+	// nothing is asked (pontive-spec 56 D7).
+	asked := len(h.bodies)
 	if ok, _ := c.Check(ctx, user, "doc:read", Resource{Type: "doc", ID: "doc_1"}, CheckOptions{Scopes: []string{"docs:write"}}); ok {
 		t.Fatal("scope conjunct ignored")
+	}
+	answers, err := c.CheckBatch(ctx, user, []CheckItem{{Permission: "doc:read", Resource: Resource{Type: "doc", ID: "doc_1"}}}, CheckOptions{Scopes: []string{"docs:write"}})
+	if err != nil || len(answers) != 1 || answers[0].Allowed {
+		t.Fatalf("a batch without the scope: %+v, %v", answers, err)
+	}
+	if len(h.bodies) != asked {
+		t.Fatalf("a check its scopes refuse was asked: %v", h.bodies[asked:])
+	}
+}
+
+// An action check its scopes refuse asks nothing, so it neither spends an
+// approval nor asks a person for one (pontive-spec 56 D7, §15).
+func TestScopesAreTestedBeforeAnActionCheck(t *testing.T) {
+	h := newAuthzHost(t)
+	h.allowed["inv42"] = true
+	c := h.client(t)
+	ok, err := c.Check(context.Background(), agent, "invoice_pay", Resource{Type: "invoice", ID: "inv42"}, CheckOptions{
+		Scopes:   []string{"invoices:write"},
+		Approval: &approval.Context{Summary: "Pay INV-0042"},
+	})
+	if ok || err != nil {
+		t.Fatalf("an action check without the scope: %v, %v", ok, err)
+	}
+	if len(h.bodies) != 0 {
+		t.Fatalf("an action check its scopes refuse was asked: %v", h.bodies)
 	}
 }
 
@@ -180,7 +207,7 @@ func TestDelegatedChecksAreByToken(t *testing.T) {
 	h.echo = "docs:read docs:write"
 	c := h.client(t)
 
-	ok, err := c.Check(context.Background(), agent, "doc:read", Resource{Type: "doc", ID: "doc_1"}, CheckOptions{Scopes: []string{"docs:write"}})
+	ok, err := c.Check(context.Background(), agent, "doc:read", Resource{Type: "doc", ID: "doc_1"}, CheckOptions{Scopes: []string{"docs:read"}})
 	if err != nil || !ok {
 		t.Fatalf("%v %v", ok, err)
 	}
