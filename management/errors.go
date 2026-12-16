@@ -123,8 +123,8 @@ var (
 	ErrConsumeBusy = errors.New("pontive: consume_busy")
 )
 
-// The installed-agent limit's refusal (pontive-spec 57 §6.5), matched by
-// errors.Is beside its status's sentinel.
+// The installed-agent limit's refusal and the catalog templates' (pontive-spec
+// 57 §6.5, §7.2), each matched by errors.Is beside its status's sentinel.
 var (
 	// ErrInstalledAgentLimitReached, a 409: an install, an organization
 	// agent's creation or a resume would take the organization past one of
@@ -132,6 +132,13 @@ var (
 	// names the limit's agents filter and its limit. Lowering a limit
 	// removes no installation.
 	ErrInstalledAgentLimitReached = errors.New("pontive: installed_agent_limit_reached")
+	// ErrTemplateNotFound, a 404: no catalog template, or no version of it,
+	// by the key or version given.
+	ErrTemplateNotFound = errors.New("pontive: template_not_found")
+	// ErrTemplateParametersInvalid, a 422: a render's parameter is unknown
+	// or out of range, or a required one is missing. Details hold one entry
+	// per parameter, its Field parameters.<key>.
+	ErrTemplateParametersInvalid = errors.New("pontive: template_parameters_invalid")
 )
 
 // The codes of the refusals above, as APIError.Code carries them.
@@ -145,6 +152,8 @@ const (
 	CodeActorLimitMeasureUnsupported = "actor_limit_measure_unsupported"
 	CodeConsumeBusy                  = "consume_busy"
 	CodeInstalledAgentLimitReached   = "installed_agent_limit_reached"
+	CodeTemplateNotFound             = "template_not_found"
+	CodeTemplateParametersInvalid    = "template_parameters_invalid"
 )
 
 // coded is each code sentinel's status and code: a code matches only with
@@ -162,6 +171,8 @@ var coded = map[error]struct {
 	ErrActorLimitMeasureUnsupported: {http.StatusUnprocessableEntity, CodeActorLimitMeasureUnsupported},
 	ErrConsumeBusy:                  {http.StatusTooManyRequests, CodeConsumeBusy},
 	ErrInstalledAgentLimitReached:   {http.StatusConflict, CodeInstalledAgentLimitReached},
+	ErrTemplateNotFound:             {http.StatusNotFound, CodeTemplateNotFound},
+	ErrTemplateParametersInvalid:    {http.StatusUnprocessableEntity, CodeTemplateParametersInvalid},
 }
 
 // Is matches the sentinel for the error's status, and for a code with a
