@@ -279,10 +279,12 @@ type Decision struct {
 	// Unavailable is true when billing did not answer and the feature's
 	// on_unavailable, as this process last saw it for the payer, allowed the
 	// call (pontive-spec 56 §5.8). The entitlement half is then empty, and
-	// the call's usage is sent in the background once billing answers,
-	// under the same transaction id, which replays a consume or a hold that
-	// did land: in consume mode the consume, at once; in hold mode a hold
-	// of the request's lines, made and settled when the Hold is settled.
+	// the call's usage is recorded in the background once billing answers,
+	// by billing's record-only consume, which records without deciding,
+	// under the id a write that landed stored its event under, so it never
+	// counts twice: in consume mode one under the transaction id, at once;
+	// in hold mode one per settle line under {transaction_id}:{n}, when the
+	// Hold is settled.
 	Unavailable bool
 }
 

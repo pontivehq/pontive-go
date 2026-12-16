@@ -92,8 +92,10 @@
 // When billing does not answer a hold, each line's feature's
 // on_unavailable decides, as this process last saw it in a hold's answer
 // for the same payer (pontive-spec 56 §5.8): all allow is an allowed hold
-// marked Unavailable, whose settle holds and settles under the same
-// transaction id once billing answers; otherwise an *[UnavailableError].
+// marked Unavailable, whose settle is recorded once billing answers by
+// billing's record-only consume, which records without deciding, one per
+// line under the id a settle would give its event, so a hold that did land
+// never counts it twice; otherwise an *[UnavailableError].
 //
 // # Actor limits
 //

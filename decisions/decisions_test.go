@@ -341,9 +341,10 @@ func TestOnUnavailableIsTheLastSeenPerCustomerAndFeature(t *testing.T) {
 		"subject": map[string]any{"type": "organization", "id": "org_acme"}, "feature": "ai_credits", "quantity": "12", "transaction_id": "txn_1",
 		"event_type": "tool_call", "properties": map[string]any{"tool": "pay_invoice"},
 		"actor": map[string]any{"type": "agent", "id": "agt_research", "instance": "pod-7f3"}, "on_behalf_of": map[string]any{"type": "user", "id": "user_alice"},
+		"record_only": true,
 	}
 	if got := consumes[0].decoded(t); !reflect.DeepEqual(got, want) {
-		t.Fatalf("the consume sent once billing answered\n%v\nwant\n%v", got, want)
+		t.Fatalf("the record-only consume sent once billing answered\n%v\nwant\n%v", got, want)
 	}
 
 	// Another Customer's feature was never seen.
@@ -583,42 +584,69 @@ func TestAHoldRefusalNamesTheRefusingLine(t *testing.T) {
 	}
 }
 
-// A hold-mode call let through while billing did not answer holds and
-// settles once billing answers, and its release goes by transaction id.
-func TestAHoldLetThroughWhileBillingIsDownHoldsOnSettle(t *testing.T) {
+// A hold-mode call let through while billing did not answer is recorded
+// once billing answers: one record-only consume per settle line above zero,
+// under the id a settle of the hold would give its event, with the held
+// line's event type and properties and the settle line's merged over them.
+// Its release goes by transaction id.
+func TestAHoldLetThroughWhileBillingIsDownIsRecordedOnSettle(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newFakeAPI()
 		f.then(routeDecide, heldReply(map[string]string{"llm_input_tokens": "allow", "llm_output_tokens": "allow"}), entitlementUnavailable, entitlementUnavailable)
-		f.then(routeHoldCreate, apiError(http.StatusServiceUnavailable, "unavailable", "4"))
+		f.then(routeConsume, apiError(http.StatusServiceUnavailable, "unavailable", "4"))
 		seen := &errorsSeen{}
 		c := newTestClient(t, f, seen)
 		if _, err := c.RequireAndHold(t.Context(), alice, generate()); err != nil {
 			t.Fatal(err)
 		}
 
-		h, err := c.RequireAndHold(t.Context(), alice, generate())
+		req := generate()
+		req.Lines = append(req.Lines, Line{Feature: "llm_input_tokens", Quantity: "50", EventType: "llm_call", Properties: map[string]any{"cache": "read"}})
+		req.Lines[0].Properties = map[string]any{"model": "claude-x", "call": true}
+		h, err := c.RequireAndHold(t.Context(), alice, req)
 		if err != nil || h.ID != "" || !h.Decision.Unavailable || h.Decision.CustomerID != nil {
 			t.Fatalf("on_unavailable allow: %+v, %v", h, err)
 		}
-		if err := h.Settle(SettleLine{Feature: "llm_output_tokens", Quantity: "412"}); err != nil {
+		// The second input line takes held line 3; the first, settled at
+		// zero, records nothing.
+		if err := h.Settle(
+			SettleLine{Feature: "llm_input_tokens", Quantity: "0"},
+			SettleLine{Feature: "llm_output_tokens", Quantity: "412", Properties: map[string]any{"request_id": "req_1"}},
+			SettleLine{Feature: "llm_input_tokens", Quantity: "40", Properties: map[string]any{"cache": "write"}},
+		); err != nil {
 			t.Fatal(err)
 		}
 		start := time.Now()
 		if err := c.Flush(t.Context()); err != nil {
 			t.Fatal(err)
 		}
-		holds := f.of(routeHoldCreate)
-		if len(holds) != 2 || time.Since(start) != 4*time.Second {
-			t.Fatalf("%d holds in %v, want the 503 retried after its Retry-After", len(holds), time.Since(start))
+		consumes := f.of(routeConsume)
+		if len(consumes) != 3 || time.Since(start) != 4*time.Second {
+			t.Fatalf("%d record-only consumes in %v, want the 503 retried after its Retry-After", len(consumes), time.Since(start))
 		}
-		body := holds[1].decoded(t)
-		lines, _ := body["lines"].([]any)
-		if body["transaction_id"] != "txn_1" || len(lines) != 2 || lines[0].(map[string]any)["estimated"] != true || body["actor"] == nil {
-			t.Fatalf("the hold made once billing answered: %v", body)
+		attributed := func(m map[string]any) map[string]any {
+			m["subject"] = map[string]any{"type": "organization", "id": "org_acme"}
+			m["actor"] = map[string]any{"type": "agent", "id": "agt_research", "instance": "pod-7f3"}
+			m["on_behalf_of"] = map[string]any{"type": "user", "id": "user_alice"}
+			m["record_only"] = true
+			return m
 		}
-		settles := f.of(routeSettlePrefix + "2/settle")
-		if len(settles) != 1 || !strings.Contains(string(settles[0].body), `"412"`) {
-			t.Fatalf("the settle of the hold made then: %v", settles)
+		output := attributed(map[string]any{
+			"transaction_id": "txn_1:2", "feature": "llm_output_tokens", "quantity": "412", "event_type": "llm_call",
+			"properties": map[string]any{"request_id": "req_1"},
+		})
+		input := attributed(map[string]any{
+			"transaction_id": "txn_1:3", "feature": "llm_input_tokens", "quantity": "40", "event_type": "llm_call",
+			"properties": map[string]any{"cache": "write"},
+		})
+		// The 503 ends the first attempt; the retry sends every line again.
+		for i, want := range []map[string]any{output, output, input} {
+			if got := consumes[i].decoded(t); !reflect.DeepEqual(got, want) {
+				t.Fatalf("record-only consume %d\n%v\nwant\n%v", i+1, got, want)
+			}
+		}
+		if n := len(f.of(routeHoldCreate)); n != 0 {
+			t.Fatalf("%d holds made once billing answered", n)
 		}
 
 		h2, err := c.RequireAndHold(t.Context(), alice, generate())
@@ -636,6 +664,41 @@ func TestAHoldLetThroughWhileBillingIsDownHoldsOnSettle(t *testing.T) {
 			t.Fatalf("background failures: %v", errs)
 		}
 	})
+}
+
+// The call marker held on line 1 rides into the record of the settle line
+// billing gives held line 1, and only there.
+func TestALateHoldCarriesTheCallMarkerOnce(t *testing.T) {
+	f := newFakeAPI()
+	f.then(routeDecide, heldReply(map[string]string{"llm_input_tokens": "allow", "llm_output_tokens": "allow"}), entitlementUnavailable)
+	c := newTestClient(t, f, nil)
+	if _, err := c.RequireAndHold(t.Context(), alice, generate()); err != nil {
+		t.Fatal(err)
+	}
+	req := generate()
+	req.Lines[0].Properties = map[string]any{"model": "gpt-x", "call": true}
+	req.Lines[1].Properties = map[string]any{"model": "gpt-x"}
+	h, err := c.RequireAndHold(t.Context(), alice, req)
+	if err != nil || !h.Decision.Unavailable {
+		t.Fatalf("RequireAndHold: %+v, %v", h, err)
+	}
+	if err := h.Settle(SettleLine{Feature: "llm_input_tokens", Quantity: "900", Properties: map[string]any{"call": true}}, SettleLine{Feature: "llm_output_tokens", Quantity: "40"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	consumes := f.of(routeConsume)
+	if len(consumes) != 2 {
+		t.Fatalf("%d record-only consumes", len(consumes))
+	}
+	first, second := consumes[0].decoded(t), consumes[1].decoded(t)
+	if !reflect.DeepEqual(first["properties"], map[string]any{"model": "gpt-x", "call": true}) || first["transaction_id"] != "txn_1:1" {
+		t.Fatalf("line 1: %v", first)
+	}
+	if !reflect.DeepEqual(second["properties"], map[string]any{"model": "gpt-x"}) || second["transaction_id"] != "txn_1:2" {
+		t.Fatalf("line 2: %v", second)
+	}
 }
 
 func TestCloseAbandonsWhatIsStillRetrying(t *testing.T) {
@@ -670,12 +733,13 @@ func TestCloseAbandonsWhatIsStillRetrying(t *testing.T) {
 	})
 }
 
-// A call let through whose consume billing refuses once it answers is
-// reported: the call ran, and its usage was not recorded.
-func TestAConsumeRefusedOnceBillingAnswersIsReported(t *testing.T) {
+// A call let through is recorded whatever its allowance: the record-only
+// consume decides nothing. Only a validation error refuses it, which is
+// reported and not retried, the hold's other lines still recorded.
+func TestALateWriteBillingRefusesIsReported(t *testing.T) {
 	f := newFakeAPI()
 	f.then(routeDecide, raw(http.StatusOK, allowedConsumeReply), entitlementUnavailable)
-	f.then(routeConsume, raw(http.StatusOK, `{"object":"entitlement_consumption","allowed":false,"reason":"balance_exhausted","limit":null,"replayed":false,"warnings":[]}`))
+	f.then(routeConsume, apiError(http.StatusUnprocessableEntity, "quantity_invalid", ""))
 	seen := &errorsSeen{}
 	c := newTestClient(t, f, seen)
 	if _, err := c.RequireAndConsume(t.Context(), alice, pay()); err != nil {
@@ -689,11 +753,35 @@ func TestAConsumeRefusedOnceBillingAnswersIsReported(t *testing.T) {
 	}
 	errs := seen.all()
 	var be *BackgroundError
-	var ent *EntitlementRefusedError
-	if len(errs) != 1 || !errors.As(errs[0], &be) || be.Op != OpConsume || be.TransactionID != "txn_1" || !errors.As(errs[0], &ent) || ent.Reason != "balance_exhausted" {
+	if len(errs) != 1 || !errors.As(errs[0], &be) || be.Op != OpConsume || be.TransactionID != "txn_1" || !errors.Is(errs[0], management.ErrUnprocessable) {
 		t.Fatalf("reported %v", errs)
 	}
 	if n := len(f.of(routeConsume)); n != 1 {
 		t.Fatalf("a refusal was retried: %d consumes", n)
+	}
+
+	// In hold mode the line billing refuses is reported once the others
+	// are recorded.
+	f.then(routeDecide, heldReply(map[string]string{"llm_input_tokens": "allow", "llm_output_tokens": "allow"}), entitlementUnavailable)
+	f.then(routeConsume, apiError(http.StatusUnprocessableEntity, "field_invalid_format", ""))
+	if _, err := c.RequireAndHold(t.Context(), alice, generate()); err != nil {
+		t.Fatal(err)
+	}
+	h, err := c.RequireAndHold(t.Context(), alice, generate())
+	if err != nil || !h.Decision.Unavailable {
+		t.Fatalf("RequireAndHold: %+v, %v", h, err)
+	}
+	if err := h.Settle(SettleLine{Feature: "llm_input_tokens", Quantity: "900"}, SettleLine{Feature: "llm_output_tokens", Quantity: "40"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Flush(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	errs = seen.all()
+	if len(errs) != 2 || !errors.As(errs[1], &be) || be.Op != OpSettle || !errors.Is(errs[1], management.ErrUnprocessable) {
+		t.Fatalf("reported %v", errs)
+	}
+	if consumes := f.of(routeConsume); len(consumes) != 3 || consumes[2].decoded(t)["transaction_id"] != "txn_1:2" {
+		t.Fatalf("the other line was not recorded: %d consumes", len(consumes))
 	}
 }

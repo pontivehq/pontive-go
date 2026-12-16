@@ -109,8 +109,9 @@ type vectorExchange struct {
 
 type vectorThen struct {
 	Settle []struct {
-		Feature  string `json:"feature"`
-		Quantity string `json:"quantity"`
+		Feature    string         `json:"feature"`
+		Quantity   string         `json:"quantity"`
+		Properties map[string]any `json:"properties"`
 	} `json:"settle"`
 	Release bool `json:"release"`
 }
@@ -282,7 +283,7 @@ func runVector(t *testing.T, v vector, p *resourceserver.Principal) {
 		case len(v.Then.Settle) > 0:
 			var lines []SettleLine
 			for _, l := range v.Then.Settle {
-				lines = append(lines, SettleLine{Feature: l.Feature, Quantity: l.Quantity})
+				lines = append(lines, SettleLine{Feature: l.Feature, Quantity: l.Quantity, Properties: l.Properties})
 			}
 			if err := h.Settle(lines...); err != nil {
 				t.Fatalf("Settle: %v", err)

@@ -706,7 +706,9 @@ func TestACallWhileBillingIsDownFollowsOnUnavailable(t *testing.T) {
 			t.Fatalf("the retry: %v, %d holds", err, len(e.billing.holds(t)))
 		}
 
-		// Seen allow: the call goes ahead and is written once billing answers.
+		// Seen allow: the call goes ahead and is recorded once billing
+		// answers, one record-only consume per settled line under the id a
+		// settle gives it: input is held line 1, output held line 4.
 		e.provider.then(routeChat, answerJSON(`{"usage":{"prompt_tokens":5,"completion_tokens":5}}`), answerJSON(`{"usage":{"prompt_tokens":5,"completion_tokens":7}}`))
 		res, err := e.post(e.bind(t.Context()), t, chatURL, chatBody, 0)
 		if err != nil {
@@ -722,15 +724,36 @@ func TestACallWhileBillingIsDownFollowsOnUnavailable(t *testing.T) {
 		}
 		_ = read(t, res)
 		e.flush(t)
-		holds := e.billing.holds(t)
-		last := holds[len(holds)-1]
-		if last["transaction_id"] != "txn_late" || len(e.billing.settles(t)) != 2 || quantities(t, e.billing.settles(t)[1])["llm_output_tokens"] != "7" {
-			t.Fatalf("the late write: %v %v", last, e.billing.settles(t))
+		late := 0
+		for _, h := range e.billing.holds(t) {
+			if h["transaction_id"] == "txn_late" {
+				late++
+			}
 		}
-		late := e.billing.settles(t)[1]
-		if callLines(t, last) != 1 || lines(t, last)["llm_input_tokens"]["properties"].(map[string]any)["call"] != true ||
-			callLines(t, late) != 1 || lines(t, late)["llm_input_tokens"]["properties"].(map[string]any)["call"] != true {
-			t.Fatalf("the late write's call: %v %v", lines(t, last), lines(t, late))
+		if late != billing.DefaultMaxRetries+1 {
+			t.Fatalf("%d holds of the call, want only those billing did not answer", late)
+		}
+		if n := len(e.billing.settles(t)); n != 1 {
+			t.Fatalf("%d settles, want only the call billing answered", n)
+		}
+		attributed := func(m map[string]any) map[string]any {
+			m["subject"] = map[string]any{"type": "organization", "id": "org_acme"}
+			m["actor"] = map[string]any{"type": "user", "id": "user_alice"}
+			m["record_only"], m["event_type"] = true, "llm_call"
+			return m
+		}
+		want := []map[string]any{
+			attributed(map[string]any{
+				"transaction_id": "txn_late:1", "feature": "llm_input_tokens", "quantity": "5",
+				"properties": map[string]any{"provider": "openai", "model": "gpt-x", "request_id": "req_123", "call": true},
+			}),
+			attributed(map[string]any{
+				"transaction_id": "txn_late:4", "feature": "llm_output_tokens", "quantity": "7",
+				"properties": map[string]any{"provider": "openai", "model": "gpt-x", "request_id": "req_123"},
+			}),
+		}
+		if got := e.billing.consumes(t); !reflect.DeepEqual(got, want) {
+			t.Fatalf("the late write\n%v\nwant\n%v", got, want)
 		}
 	})
 }

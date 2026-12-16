@@ -25,7 +25,7 @@ const (
 // The background calls, a [HoldError]'s Op.
 const (
 	// OpSettle is a hold's settle; for a hold made while billing did not
-	// answer, the hold made then settled once it does.
+	// answer, its lines recorded by record-only consumes once it does.
 	OpSettle = "settle"
 	// OpRelease is a hold's release by its id.
 	OpRelease = "release"
@@ -125,8 +125,8 @@ type Hold struct {
 	// Unavailable is true when billing did not answer and every line's
 	// feature's on_unavailable, as this process last saw it for the payer,
 	// is allow (pontive-spec 56 §5.8): the call may go ahead, ID is "", and
-	// Settle writes the usage once billing answers, under the same
-	// transaction id.
+	// Settle records the usage once billing answers, by record-only
+	// consumes under the ids a settle would give its events.
 	Unavailable bool
 	// ID is the hold's hold_… id; "" when refused or Unavailable.
 	ID string
@@ -163,9 +163,9 @@ type HoldError struct {
 	// TransactionID is the hold's.
 	TransactionID string
 	// Err is the last failure: a *management.APIError, a
-	// *management.ConnectionError, a context's error, or, for a hold made
-	// while billing did not answer, the *HoldRefusedError billing answered
-	// once it did.
+	// *management.ConnectionError or a context's error. A settle of a hold
+	// made while billing did not answer joins the failure of each line
+	// billing refused, all the others recorded.
 	Err error
 }
 
@@ -181,18 +181,6 @@ func (e *HoldError) Error() string {
 }
 
 func (e *HoldError) Unwrap() error { return e.Err }
-
-// HoldRefusedError is billing refusing, once it answered, the usage of a
-// call let through while it did not: the usage is not recorded.
-type HoldRefusedError struct {
-	Reason  string
-	Feature string
-	Limit   json.RawMessage
-}
-
-func (e *HoldRefusedError) Error() string {
-	return fmt.Sprintf("billing: %s was refused once billing answered: %s", e.Feature, e.Reason)
-}
 
 // UnavailableError is a hold billing did not answer, a network failure or
 // a 5xx after the retries, that its features' on_unavailable did not let
@@ -353,9 +341,13 @@ func (h *Hold) MeteredLimit() *management.MeteredEntitlement {
 // error only for lines it refuses before sending (ErrInvalidRequest), a
 // hold refused or already closed (ErrHoldClosed), or ErrClosed.
 //
-// For a hold made while billing did not answer (Unavailable), Settle holds
-// the request's lines under the transaction id once billing answers, which
-// replays a hold that did land, and settles that hold.
+// For a hold made while billing did not answer (Unavailable), Settle
+// records the lines once billing answers, attributed as the hold: one
+// record-only consume per line above zero, which records without deciding,
+// under {TransactionID}:{n}, n the place of the held line a settle would
+// give it, with that held line's event type and properties and the line's
+// own merged over them. A settle or an expiry of a hold that did land
+// records each such line once, answering the event already stored.
 func (h *Hold) Settle(lines ...SettleLine) error {
 	if len(lines) == 0 {
 		return fmt.Errorf("%w: Settle needs a line; Release a hold whose call used nothing", ErrInvalidRequest)
@@ -378,19 +370,17 @@ func (h *Hold) Settle(lines ...SettleLine) error {
 		return err
 	}
 	if h.Unavailable {
-		held, _, _ := holdLines(h.req.Lines)
-		var ttl *int64
-		if h.req.TTL != 0 {
-			ttl = management.Ptr(int64(h.req.TTL / time.Second))
+		held := make([]holds.Line, len(h.req.Lines))
+		for i, l := range h.req.Lines {
+			held[i] = holds.Line{Feature: l.Feature, Quantity: l.Quantity, EventType: l.EventType, Properties: l.Properties}
+		}
+		settled := make([]holds.Line, len(lines))
+		for i, l := range lines {
+			settled[i] = holds.Line{Feature: l.Feature, Quantity: l.Quantity, Properties: l.Properties}
 		}
 		late := holds.Late{API: h.c.api, Payer: h.payer, Attribution: h.attribution, TransactionID: h.TransactionID}
 		return h.run(OpSettle, time.Now().Add(ttlOr(h.req.TTL)), func(ctx context.Context) error {
-			err := late.Settle(ctx, held, ttl, body)
-			var r *holds.Refused
-			if errors.As(err, &r) {
-				return &HoldRefusedError{Reason: r.Reason, Feature: r.Feature, Limit: r.Limit}
-			}
-			return err
+			return late.Settle(ctx, held, settled)
 		})
 	}
 	return h.run(OpSettle, h.until(), func(ctx context.Context) error {

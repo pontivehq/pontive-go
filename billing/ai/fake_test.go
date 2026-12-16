@@ -23,6 +23,7 @@ import (
 const (
 	routeHold                 = "POST authz.us.pontive.com/v1/entitlements/holds"
 	routeReleaseByTransaction = "POST authz.us.pontive.com/v1/entitlements/holds/release"
+	routeConsume              = "POST authz.us.pontive.com/v1/entitlements/consume"
 	routeHoldPrefix           = "POST authz.us.pontive.com/v1/entitlements/holds/"
 )
 
@@ -168,6 +169,13 @@ func (b *billingFake) answer(route string) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusOK, map[string]any{"object": "hold", "status": "released"})
 		}
+	case route == routeConsume:
+		return func(w http.ResponseWriter, r *http.Request) {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"object": "entitlement_consumption", "allowed": true, "event_id": "usage_1", "replayed": false,
+				"warnings": []any{}, "on_unavailable": "allow", "customer_id": "cus_acme",
+			})
+		}
 	case strings.HasPrefix(route, routeHoldPrefix):
 		return func(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusOK, map[string]any{"object": "hold_settlement", "event_ids": []string{"usage_1"}, "hold": map[string]any{"status": "settled"}})
@@ -234,6 +242,16 @@ func (b *billingFake) settles(t testing.TB) []map[string]any {
 	t.Helper()
 	var out []map[string]any
 	for _, c := range b.with(routeHoldPrefix, "/settle") {
+		out = append(out, c.json(t))
+	}
+	return out
+}
+
+// consumes are the record-only consumes' bodies, decoded, in order.
+func (b *billingFake) consumes(t testing.TB) []map[string]any {
+	t.Helper()
+	var out []map[string]any
+	for _, c := range b.of(routeConsume) {
 		out = append(out, c.json(t))
 	}
 	return out

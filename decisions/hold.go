@@ -2,7 +2,6 @@ package decisions
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -16,7 +15,7 @@ import (
 // The background calls, a [BackgroundError]'s Op.
 const (
 	// OpSettle is a hold's settle; for a call let through while billing did
-	// not answer, the hold made then settled.
+	// not answer, its lines recorded by record-only consumes.
 	OpSettle = "settle"
 	// OpRelease is a hold's release by its id.
 	OpRelease = "release"
@@ -24,15 +23,15 @@ const (
 	// by authorization in hold mode, or of a hold made while billing did not
 	// answer.
 	OpReleaseByTransaction = "release_by_transaction"
-	// OpConsume is the consume of a call let through while billing did not
-	// answer, sent once billing answers.
+	// OpConsume is the record-only consume of a call let through while
+	// billing did not answer, sent once billing answers.
 	OpConsume = "consume"
 )
 
 // defaultHoldTTL is billing's, for a hold whose request named none.
 const defaultHoldTTL = 10 * time.Minute
 
-// BackgroundError is a settle, a release or a usage event sent off the
+// BackgroundError is a settle, a release or a usage record sent off the
 // response path that failed: billing refused it, or it kept failing until
 // the hold expired or Close's context ended. An unsettled hold expires and
 // charges its held amounts.
@@ -44,9 +43,9 @@ type BackgroundError struct {
 	// TransactionID is the call's.
 	TransactionID string
 	// Err is the last failure: a *management.APIError, a
-	// *management.ConnectionError, a context's error, or, for a call let
-	// through while billing did not answer, the *EntitlementRefusedError
-	// billing answered once it did.
+	// *management.ConnectionError or a context's error. A settle of a call
+	// let through while billing did not answer joins the failure of each
+	// line billing refused, all the others recorded.
 	Err error
 }
 
@@ -85,8 +84,8 @@ type Hold struct {
 	// Decision is the allowed decision that made the hold.
 	Decision *Decision
 	// ID is the hold's hold_… id; "" for a call let through while billing
-	// did not answer (Decision.Unavailable), whose Settle holds the lines
-	// and settles them once billing answers.
+	// did not answer (Decision.Unavailable), whose Settle records the lines
+	// once billing answers.
 	ID string
 	// TransactionID is the call's; the settled lines' usage events are
 	// {TransactionID}:{n}, n the line's place in the hold, from 1.
@@ -174,9 +173,14 @@ func (h *Hold) Closed() bool {
 // error only for lines it refuses before sending (ErrInvalidRequest), a
 // hold already settled or released (ErrHoldClosed), or ErrClosed.
 //
-// For a call let through while billing did not answer, Settle holds the
-// request's lines under the transaction id once billing answers, attributed
-// from the token as the decision would have, and settles that hold.
+// For a call let through while billing did not answer, Settle records the
+// lines once billing answers, attributed from the token as the decision
+// would have: one record-only consume per line above zero, which records
+// without deciding, under {TransactionID}:{n}, n the place of the held
+// line a settle would give it, with that held line's event type and
+// properties and the line's own merged over them. A settle or an expiry of
+// a hold that did land records each such line once, answering the event
+// already stored.
 func (h *Hold) Settle(lines ...SettleLine) error {
 	if len(lines) == 0 {
 		return fmt.Errorf("%w: Settle needs a line; Release a hold whose call used nothing", ErrInvalidRequest)
@@ -199,7 +203,7 @@ func (h *Hold) Settle(lines ...SettleLine) error {
 		return err
 	}
 	if h.ID == "" {
-		return h.settleLater(body)
+		return h.settleLater(lines)
 	}
 	return h.c.run(h.until(), func(ctx context.Context) error {
 		return holds.Settle(ctx, h.c.api, h.ID, body)
@@ -258,68 +262,47 @@ func (h *Hold) until() time.Time {
 	return time.Now().Add(ttlOr(h.req.TTL))
 }
 
-// settleLater holds and settles the lines of a call let through while
-// billing did not answer, once it does, by the shared late write.
-func (h *Hold) settleLater(body *management.SettleHoldRequest) error {
-	held := make([]management.HoldLineInput, 0, len(h.req.Lines))
-	for _, l := range h.req.Lines {
-		in := management.HoldLineInput{Feature: management.Ptr(l.Feature), Quantity: management.Ptr(l.Quantity), EventType: optional(l.EventType)}
-		if l.Estimated {
-			in.Estimated = management.Ptr(true)
-		}
-		if len(l.Properties) > 0 {
-			in.Properties = l.Properties
-		}
-		held = append(held, in)
+// settleLater records the settle lines of a call let through while billing
+// did not answer, once it does, by the shared late write: one record-only
+// consume per line above zero, under the id the hold's settle would have
+// given its event.
+func (h *Hold) settleLater(lines []SettleLine) error {
+	held := make([]holds.Line, len(h.req.Lines))
+	for i, l := range h.req.Lines {
+		held[i] = holds.Line{Feature: l.Feature, Quantity: l.Quantity, EventType: l.EventType, Properties: l.Properties}
 	}
-	var ttl *int64
-	if h.req.TTL != 0 {
-		ttl = management.Ptr(int64(h.req.TTL / time.Second))
+	settled := make([]holds.Line, len(lines))
+	for i, l := range lines {
+		settled[i] = holds.Line{Feature: l.Feature, Quantity: l.Quantity, Properties: l.Properties}
 	}
 	late := holds.Late{API: h.c.api, Payer: h.payer, Attribution: attribution(h.principal), TransactionID: h.TransactionID}
 	return h.c.run(time.Now().Add(ttlOr(h.req.TTL)), func(ctx context.Context) error {
 		if err := resolvable(h.payer); err != nil {
 			return err
 		}
-		return refusedLate(late.Settle(ctx, held, ttl, body), h.req.Lines[0].Feature)
+		return late.Settle(ctx, held, settled)
 	}, func(err error) error {
 		return &BackgroundError{Op: OpSettle, TransactionID: h.TransactionID, Err: err}
 	})
 }
 
-// consumeLater sends the consume of a consume-mode call let through while
-// billing did not answer, once it does, by the shared late write.
+// consumeLater records the usage of a consume-mode call let through while
+// billing did not answer, once it does, by the shared late write: one
+// record-only consume under the call's transaction id.
 func (c *Client) consumeLater(p *resourceserver.Principal, req ConsumeRequest, payer holds.Payer) {
-	line := management.HoldLineInput{Feature: management.Ptr(req.Feature), Quantity: optional(req.Quantity), EventType: optional(req.EventType)}
-	if len(req.Properties) > 0 {
-		line.Properties = req.Properties
-	}
+	line := holds.Line{Feature: req.Feature, Quantity: req.Quantity, EventType: req.EventType, Properties: req.Properties}
 	late := holds.Late{API: c.api, Payer: payer, Attribution: attribution(p), TransactionID: req.TransactionID}
 	err := c.run(time.Now().Add(defaultHoldTTL), func(ctx context.Context) error {
 		if err := resolvable(payer); err != nil {
 			return err
 		}
-		return refusedLate(late.Consume(ctx, line), req.Feature)
+		return late.Consume(ctx, line)
 	}, func(err error) error {
 		return &BackgroundError{Op: OpConsume, TransactionID: req.TransactionID, Err: err}
 	})
 	if err != nil {
 		c.report(&BackgroundError{Op: OpConsume, TransactionID: req.TransactionID, Err: err})
 	}
-}
-
-// refusedLate is billing refusing a late write, as an
-// *EntitlementRefusedError.
-func refusedLate(err error, feature string) error {
-	var r *holds.Refused
-	if !errors.As(err, &r) {
-		return err
-	}
-	e := &EntitlementRefusedError{Reason: r.Reason, Feature: r.Feature, Limit: r.Limit}
-	if e.Feature == "" {
-		e.Feature = feature
-	}
-	return e
 }
 
 // attribution is who used, from the token, as the decision attributes it.

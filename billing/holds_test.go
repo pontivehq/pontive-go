@@ -1,7 +1,6 @@
 package billing
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 	"reflect"
@@ -188,8 +187,9 @@ func TestAHoldBillingDidNotAnswerFollowsOnUnavailableAsLastSeen(t *testing.T) {
 			t.Fatalf("Hold, never seen: %v", err)
 		}
 
-		// Seen allow on every line: the call goes ahead, written once billing
-		// answers, under the same transaction id.
+		// Seen allow on every line: the call goes ahead, recorded once
+		// billing answers by a record-only consume per line, under the id a
+		// settle would give the line's event.
 		if _, err := ents.Hold(t.Context(), llmHold("txn_2")); err != nil {
 			t.Fatal(err)
 		}
@@ -199,21 +199,30 @@ func TestAHoldBillingDidNotAnswerFollowsOnUnavailableAsLastSeen(t *testing.T) {
 			t.Fatalf("Hold, seen allow: %+v, %v", h, err)
 		}
 		holds := f.count(routeHold)
-		if err := h.Settle(SettleLine{Feature: "llm_input_tokens", Quantity: "900"}, SettleLine{Feature: "llm_output_tokens", Quantity: "40"}); err != nil {
+		if err := h.Settle(SettleLine{Feature: "llm_input_tokens", Quantity: "900", Properties: map[string]any{"call": true}}, SettleLine{Feature: "llm_output_tokens", Quantity: "40"}); err != nil {
 			t.Fatal(err)
 		}
 		<-h.Done()
-		late := f.of(routeHold)[holds:]
-		if len(late) != 1 {
-			t.Fatalf("%d late holds", len(late))
+		if n := f.count(routeHold) - holds; n != 0 || f.count(routeSettle1) != 0 {
+			t.Fatalf("%d late holds, %d settles", n, f.count(routeSettle1))
 		}
-		var body map[string]any
-		_ = json.Unmarshal(late[0].body, &body)
-		if body["transaction_id"] != "txn_3" || len(body["lines"].([]any)) != 2 {
-			t.Fatalf("the late hold: %v", body)
+		late := f.of(routeConsume)
+		if len(late) != 2 {
+			t.Fatalf("%d record-only consumes", len(late))
 		}
-		if settle := decoded(t, f.of(routeSettle1)); len(settle["lines"].([]any)) != 2 {
-			t.Fatalf("the late settle: %v", settle)
+		attributed := func(m map[string]any) map[string]any {
+			m["subject"] = map[string]any{"type": "organization", "id": "org_acme"}
+			m["actor"] = map[string]any{"type": "user", "id": "user_alice"}
+			m["record_only"], m["event_type"] = true, "llm_call"
+			return m
+		}
+		for i, want := range []map[string]any{
+			attributed(map[string]any{"transaction_id": "txn_3:1", "feature": "llm_input_tokens", "quantity": "900", "properties": map[string]any{"provider": "openai", "model": "gpt-x", "call": true}}),
+			attributed(map[string]any{"transaction_id": "txn_3:2", "feature": "llm_output_tokens", "quantity": "40", "properties": map[string]any{"provider": "openai", "model": "gpt-x"}}),
+		} {
+			if got := decoded(t, late[i:i+1]); !reflect.DeepEqual(got, want) {
+				t.Fatalf("record-only consume %d\n%v\nwant\n%v", i+1, got, want)
+			}
 		}
 
 		// A deny seen since refuses again.

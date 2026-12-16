@@ -93,9 +93,12 @@
 // on_unavailable, as this process last saw it for the same Customer in an
 // earlier decision's answer, is allow; it is refused, an
 // [*UnavailableError], when it is deny or was never seen. A call let
-// through is [Decision].Unavailable, and its consume, or for a hold its hold
-// and settle, is sent in the background once billing answers, under its
-// transaction id, which replays a consume or a hold that did land.
+// through is [Decision].Unavailable, and its usage is recorded in the
+// background once billing answers, by billing's record-only consume, which
+// records without deciding: in consume mode one under its transaction id,
+// for a hold one per settle line under {transaction_id}:{n}. Each is the id
+// a consume or a settle that did land stored its event under, so the usage
+// is never counted twice.
 // Authorization that does not answer always refuses.
 //
 // # HTTP and MCP
