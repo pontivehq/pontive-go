@@ -224,6 +224,13 @@ func TestAHoldBillingDidNotAnswerFollowsOnUnavailableAsLastSeen(t *testing.T) {
 				t.Fatalf("record-only consume %d\n%v\nwant\n%v", i+1, got, want)
 			}
 		}
+		// Every line recorded, the hold a lost answer may have left is
+		// released by the transaction id.
+		if rel := f.of(routeReleaseByTransaction); len(rel) != 1 || !reflect.DeepEqual(decoded(t, rel), map[string]any{
+			"subject": map[string]any{"type": "organization", "id": "org_acme"}, "transaction_id": "txn_3",
+		}) {
+			t.Fatalf("releases by transaction: %v", rel)
+		}
 
 		// A deny seen since refuses again.
 		f.then(routeHold, func(w http.ResponseWriter, r *http.Request) {

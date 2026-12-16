@@ -648,6 +648,13 @@ func TestAHoldLetThroughWhileBillingIsDownIsRecordedOnSettle(t *testing.T) {
 		if n := len(f.of(routeHoldCreate)); n != 0 {
 			t.Fatalf("%d holds made once billing answered", n)
 		}
+		// Every line recorded, the hold a lost answer may have left is
+		// released by the transaction id.
+		releases := f.of(routeReleaseByTxn)
+		wantRelease := map[string]any{"subject": map[string]any{"type": "organization", "id": "org_acme"}, "transaction_id": "txn_1"}
+		if len(releases) != 1 || !reflect.DeepEqual(releases[0].decoded(t), wantRelease) {
+			t.Fatalf("releases by transaction: %v", releases)
+		}
 
 		h2, err := c.RequireAndHold(t.Context(), alice, generate())
 		if err != nil {
@@ -657,7 +664,7 @@ func TestAHoldLetThroughWhileBillingIsDownIsRecordedOnSettle(t *testing.T) {
 			t.Fatal(err)
 		}
 		_ = c.Flush(t.Context())
-		if n := len(f.of(routeReleaseByTxn)); n != 1 {
+		if n := len(f.of(routeReleaseByTxn)); n != 2 {
 			t.Fatalf("%d releases by transaction", n)
 		}
 		if errs := seen.all(); len(errs) != 0 {
@@ -681,6 +688,12 @@ func TestALateHoldCarriesTheCallMarkerOnce(t *testing.T) {
 	h, err := c.RequireAndHold(t.Context(), alice, req)
 	if err != nil || !h.Decision.Unavailable {
 		t.Fatalf("RequireAndHold: %+v, %v", h, err)
+	}
+	// More lines of a feature than the hold holds is refused, as billing's
+	// settle refuses it, and leaves the hold open.
+	twice := SettleLine{Feature: "llm_output_tokens", Quantity: "1"}
+	if err := h.Settle(SettleLine{Feature: "llm_input_tokens", Quantity: "900"}, twice, twice); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("Settle, a line too many: %v", err)
 	}
 	if err := h.Settle(SettleLine{Feature: "llm_input_tokens", Quantity: "900", Properties: map[string]any{"call": true}}, SettleLine{Feature: "llm_output_tokens", Quantity: "40"}); err != nil {
 		t.Fatal(err)
@@ -761,7 +774,7 @@ func TestALateWriteBillingRefusesIsReported(t *testing.T) {
 	}
 
 	// In hold mode the line billing refuses is reported once the others
-	// are recorded.
+	// are recorded, and the hold is left to expire, not released.
 	f.then(routeDecide, heldReply(map[string]string{"llm_input_tokens": "allow", "llm_output_tokens": "allow"}), entitlementUnavailable)
 	f.then(routeConsume, apiError(http.StatusUnprocessableEntity, "field_invalid_format", ""))
 	if _, err := c.RequireAndHold(t.Context(), alice, generate()); err != nil {
@@ -783,5 +796,8 @@ func TestALateWriteBillingRefusesIsReported(t *testing.T) {
 	}
 	if consumes := f.of(routeConsume); len(consumes) != 3 || consumes[2].decoded(t)["transaction_id"] != "txn_1:2" {
 		t.Fatalf("the other line was not recorded: %d consumes", len(consumes))
+	}
+	if n := len(f.of(routeReleaseByTxn)); n != 0 {
+		t.Fatalf("%d releases after a refused line", n)
 	}
 }

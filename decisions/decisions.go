@@ -284,7 +284,8 @@ type Decision struct {
 	// under the id a write that landed stored its event under, so it never
 	// counts twice: in consume mode one under the transaction id, at once;
 	// in hold mode one per settle line under {transaction_id}:{n}, when the
-	// Hold is settled.
+	// Hold is settled, then the release by transaction id of the hold a lost
+	// answer may have left.
 	Unavailable bool
 }
 

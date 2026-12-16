@@ -755,6 +755,11 @@ func TestACallWhileBillingIsDownFollowsOnUnavailable(t *testing.T) {
 		if got := e.billing.consumes(t); !reflect.DeepEqual(got, want) {
 			t.Fatalf("the late write\n%v\nwant\n%v", got, want)
 		}
+		// Then the hold a lost answer may have left is released.
+		rel = e.billing.of(routeReleaseByTransaction)
+		if len(rel) != 2 || rel[1].json(t)["transaction_id"] != "txn_late" {
+			t.Fatalf("the late write released no hold: %d releases", len(rel))
+		}
 	})
 }
 

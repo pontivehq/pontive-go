@@ -25,7 +25,8 @@ const (
 // The background calls, a [HoldError]'s Op.
 const (
 	// OpSettle is a hold's settle; for a hold made while billing did not
-	// answer, its lines recorded by record-only consumes once it does.
+	// answer, its lines recorded by record-only consumes once it does, then
+	// the release by transaction id of a hold that may have landed.
 	OpSettle = "settle"
 	// OpRelease is a hold's release by its id.
 	OpRelease = "release"
@@ -126,7 +127,8 @@ type Hold struct {
 	// feature's on_unavailable, as this process last saw it for the payer,
 	// is allow (pontive-spec 56 §5.8): the call may go ahead, ID is "", and
 	// Settle records the usage once billing answers, by record-only
-	// consumes under the ids a settle would give its events.
+	// consumes under the ids a settle would give its events, then releases
+	// a hold that may have landed by the transaction id.
 	Unavailable bool
 	// ID is the hold's hold_… id; "" when refused or Unavailable.
 	ID string
@@ -347,7 +349,11 @@ func (h *Hold) MeteredLimit() *management.MeteredEntitlement {
 // under {TransactionID}:{n}, n the place of the held line a settle would
 // give it, with that held line's event type and properties and the line's
 // own merged over them. A settle or an expiry of a hold that did land
-// records each such line once, answering the event already stored.
+// records each such line once, answering the event already stored. Once
+// every line is recorded, the hold that may have landed is released by the
+// transaction id; when billing refused a line, it is left to expire. A
+// line the hold has none left for is ErrInvalidRequest, and nothing is
+// sent.
 func (h *Hold) Settle(lines ...SettleLine) error {
 	if len(lines) == 0 {
 		return fmt.Errorf("%w: Settle needs a line; Release a hold whose call used nothing", ErrInvalidRequest)
@@ -366,9 +372,7 @@ func (h *Hold) Settle(lines ...SettleLine) error {
 		}
 		body.Lines[i] = in
 	}
-	if err := h.close(OpSettle); err != nil {
-		return err
-	}
+	var late *holds.SettleWrite
 	if h.Unavailable {
 		held := make([]holds.Line, len(h.req.Lines))
 		for i, l := range h.req.Lines {
@@ -378,10 +382,17 @@ func (h *Hold) Settle(lines ...SettleLine) error {
 		for i, l := range lines {
 			settled[i] = holds.Line{Feature: l.Feature, Quantity: l.Quantity, Properties: l.Properties}
 		}
-		late := holds.Late{API: h.c.api, Payer: h.payer, Attribution: h.attribution, TransactionID: h.TransactionID}
-		return h.run(OpSettle, time.Now().Add(ttlOr(h.req.TTL)), func(ctx context.Context) error {
-			return late.Settle(ctx, held, settled)
-		})
+		w, err := holds.Late{API: h.c.api, Payer: h.payer, Attribution: h.attribution, TransactionID: h.TransactionID}.Settle(held, settled)
+		if err != nil {
+			return fmt.Errorf("%w: %w", ErrInvalidRequest, err)
+		}
+		late = w
+	}
+	if err := h.close(OpSettle); err != nil {
+		return err
+	}
+	if late != nil {
+		return h.run(OpSettle, time.Now().Add(ttlOr(h.req.TTL)), late.Attempt)
 	}
 	return h.run(OpSettle, h.until(), func(ctx context.Context) error {
 		return holds.Settle(ctx, h.c.api, h.ID, body)

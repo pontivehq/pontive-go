@@ -95,7 +95,9 @@
 // marked Unavailable, whose settle is recorded once billing answers by
 // billing's record-only consume, which records without deciding, one per
 // line under the id a settle would give its event, so a hold that did land
-// never counts it twice; otherwise an *[UnavailableError].
+// never counts it twice, then the release of that hold by its transaction
+// id, so it never expires at its held amounts; otherwise an
+// *[UnavailableError].
 //
 // # Actor limits
 //

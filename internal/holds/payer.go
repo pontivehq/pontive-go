@@ -11,6 +11,9 @@ import (
 // codeHoldNotFound is a release by transaction id that found no hold.
 const codeHoldNotFound = "hold_not_found"
 
+// codeHoldClosed is a release of a hold already settled or expired.
+const codeHoldClosed = "hold_closed"
+
 // Payer is who pays: the caller's Customer, or the token's organization's,
 // which billing resolves inside the call (pontive-spec 56 §5.7).
 type Payer struct {

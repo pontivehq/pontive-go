@@ -98,7 +98,9 @@
 // records without deciding: in consume mode one under its transaction id,
 // for a hold one per settle line under {transaction_id}:{n}. Each is the id
 // a consume or a settle that did land stored its event under, so the usage
-// is never counted twice.
+// is never counted twice. A hold's lines all recorded, the hold a lost
+// answer may have left is released by its transaction id, so it never
+// expires at its held amounts.
 // Authorization that does not answer always refuses.
 //
 // # HTTP and MCP

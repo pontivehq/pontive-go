@@ -15,7 +15,8 @@ import (
 // The background calls, a [BackgroundError]'s Op.
 const (
 	// OpSettle is a hold's settle; for a call let through while billing did
-	// not answer, its lines recorded by record-only consumes.
+	// not answer, its lines recorded by record-only consumes, then the
+	// release by transaction id of a hold that may have landed.
 	OpSettle = "settle"
 	// OpRelease is a hold's release by its id.
 	OpRelease = "release"
@@ -180,7 +181,10 @@ func (h *Hold) Closed() bool {
 // line a settle would give it, with that held line's event type and
 // properties and the line's own merged over them. A settle or an expiry of
 // a hold that did land records each such line once, answering the event
-// already stored.
+// already stored. Once every line is recorded, the hold that may have
+// landed is released by the transaction id; when billing refused a line,
+// it is left to expire. A line the hold has none left for is
+// ErrInvalidRequest, and nothing is sent.
 func (h *Hold) Settle(lines ...SettleLine) error {
 	if len(lines) == 0 {
 		return fmt.Errorf("%w: Settle needs a line; Release a hold whose call used nothing", ErrInvalidRequest)
@@ -199,11 +203,19 @@ func (h *Hold) Settle(lines ...SettleLine) error {
 		}
 		body.Lines[i] = in
 	}
+	var late *holds.SettleWrite
+	if h.ID == "" {
+		w, err := h.planLate(lines)
+		if err != nil {
+			return fmt.Errorf("%w: %w", ErrInvalidRequest, err)
+		}
+		late = w
+	}
 	if err := h.close(OpSettle); err != nil {
 		return err
 	}
-	if h.ID == "" {
-		return h.settleLater(lines)
+	if late != nil {
+		return h.settleLater(late)
 	}
 	return h.c.run(h.until(), func(ctx context.Context) error {
 		return holds.Settle(ctx, h.c.api, h.ID, body)
@@ -262,11 +274,9 @@ func (h *Hold) until() time.Time {
 	return time.Now().Add(ttlOr(h.req.TTL))
 }
 
-// settleLater records the settle lines of a call let through while billing
-// did not answer, once it does, by the shared late write: one record-only
-// consume per line above zero, under the id the hold's settle would have
-// given its event.
-func (h *Hold) settleLater(lines []SettleLine) error {
+// planLate plans the record of the settle lines of a call let through
+// while billing did not answer, by the shared late write.
+func (h *Hold) planLate(lines []SettleLine) (*holds.SettleWrite, error) {
 	held := make([]holds.Line, len(h.req.Lines))
 	for i, l := range h.req.Lines {
 		held[i] = holds.Line{Feature: l.Feature, Quantity: l.Quantity, EventType: l.EventType, Properties: l.Properties}
@@ -276,11 +286,19 @@ func (h *Hold) settleLater(lines []SettleLine) error {
 		settled[i] = holds.Line{Feature: l.Feature, Quantity: l.Quantity, Properties: l.Properties}
 	}
 	late := holds.Late{API: h.c.api, Payer: h.payer, Attribution: attribution(h.principal), TransactionID: h.TransactionID}
+	return late.Settle(held, settled)
+}
+
+// settleLater records the settle lines of a call let through while billing
+// did not answer, once it does: one record-only consume per line above
+// zero, under the id the hold's settle would have given its event, then
+// the release by transaction id of a hold that may have landed.
+func (h *Hold) settleLater(late *holds.SettleWrite) error {
 	return h.c.run(time.Now().Add(ttlOr(h.req.TTL)), func(ctx context.Context) error {
 		if err := resolvable(h.payer); err != nil {
 			return err
 		}
-		return late.Settle(ctx, held, settled)
+		return late.Attempt(ctx)
 	}, func(err error) error {
 		return &BackgroundError{Op: OpSettle, TransactionID: h.TransactionID, Err: err}
 	})
