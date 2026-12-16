@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.20.0](https://github.com/pontivehq/pontive-go/compare/v0.19.0...v0.20.0) (2026-12-16)
+
+
+### Features
+
+* an API's backend service account, and an app update merges each config section, regenerated from pontive-sdk-gen 140c438 ([2854c1f](https://github.com/pontivehq/pontive-go/commit/2854c1fdb4b363b6891d6bf4fba06eb8cd69ba9f))
+* decisions, billing holds and access explanation, regenerated from pontive-sdk-gen cfcbbf4 ([38d79bf](https://github.com/pontivehq/pontive-go/commit/38d79bfcf6fc529ce82f9554116364dd3121fb7d))
+
 ## [0.19.0](https://github.com/pontivehq/pontive-go/compare/v0.18.0...v0.19.0) (2026-12-15)
 
 
