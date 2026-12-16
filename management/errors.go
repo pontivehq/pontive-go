@@ -123,6 +123,17 @@ var (
 	ErrConsumeBusy = errors.New("pontive: consume_busy")
 )
 
+// The installed-agent limit's refusal (pontive-spec 57 §6.5), matched by
+// errors.Is beside its status's sentinel.
+var (
+	// ErrInstalledAgentLimitReached, a 409: an install, an organization
+	// agent's creation or a resume would take the organization past one of
+	// its installed-agent limits. [APIError.InstalledAgentLimitReached]
+	// names the limit's agents filter and its limit. Lowering a limit
+	// removes no installation.
+	ErrInstalledAgentLimitReached = errors.New("pontive: installed_agent_limit_reached")
+)
+
 // The codes of the refusals above, as APIError.Code carries them.
 const (
 	CodeActorLimitConflict           = "actor_limit_conflict"
@@ -133,6 +144,7 @@ const (
 	CodeActorLimitTargetInvalid      = "actor_limit_target_invalid"
 	CodeActorLimitMeasureUnsupported = "actor_limit_measure_unsupported"
 	CodeConsumeBusy                  = "consume_busy"
+	CodeInstalledAgentLimitReached   = "installed_agent_limit_reached"
 )
 
 // coded is each code sentinel's status and code: a code matches only with
@@ -149,6 +161,7 @@ var coded = map[error]struct {
 	ErrActorLimitTargetInvalid:      {http.StatusUnprocessableEntity, CodeActorLimitTargetInvalid},
 	ErrActorLimitMeasureUnsupported: {http.StatusUnprocessableEntity, CodeActorLimitMeasureUnsupported},
 	ErrConsumeBusy:                  {http.StatusTooManyRequests, CodeConsumeBusy},
+	ErrInstalledAgentLimitReached:   {http.StatusConflict, CodeInstalledAgentLimitReached},
 }
 
 // Is matches the sentinel for the error's status, and for a code with a
