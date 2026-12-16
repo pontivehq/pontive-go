@@ -1,0 +1,106 @@
+// Package decisions decides a paid call in one request (pontive-spec 56):
+// whether the verified caller may do it, and the consume, or the hold, of
+// what it costs, on POST /v1/decisions on the authz host.
+//
+//	d, err := decisions.New(decisions.Config{}) // PONTIVE_SECRET_KEY: a secret key with the decision role
+//	if err != nil {
+//		log.Fatal(err)
+//	}
+//	defer d.Close(context.Background()) // sends the pending settles and releases
+//
+//	// In a handler behind resourceserver's RequireBearer:
+//	p := resourceserver.PrincipalFrom(r.Context())
+//	dec, err := d.RequireAndConsume(ctx, p, decisions.ConsumeRequest{
+//		Permission:    "invoice_pay",
+//		Resource:      decisions.Resource{Type: "invoice", ID: id},
+//		Feature:       "ai_credits",
+//		Quantity:      "12",
+//		TransactionID: r.Header.Get("Idempotency-Key"),
+//		Approval:      &decisions.Approval{Summary: "Pay invoice " + id, Details: body},
+//	})
+//	if err != nil {
+//		decisions.WriteError(w, err) // 403, 402, 429 or 503, never the explanation
+//		return
+//	}
+//	// dec.Allowed is true: act.
+//
+// # One decision
+//
+// The authorization half is Pontive's check by token: the token verified,
+// a delegated agent's authority intersected with its user's, bounded to its
+// organization and live, then the approval gate. The entitlement half is
+// billing's consume of the feature for the paying Customer, attributed from
+// the token alone: the user, the agent acting for them, or the third-party
+// client they came through. Every refusal is an error that errors.As
+// finds, with the decision attached:
+//
+//   - [*AuthorizationRefusedError]: not_permitted (with the side of a
+//     delegation that refused), delegation_inactive or outside_organization;
+//   - [*ApprovalRequiredError]: a person must approve first, or the approval
+//     was denied or expired; errors.Is with approval.ErrRequired and the
+//     other sentinels;
+//   - [*EntitlementRefusedError]: not_entitled, allowance_exhausted, an actor
+//     limit and the rest, with the limit.
+//
+// The decision always asks Pontive, never the token's claims, so a revoked
+// delegation stops paying at once (56 D8). The Scopes of a request are
+// tested first, against the verified principal: a token without one is 403
+// insufficient_scope with nothing asked, so no approval is spent on a call
+// its scopes refuse (56 D7).
+//
+// # Retries
+//
+// A TransactionID is the call's, fixed when it is made and the same on
+// every retry of it; the SDK never generates one. The authorization half is
+// decided again on each retry, so a revocation is honoured; the
+// entitlement half replays the first consume or hold, so a retry never
+// charges twice. A 429 consume_busy is retried after its Retry-After, up to
+// the context's deadline (or [Config].BusyTimeout without one); one still
+// busy matches management.ErrConsumeBusy.
+//
+// # Holds
+//
+// A call priced only after it runs, such as one that calls a model, holds
+// its worst case first with [Client.RequireAndHold], then settles what it
+// used, or releases the hold when it did not run:
+//
+//	h, err := d.RequireAndHold(ctx, p, decisions.HoldRequest{
+//		Permission: "report_generate", Resource: decisions.Resource{Type: "report", ID: id},
+//		Lines:         []decisions.Line{{Feature: "ai_credits", Quantity: "500"}},
+//		TransactionID: requestID,
+//	})
+//	// … run the call, then:
+//	_ = h.Settle(decisions.SettleLine{Feature: "ai_credits", Quantity: "212"})
+//
+// Settle and Release return at once: they are sent in the background, off
+// the response path, retried by the hold's id until billing answers, the
+// hold expires, or Close's context ends; a failure reaches
+// [Config].OnError. When a hold-mode decision is refused by authorization,
+// the transaction's hold is released in the background by transaction id,
+// since a retry after a lost answer may have left the first attempt's hold
+// held (56 §5.5).
+//
+// # When billing does not answer
+//
+// A decision whose authorization half answered but whose billing half did
+// not (503 entitlement_unavailable) goes ahead only when the feature's
+// on_unavailable, as this process last saw it for the same Customer in an
+// earlier decision's answer, is allow; it is refused, an
+// [*UnavailableError], when it is deny or was never seen. A call let
+// through is [Decision].Unavailable, and its usage is sent by ingest under
+// its transaction id, which billing deduplicates against a consume or a
+// hold that did land. Authorization that does not answer always refuses.
+//
+// # HTTP and MCP
+//
+// [Client.ConsumeMiddleware] and [Client.HoldMiddleware] hold a net/http
+// route to one paid call, behind resourceserver's RequireBearer. The MCP
+// adapter is resourceserver/mcpsdk's ToolDecisions, a per-tool map.
+//
+// # The key
+//
+// The client calls with a secret key of the decision role: sys:authz:check,
+// sys:billing:check, sys:meter:ingest and instance:read (pontive-spec 56
+// D3), the same key the billing package sends usage with. Explain needs
+// sys:authz:explain besides.
+package decisions
