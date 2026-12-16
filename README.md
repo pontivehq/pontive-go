@@ -281,7 +281,7 @@ dec, err := d.RequireAndConsume(ctx, p, decisions.ConsumeRequest{
 	Scopes:        []string{"invoices:pay"},
 })
 if err != nil {
-	decisions.WriteError(w, err) // 403, 402, 429 or 503; never the explanation
+	decisions.WriteError(w, err) // 403, 402, 422, 429 or 503; never the explanation
 	return
 }
 ```

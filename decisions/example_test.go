@@ -44,7 +44,7 @@ func ExampleClient_RequireAndConsume() {
 			log.Printf("an actor limit refused: %s", limit.ActorLimitReached().ActorLimitID)
 		}
 		if err != nil {
-			decisions.WriteError(w, err) // 403, 402, 429 or 503
+			decisions.WriteError(w, err) // 403, 402, 422, 429 or 503
 			return
 		}
 		w.WriteHeader(http.StatusNoContent) // allowed and paid: act

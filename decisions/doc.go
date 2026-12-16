@@ -19,7 +19,7 @@
 //		Approval:      &decisions.Approval{Summary: "Pay invoice " + id, Details: body},
 //	})
 //	if err != nil {
-//		decisions.WriteError(w, err) // 403, 402, 429 or 503, never the explanation
+//		decisions.WriteError(w, err) // 403, 402, 422, 429 or 503, never the explanation
 //		return
 //	}
 //	// dec.Allowed is true: act.

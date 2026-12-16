@@ -280,7 +280,7 @@ func TestNoCustomerAndNoAuthorizationAreErrors(t *testing.T) {
 	}
 	w := httptest.NewRecorder()
 	WriteError(w, err)
-	if w.Code != http.StatusPaymentRequired || !strings.Contains(w.Body.String(), "customer_unresolved") {
+	if w.Code != http.StatusUnprocessableEntity || !strings.Contains(w.Body.String(), `"code":"customer_unresolved"`) {
 		t.Fatalf("WriteError: %d %s", w.Code, w.Body)
 	}
 

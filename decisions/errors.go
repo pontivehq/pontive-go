@@ -312,9 +312,9 @@ func (e *InsufficientScopeError) why() string {
 // as its WriteResponse does, a token without a scope 403
 // insufficient_scope, no transaction id 400 transaction_id_required,
 // consume_busy still busy after the retries 429 with Retry-After, a token
-// Pontive did not accept 401 invalid_token, no Customer 402
-// customer_unresolved, and anything else 500, for your logs. It never
-// writes the explanation.
+// Pontive did not accept 401 invalid_token, no Customer 422
+// customer_unresolved as the API answers it, and anything else 500, for
+// your logs. It never writes the explanation.
 func WriteError(w http.ResponseWriter, err error) {
 	var (
 		bearer  *resourceserver.BearerError
@@ -340,7 +340,7 @@ func WriteError(w http.ResponseWriter, err error) {
 	case errors.As(err, &unavail):
 		unavail.WriteResponse(w)
 	case errors.Is(err, ErrCustomerUnresolved):
-		writeJSON(w, http.StatusPaymentRequired, map[string]any{"error": map[string]any{
+		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": map[string]any{
 			"code": codeCustomerUnresolved, "message": "No billing account pays for this caller.",
 		}})
 	case errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusTooManyRequests:
