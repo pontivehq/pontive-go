@@ -17,11 +17,12 @@ Go 1.25 or later. One dependency, [`go-jose`](https://github.com/go-jose/go-jose
 | Package | For |
 | --- | --- |
 | [`resourceserver`](https://pkg.go.dev/github.com/pontivehq/pontive-go/resourceserver) | APIs and MCP servers that accept Pontive access tokens: `net/http` middleware, the verified `Principal`, scope/role/permission requirements, protected resource metadata (RFC 9728), per-tool MCP scopes. |
-| [`resourceserver/mcpsdk`](https://pkg.go.dev/github.com/pontivehq/pontive-go/resourceserver/mcpsdk) | MCP servers on the official MCP Go SDK: the bearer middleware with the principal in the tool's request, and every `tools/call` held to its scopes and approval gate, the approval page sent by URL-mode elicitation. |
+| [`resourceserver/mcpsdk`](https://pkg.go.dev/github.com/pontivehq/pontive-go/resourceserver/mcpsdk) | MCP servers on the official MCP Go SDK: the bearer middleware with the principal in the tool's request, every `tools/call` held to its scopes and approval gate, the approval page sent by URL-mode elicitation, and paid tools decided from a per-tool map. |
 | [`serverauth`](https://pkg.go.dev/github.com/pontivehq/pontive-go/serverauth) | Web apps: sign-in, callback, sign-out and organization switching routes, an encrypted session cookie, safe token refresh. |
 | [`authz`](https://pkg.go.dev/github.com/pontivehq/pontive-go/authz) | Permission checks and listings for a verified principal, delegated agents included (AuthZEN). |
 | [`approval`](https://pkg.go.dev/github.com/pontivehq/pontive-go/approval) | Agent approvals: the "approval required" error, the details digest, and CIBA for agents that ask a person in advance. |
 | [`billing`](https://pkg.go.dev/github.com/pontivehq/pontive-go/billing) | Usage billed to a verified caller's organization and attributed to who used, the user, the agent acting for them or the third-party client they came through: batched usage events, entitlement checks and consumes. |
+| [`decisions`](https://pkg.go.dev/github.com/pontivehq/pontive-go/decisions) | A paid call decided in one request: whether the verified caller may do it, its approval, and the consume or the hold of what it costs, with typed refusals, `net/http` middleware and holds settled off the response path. |
 | [`management`](https://pkg.go.dev/github.com/pontivehq/pontive-go/management) | The management API client: users, organizations, apps, roles, webhooks, billing and the rest, one method per operation. |
 
 It is the Go counterpart of [`@pontive/server`](https://www.npmjs.com/package/@pontive/server): the same options, the same `PONTIVE_*` environment variables, the same error codes and the same session cookie format.
@@ -164,7 +165,7 @@ kept, err := authz.FilterAccessible(ctx, az, principal, chunks, func(c Chunk) st
 	authz.FilterOptions{ResourceType: "doc", Permission: "doc:read"}) // permission-aware RAG
 ```
 
-A delegated principal is checked by token, as the (user, agent) pair; anything else by subject (an action check, below, by token). A denial is `false`; a refused request is an `*authz.Error` (`errors.Is` with `ErrInvalidToken`, `ErrActorInvalid`, `ErrActorRefused`, `ErrDelegatedPermissionRequired`, `ErrForbidden`). The credential can also be `pontive.SecretKey(os.Getenv("PONTIVE_SECRET_KEY"))` or a `pontive.TokenFunc`.
+`CheckOptions.Scopes` are tested first, against the verified principal: a token without one is denied with nothing asked. A delegated principal is checked by token, as the (user, agent) pair; anything else by subject (an action check, below, by token). A denial is `false`; a refused request is an `*authz.Error` (`errors.Is` with `ErrInvalidToken`, `ErrActorInvalid`, `ErrActorRefused`, `ErrDelegatedPermissionRequired`, `ErrForbidden`). The credential can also be `pontive.SecretKey(os.Getenv("PONTIVE_SECRET_KEY"))` or a `pontive.TokenFunc`.
 
 ## Approvals
 
@@ -231,7 +232,7 @@ token, err := ciba.RequestApproval(ctx, approval.BackchannelRequest{
 `billing` sends usage and decides entitlements for the principal a resource server verified. `FromToken` fills who used from the token and finds who pays, so per-member and per-agent breakdowns and limits need no extra code.
 
 ```go
-b, err := billing.New(billing.Config{}) // PONTIVE_SECRET_KEY: a secret key with the usage_consume role
+b, err := billing.New(billing.Config{}) // PONTIVE_SECRET_KEY: a secret key with the decision role
 if err != nil {
 	log.Fatal(err)
 }
@@ -252,11 +253,60 @@ err = b.Usage.FromToken(p).Track(ctx, billing.Event{
 ```
 
 - **Who used.** A user's token is the user, with the third-party client it was issued to (`Principal.ThirdPartyClient`, from the `third_party_client` claim, an `app_` id, never a CIMD URL); an agent's own token is the agent and its running copy; a service account's own token the service account; a token delegated to an agent is the agent, on behalf of the user; a call a service account relayed is the user, `via` the service account, keeping the third-party client. Any other token is sent unattributed. `billing.AttributionOf(p)` is the mapping alone.
-- **Who pays.** The Customer you pass, `billing.TokenOptions{CustomerID: "cus_…"}`, whatever the token carries; else the token's organization's, looked up on the authz host (`GET /v1/entitlements/customer`) and cached for five minutes; else `billing.ErrCustomerUnresolved`, with nothing sent: a token outside any organization, such as an agent's own, or an organization with no Customer. The SDK never creates Customers.
+- **Who pays.** The Customer you pass, `billing.TokenOptions{CustomerID: "cus_…"}`, whatever the token carries; else the token's organization's Customer. `Check` and `Consume` name the organization as the `subject` and billing resolves it, with no lookup first; `Track` looks it up on the authz host (`GET /v1/entitlements/customer`), since ingest takes a Customer id only, and caches it for five minutes. A token outside any organization, such as an agent's own, or an organization with no Customer is `billing.ErrCustomerUnresolved`, with nothing sent or charged. The SDK never creates Customers.
 - **Delivery.** `Track` queues the event and returns. Batches of up to 500 events go at least every second; a 429, a 5xx or a network failure is retried with the same transaction ids, honouring `Retry-After`. An event ingest rejects (`customer_not_found`, `duplicate_mismatch`, …) and a batch that could not be delivered reach `Config.OnError` as a `*billing.RejectedError` or `*billing.DeliveryError`. `Flush` sends what is pending now; `Close` does on shutdown, bounded by its context.
 - **Checks and consumes.** `Check` and `Consume` name the same Customer and actor, and answer the API's `Warnings`; a denial is `Allowed: false` with a `Reason`, not an error. A consume is idempotent on its transaction id, so a `429 consume_busy` is retried after its `Retry-After`, as a 5xx is; one still busy after the retries matches `management.ErrConsumeBusy`, and `apiErr.RetryAfter()` says when to try again.
 - **Actor limits.** A limit on a member, an agent or third-party clients denies with `Reason` `actor_limit_reached`. The answer's `ActorLimitReached()` is then the actor limit that refused: its id, `Source` (`plan`, `manual` or `customer`), `Target`, `Counts`, `Measure`, `Allowance` and `Used` before the request; otherwise `MeteredLimit()` is the metered feature's. Both read the management client's own `Billing.Entitlements` answers and the end user's `Me.Billing.CheckEntitlement` too. The vendor's limits are `Billing.ActorLimits`; an end customer's, with their `me` token, `Me.Billing.ListActorLimits`, `SetActorLimit` and `DeleteActorLimit`.
 - **Without a token.** `b.Usage.Track(ctx, billing.Event{CustomerID: "cus_…", …})` names the Customer itself, and sends `Attribution` as you assert it, for an `external` actor of your own; a key with only the `usage_ingest` role can do this and nothing more.
+
+## Decide a paid call
+
+`decisions` decides a paid call in one request to the authz host (`POST /v1/decisions`): whether the verified caller may do it, the delegated agent's authority and the approval gate included, and the consume of what it costs for the paying Customer, attributed from the token. Every refusal is an error, with the decision attached.
+
+```go
+d, err := decisions.New(decisions.Config{}) // PONTIVE_SECRET_KEY: a secret key with the decision role
+if err != nil {
+	log.Fatal(err)
+}
+defer d.Close(shutdownCtx) // sends the pending settles and releases
+
+p := resourceserver.PrincipalFrom(r.Context())
+dec, err := d.RequireAndConsume(ctx, p, decisions.ConsumeRequest{
+	Permission:    "invoice_pay",
+	Resource:      decisions.Resource{Type: "invoice", ID: id},
+	Feature:       "ai_credits",
+	Quantity:      "12",
+	TransactionID: r.Header.Get("Idempotency-Key"), // yours, the same on every retry of the call
+	Approval:      &decisions.Approval{Summary: "Pay invoice INV-0042", Details: invoice},
+	Scopes:        []string{"invoices:pay"},
+})
+if err != nil {
+	decisions.WriteError(w, err) // 403, 402, 429 or 503; never the explanation
+	return
+}
+```
+
+- **The refusals.** `*decisions.AuthorizationRefusedError` (`not_permitted`, with the side of a delegation that refused, `delegation_inactive`, `outside_organization`); `*decisions.ApprovalRequiredError`, which embeds `*approval.RequiredError`, so `errors.Is` with `approval.ErrRequired`, `ErrDenied` and the rest; `*decisions.EntitlementRefusedError`, with the limit (`ActorLimitReached()`, `MeteredLimit()`); `decisions.ErrCustomerUnresolved`; and `*decisions.UnavailableError` (`ErrAuthorizationUnavailable`, `ErrEntitlementUnavailable`). Each writes its own response, and `decisions.ToolResultText(err)` is the text for an MCP tool error.
+- **Scopes first.** A request's `Scopes` are tested against the verified principal before anything is asked: a token without one is 403 `insufficient_scope`, and no approval is spent on a call its scopes refuse. The decision always asks Pontive, never the token's claims, so a revoked delegation stops paying at once.
+- **Retries.** The `TransactionID` is the call's; the SDK never makes one up. Authorization is decided again on each retry; the consume replays, so a retry never charges twice. A `429 consume_busy` is retried after its `Retry-After`, up to the context's deadline or `Config.BusyTimeout`.
+- **Holds.** A call priced after it runs holds its worst case first, then settles what it used or releases the hold when it did not run:
+
+  ```go
+  h, err := d.RequireAndHold(ctx, p, decisions.HoldRequest{
+  	Permission: "report_generate", Resource: decisions.Resource{Type: "report", ID: id},
+  	Lines:         []decisions.Line{{Feature: "llm_output_tokens", Quantity: "4000", EventType: "llm_call", Estimated: true}},
+  	TransactionID: requestID,
+  })
+  // … run the call, then:
+  err = h.Settle(decisions.SettleLine{Feature: "llm_output_tokens", Quantity: "1830"}) // or h.Release()
+  ```
+
+  `Settle` and `Release` return at once and are sent in the background, retried by the hold's id until billing answers, the hold expires or `Close`'s context ends; a failure reaches `Config.OnError` as a `*decisions.BackgroundError`. A hold-mode decision refused by authorization releases the transaction's hold by transaction id, in case an earlier attempt left one.
+- **When billing does not answer.** A decision whose authorization answered but whose billing did not (`503 entitlement_unavailable`) goes ahead only when the feature's `on_unavailable`, as this process last saw it for the same Customer, is `allow`; never seen, or `deny`, is an `*UnavailableError`. A call let through is `Decision.Unavailable`, and its usage is sent by ingest under its transaction id, which billing deduplicates against a consume or hold that did land.
+- **HTTP.** `d.ConsumeMiddleware(build)` and `d.HoldMiddleware(build)` hold a route, behind `RequireBearer`, to one paid call built from the request; the handler reads `decisions.DecisionFrom(ctx)` or `decisions.HoldFrom(ctx)`. A hold the handler left open is released when it failed (a status of 400 or more, or a panic) and settled at its held lines otherwise.
+- **MCP.** `mcpsdk.ToolDecisions(d, map[string]mcpsdk.ToolDecision{…})` decides each call of a paid tool before it runs; the transaction id defaults to the session's id and the call's JSON-RPC id, which a stateless server has none of, so there the builder sets one. A refusal is a tool error naming the reason, and the approval page when a person must approve.
+
+The key's `decision` role holds `sys:authz:check`, `sys:billing:check`, `sys:meter:ingest` and `instance:read`, so the billing client can share it.
 
 ## Manage your instance
 
