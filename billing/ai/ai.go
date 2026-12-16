@@ -1,0 +1,329 @@
+package ai
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/pontivehq/pontive-go/billing"
+	"github.com/pontivehq/pontive-go/management"
+)
+
+// The defaults of a binding (pontive-spec 57 §7.4, OD-11).
+const (
+	// DefaultMaxOutputTokens is the output held for an OpenAI request that
+	// names no maximum.
+	DefaultMaxOutputTokens = 4096
+	// DefaultCountMargin is the estimate margin: a hold is final without a
+	// count only when 1 + DefaultCountMargin times the estimated input
+	// would fit.
+	DefaultCountMargin = 0.5
+	// DefaultEstimateDivisor divides the UTF-8 bytes of a request's text
+	// into its estimated input tokens.
+	DefaultEstimateDivisor = 3
+	// DefaultPartAllowance is the input tokens an image, audio or file part
+	// is estimated at.
+	DefaultPartAllowance = 1600
+)
+
+// PresetStarter is the ai_credits_starter catalog template's feature keys
+// (pontive-spec 57 §7.1): llm_input_tokens, llm_cached_input_tokens,
+// llm_cache_write_tokens and llm_output_tokens, on the event type llm_call.
+const PresetStarter = "ai_credits_starter"
+
+var presets = map[string]FeatureKeys{
+	PresetStarter: {
+		Input:       "llm_input_tokens",
+		CachedInput: "llm_cached_input_tokens",
+		CacheWrite:  "llm_cache_write_tokens",
+		Output:      "llm_output_tokens",
+		EventType:   "llm_call",
+	},
+}
+
+var (
+	// ErrUnbound is a call to a metered path whose context has no binding,
+	// on a Strict transport. Nothing was sent.
+	ErrUnbound = errors.New("ai: an LLM call without a binding; bind it with ai.Bind")
+	// ErrInvalidBinding is wrapped by the error of a call whose binding is
+	// invalid: no entitlements, an unknown preset, or an option out of
+	// range. Nothing was sent.
+	ErrInvalidBinding = errors.New("ai: invalid binding")
+)
+
+// RefusedError is a call billing refused before the provider was called
+// (pontive-spec 57 §8): its hold was refused for not_entitled,
+// allowance_exhausted, balance_exhausted, actor_limit_reached and the
+// like, after a count where one could help. Nothing is held, and the
+// provider was not called.
+type RefusedError struct {
+	// Reason is the refusal's reason, one of management's Reason* constants.
+	Reason string
+	// Feature is the refusing line's feature.
+	Feature string
+	// Limit is the refusing line's limit as it came; read it with
+	// ActorLimitReached and MeteredLimit.
+	Limit json.RawMessage
+	// Warnings list attribution billing dropped.
+	Warnings []management.SchemaIssue
+	// Hold is billing's answer.
+	Hold *billing.Hold
+}
+
+func (e *RefusedError) Error() string {
+	return fmt.Sprintf("ai: the LLM call was refused: %s on %s", e.Reason, e.Feature)
+}
+
+// ActorLimitReached is the actor limit that refused, on
+// actor_limit_reached; nil otherwise.
+func (e *RefusedError) ActorLimitReached() *management.ActorLimitReached {
+	r := management.CheckEntitlementResponse{Reason: &e.Reason, Limit: e.Limit}
+	return r.ActorLimitReached()
+}
+
+// MeteredLimit is the refusing line's metered limit, when the reason is not
+// an actor limit's; nil otherwise.
+func (e *RefusedError) MeteredLimit() *management.MeteredEntitlement {
+	r := management.CheckEntitlementResponse{Reason: &e.Reason, Limit: e.Limit}
+	return r.MeteredLimit()
+}
+
+func refused(h *billing.Hold) *RefusedError {
+	return &RefusedError{Reason: h.Reason, Feature: h.Feature, Limit: h.Limit, Warnings: h.Warnings, Hold: h}
+}
+
+// FeatureKeys are the metered features a call's tokens are held and
+// settled on, by token type. Input and Output are required; a call's
+// cached and cache-write input tokens are settled on Input when their own
+// key is empty.
+type FeatureKeys struct {
+	// Input is the feature of uncached input tokens.
+	Input string
+	// Output is the feature of output tokens, reasoning included.
+	Output string
+	// CachedInput is the feature of input tokens read from the provider's
+	// prompt cache.
+	CachedInput string
+	// CacheWrite is the feature of input tokens written to it.
+	CacheWrite string
+	// EventType is the lines' usage event type; empty when each feature's
+	// meter has one.
+	EventType string
+}
+
+// CountMode says when the provider's count endpoint is called before a
+// hold (pontive-spec 57 §7.4).
+type CountMode string
+
+// The count modes.
+const (
+	// CountNearLimit counts when the hold is refused for an amount, or
+	// allowed but near a limit, and holds again with the count: the
+	// default.
+	CountNearLimit CountMode = "near_limit"
+	// CountAlways counts before every hold where it can, skipping the
+	// estimate: a round trip before every call.
+	CountAlways CountMode = "always"
+	// CountNever keeps the estimate.
+	CountNever CountMode = "never"
+)
+
+// Option configures a binding.
+type Option func(*binding)
+
+// Preset takes the feature keys of a catalog template: PresetStarter, the
+// default.
+func Preset(key string) Option {
+	return func(b *binding) {
+		f, ok := presets[key]
+		if !ok {
+			b.fail("unknown preset %q", key)
+			return
+		}
+		b.features = f
+	}
+}
+
+// Features takes your own feature keys.
+func Features(f FeatureKeys) Option {
+	return func(b *binding) { b.features = f }
+}
+
+// Properties are added to every line's usage event properties, beside
+// provider and model.
+func Properties(p map[string]any) Option {
+	return func(b *binding) { b.properties = p }
+}
+
+// HoldTTL is how long a call's hold lives unsettled before it expires and
+// charges its held amounts, 30 seconds to an hour; billing's default, 10
+// minutes, otherwise. Set it above the longest call, stream included.
+func HoldTTL(d time.Duration) Option {
+	return func(b *binding) { b.ttl = d }
+}
+
+// DefaultMaxOutput is the output held for an OpenAI request that names no
+// maximum; DefaultMaxOutputTokens otherwise.
+func DefaultMaxOutput(tokens int64) Option {
+	return func(b *binding) {
+		if tokens <= 0 {
+			b.fail("DefaultMaxOutput is %d; it is above zero", tokens)
+			return
+		}
+		b.defaultMaxOutput = tokens
+	}
+}
+
+// CountTokens says when the provider's count endpoint is called:
+// CountNearLimit, the default, CountAlways or CountNever.
+func CountTokens(m CountMode) Option {
+	return func(b *binding) {
+		switch m {
+		case CountNearLimit, CountAlways, CountNever:
+			b.count = m
+		default:
+			b.fail("unknown CountTokens mode %q", m)
+		}
+	}
+}
+
+// CountMargin is the estimate margin, at or above zero; DefaultCountMargin
+// otherwise.
+func CountMargin(m float64) Option {
+	return func(b *binding) {
+		if !(m >= 0) {
+			b.fail("CountMargin is %v; it is at or above zero", m)
+			return
+		}
+		b.margin = strconv.FormatFloat(m, 'f', -1, 64)
+	}
+}
+
+// Estimate sets the input estimate: the UTF-8 bytes of the text divided by
+// divisor, plus allowance tokens per image, audio or file part;
+// DefaultEstimateDivisor and DefaultPartAllowance otherwise.
+func Estimate(divisor float64, allowance int64) Option {
+	return func(b *binding) {
+		if !(divisor > 0) || allowance < 0 {
+			b.fail("Estimate takes a divisor above zero and an allowance at or above zero")
+			return
+		}
+		b.divisor, b.allowance = divisor, allowance
+	}
+}
+
+// binding is what Bind put on a context.
+type binding struct {
+	ents             *billing.TokenEntitlements
+	features         FeatureKeys
+	properties       map[string]any
+	ttl              time.Duration
+	defaultMaxOutput int64
+	count            CountMode
+	margin           string
+	divisor          float64
+	allowance        int64
+	err              error
+	calls            calls
+}
+
+func (b *binding) fail(format string, args ...any) {
+	if b.err == nil {
+		b.err = fmt.Errorf("%w: "+format, append([]any{ErrInvalidBinding}, args...)...)
+	}
+}
+
+type bindingKey struct{}
+
+// Bind returns a context whose LLM calls through a [Transport] are metered
+// for the principal ents was made from: held before the provider is
+// called, settled after, and attributed as ents attributes them
+// (pontive-spec 57 §7.3). The OpenAI and Anthropic Go SDKs hand the
+// context of each call to the transport, so bind the request's context
+// and pass it to the call. Without options it meters on PresetStarter's
+// features.
+func Bind(ctx context.Context, ents *billing.TokenEntitlements, opts ...Option) context.Context {
+	b := &binding{
+		ents:             ents,
+		features:         presets[PresetStarter],
+		defaultMaxOutput: DefaultMaxOutputTokens,
+		count:            CountNearLimit,
+		margin:           strconv.FormatFloat(DefaultCountMargin, 'f', -1, 64),
+		divisor:          DefaultEstimateDivisor,
+		allowance:        DefaultPartAllowance,
+	}
+	for _, o := range opts {
+		o(b)
+	}
+	switch {
+	case ents == nil:
+		b.fail("Bind needs the entitlements of a verified principal")
+	case b.features.Input == "" || b.features.Output == "":
+		b.fail("the feature keys need an Input and an Output")
+	case b.ttl != 0 && (b.ttl < 30*time.Second || b.ttl > time.Hour || b.ttl%time.Second != 0):
+		b.fail("HoldTTL is 30s to 1h, in whole seconds")
+	}
+	return context.WithValue(ctx, bindingKey{}, b)
+}
+
+func bindingFrom(ctx context.Context) *binding {
+	b, _ := ctx.Value(bindingKey{}).(*binding)
+	return b
+}
+
+type transactionKey struct{}
+
+// WithTransactionID returns a context whose next LLM call is held and
+// settled under id, the same on every retry of it, rather than an id made
+// up per call. Give each call its own: a second call under the same id
+// answers the first's hold.
+func WithTransactionID(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, transactionKey{}, id)
+}
+
+func transactionIDFrom(ctx context.Context) string {
+	id, _ := ctx.Value(transactionKey{}).(string)
+	return id
+}
+
+// TransportOption configures a [Transport].
+type TransportOption func(*transport)
+
+// Strict refuses a call to a metered path that has no binding with
+// ErrUnbound, rather than sending it unmetered with a one-time warning.
+func Strict() TransportOption {
+	return func(t *transport) { t.strict = true }
+}
+
+// Logger receives the transport's warnings: an unbound call, and a settle
+// or release that could not be queued. slog.Default() otherwise.
+func Logger(l *slog.Logger) TransportOption {
+	return func(t *transport) { t.logger = l }
+}
+
+// Transport returns an http.RoundTripper that meters the LLM calls sent
+// through base, http.DefaultTransport when nil: a POST to a path ending in
+// /chat/completions, /responses, /messages or /embeddings, under any base
+// URL. Every other request is sent through unchanged. Give it to the
+// provider SDK's HTTP client:
+//
+//	hc := &http.Client{Transport: ai.Transport(nil)}
+//	client := openai.NewClient(option.WithHTTPClient(hc))
+func Transport(base http.RoundTripper, opts ...TransportOption) http.RoundTripper {
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	t := &transport{base: base}
+	for _, o := range opts {
+		o(t)
+	}
+	if t.logger == nil {
+		t.logger = slog.Default()
+	}
+	return t
+}
