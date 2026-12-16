@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.21.0](https://github.com/pontivehq/pontive-go/compare/v0.20.0...v0.21.0) (2026-12-16)
+
+
+### Features
+
+* **authz:** a check's scopes are tested before anything is asked ([6f24ec8](https://github.com/pontivehq/pontive-go/commit/6f24ec86fc25e906d061ec9a232bc1b67fee00ec))
+* **billing:** a check or consume from a token names the organization as the subject ([45a5a46](https://github.com/pontivehq/pontive-go/commit/45a5a4680f546efd1529f427e49781a181b155e9))
+* **decisions:** decide a paid call in one request, with holds settled off the response path ([ebe69f2](https://github.com/pontivehq/pontive-go/commit/ebe69f23e43ddc2c6e405f53e378a244c944d94f))
+* **decisions:** the package answers pontkit's shared decision vectors ([21bc9e5](https://github.com/pontivehq/pontive-go/commit/21bc9e509d4a53c8a22695eabe7112961ed79e08))
+* **management:** a decision's entitlement half is read by its object ([1756268](https://github.com/pontivehq/pontive-go/commit/17562687833ff5435b469ab9f8587d72a18c8afd))
+* **mcpsdk:** paid tools are decided from a per-tool map ([0700cb3](https://github.com/pontivehq/pontive-go/commit/0700cb3f30e4e6790b3fd29267f34c8cb773f918))
+
+
+### Bug Fixes
+
+* **decisions:** WriteError answers customer_unresolved 422, as the API does ([c845486](https://github.com/pontivehq/pontive-go/commit/c845486e93025826ab8e82ee63db23d9c1da56d5))
+* **mcpsdk:** a paid tool's approval is asked for by URL-mode elicitation ([d2ddbee](https://github.com/pontivehq/pontive-go/commit/d2ddbeea68e896cfb816e5c01d8d55544ef5454e))
+
 ## [0.20.0](https://github.com/pontivehq/pontive-go/compare/v0.19.0...v0.20.0) (2026-12-16)
 
 
