@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.23.6](https://github.com/pontivehq/pontive-go/compare/v0.23.5...v0.23.6) (2026-12-17)
+
+
+### Features
+
+* **authz:** Evaluate answers why a check was denied, and a check the host did not answer as UnavailableError ([d14393c](https://github.com/pontivehq/pontive-go/commit/d14393c8da4aefe050d6fbbc0078f8be2c16d83c))
+* **decisions:** GatewayErrorResponse answers a caller's invalid call 400 and no answer from Pontive 503 ([f9c6e50](https://github.com/pontivehq/pontive-go/commit/f9c6e501c2bc4745bd8e479e30dfb0d534ec2f3d))
+* **decisions:** PendingLateWrites counts the late writes the client holds in memory ([6e251fd](https://github.com/pontivehq/pontive-go/commit/6e251fdc21b9b6c743b93871ebfcf28b46c7f3f9))
+* **decisions:** RouteCallFor names a route's call from its method, template, path parameters and query ([5913c68](https://github.com/pontivehq/pontive-go/commit/5913c68c882ac62fd56ede39bc0dfbe3aa4b96ec))
+
 ## [0.23.5](https://github.com/pontivehq/pontive-go/compare/v0.23.4...v0.23.5) (2026-12-17)
 
 
