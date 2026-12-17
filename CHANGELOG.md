@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.23.2](https://github.com/pontivehq/pontive-go/compare/v0.23.1...v0.23.2) (2026-12-17)
+
+
+### Bug Fixes
+
+* **management:** TemplateImportRequest imports a catalog template by reference, and ErrEffectiveAtBeforeRates ([c557210](https://github.com/pontivehq/pontive-go/commit/c5572104f71073b658069bc6b83d4eab3c5de932))
+* the management client from management-api v1.180.3, a catalog template imported by reference ([078f9f4](https://github.com/pontivehq/pontive-go/commit/078f9f43a23a74962e5ed757844ae9fe75f3c64a))
+
 ## [0.23.1](https://github.com/pontivehq/pontive-go/compare/v0.23.0...v0.23.1) (2026-12-17)
 
 
