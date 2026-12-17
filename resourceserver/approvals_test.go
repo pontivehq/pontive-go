@@ -145,7 +145,7 @@ func TestPermissionsRouteAsksForApproval(t *testing.T) {
 		t.Fatalf("%d %s", rec.Code, rec.Body)
 	}
 	b := h.last(t)
-	if path(b, "subject", "type") != "token" || path(b, "subject", "id") != token || path(b, "action", "name") != "invoice_pay" ||
+	if path(b, "subject", "type") != "token" || path(b, "subject", "id") != token || path(b, "subject", "properties", "audience") != resource || path(b, "action", "name") != "invoice_pay" ||
 		path(b, "resource", "type") != "org" || path(b, "resource", "id") != "org_1" || h.auth[0] != "Bearer pontive_sk_us_test" {
 		t.Fatalf("check: %v", b)
 	}

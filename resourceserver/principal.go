@@ -98,6 +98,12 @@ type Principal struct {
 	// Token is the raw access token, to check permissions by token or call
 	// downstream.
 	Token string
+	// Audience is the API's identifier the token was verified for: the
+	// resource server's Resource, which the token's aud holds. A check by
+	// token and a decision send it as audience, so Pontive refuses a token
+	// minted for another API too, invalid_token (pontive-spec 58 §12
+	// finding 2).
+	Audience string
 	// ExpiresAt is the token's exp.
 	ExpiresAt time.Time
 	// Claims are every claim of the verified token: the claims template's

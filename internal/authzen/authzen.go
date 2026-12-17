@@ -129,12 +129,28 @@ func refusal(raw []byte) (code, message string) {
 
 // Subject is an AuthZEN subject.
 type Subject struct {
-	Type string `json:"type"`
-	ID   string `json:"id"`
+	Type       string             `json:"type"`
+	ID         string             `json:"id"`
+	Properties *SubjectProperties `json:"properties,omitempty"`
 }
 
-// TokenSubject is a check by token: Pontive derives the caller from it.
-func TokenSubject(token string) Subject { return Subject{Type: "token", ID: token} }
+// SubjectProperties are a subject's properties: for a check by token, the
+// API's identifier, which the token's aud must hold (pontive-spec 08, Check
+// by token; 58 §12 finding 2).
+type SubjectProperties struct {
+	Audience string `json:"audience,omitempty"`
+}
+
+// TokenSubject is a check by token: Pontive derives the caller from it, and
+// refuses it invalid_token when its aud lacks audience, the API's
+// identifier, which is left out when empty.
+func TokenSubject(token, audience string) Subject {
+	s := Subject{Type: "token", ID: token}
+	if audience != "" {
+		s.Properties = &SubjectProperties{Audience: audience}
+	}
+	return s
+}
 
 // Context is a check's context: the approval parts (pontive-spec 51 §7.1,
 // §10.2), any of them left out when empty.

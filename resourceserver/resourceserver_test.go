@@ -86,6 +86,9 @@ func TestVerifyBuildsThePrincipal(t *testing.T) {
 	if p.IsDelegated || p.Actor != nil || p.Token != token {
 		t.Fatalf("delegation: %+v", p)
 	}
+	if p.Audience != resource {
+		t.Fatalf("Audience %q, want the configured resource", p.Audience)
+	}
 	if v, ok := p.ClaimString("legacy_user_id"); !ok || v != "u-42" {
 		t.Fatalf("claims template claim: %v", p.Claims)
 	}

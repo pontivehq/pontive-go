@@ -126,7 +126,7 @@ func (h *authzHost) client(t *testing.T) *Client {
 var (
 	user  = &resourceserver.Principal{Sub: "user_alice", Kind: resourceserver.KindUser, Scopes: []string{"docs:read"}, Token: "user-token"}
 	agent = &resourceserver.Principal{
-		Sub: "user_alice", Kind: resourceserver.KindUser, Scopes: []string{"docs:read"}, Token: "delegated-token",
+		Sub: "user_alice", Kind: resourceserver.KindUser, Scopes: []string{"docs:read"}, Token: "delegated-token", Audience: "https://api.acme.com",
 		IsDelegated: true, Actor: &resourceserver.Actor{Sub: "agt_1", Kind: resourceserver.KindAgent},
 	}
 )
@@ -213,6 +213,10 @@ func TestDelegatedChecksAreByToken(t *testing.T) {
 	}
 	if sub := h.bodies[0]["subject"].(map[string]any); sub["type"] != "token" || sub["id"] != "delegated-token" {
 		t.Fatalf("a delegated principal was checked by subject: %v", sub)
+	}
+	// pontive-spec 58 §12 finding 2: the API's identifier goes with it.
+	if props, _ := h.bodies[0]["subject"].(map[string]any)["properties"].(map[string]any); props["audience"] != "https://api.acme.com" {
+		t.Fatalf("a check by token without its audience: %v", h.bodies[0]["subject"])
 	}
 
 	_, err = c.ListAccessible(context.Background(), agent, ListParams{ResourceType: "doc"})
@@ -409,6 +413,9 @@ func TestApprovalRequired(t *testing.T) {
 	sub := b["subject"].(map[string]any)
 	cx := b["context"].(map[string]any)
 	ap := cx["approval"].(map[string]any)
+	if _, has := sub["properties"]; has {
+		t.Fatalf("a principal with no Audience sent properties: %v", sub)
+	}
 	if sub["type"] != "token" || sub["id"] != "third-party-token" || ap["summary"] != "Pay INV-0042" || ap["details_digest"] != "sha256:ab" || cx["approval_request_id"] != "apr_0" {
 		t.Fatalf("action check: %v", b)
 	}

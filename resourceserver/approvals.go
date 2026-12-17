@@ -116,7 +116,7 @@ func (rs *ResourceServer) actionCheck(ctx context.Context, p *Principal, action,
 		return false, unavailable(rs.approvals.missing, action, resourceType, resourceID, tool)
 	}
 	body := map[string]any{
-		"subject":  authzen.TokenSubject(p.Token),
+		"subject":  authzen.TokenSubject(p.Token, p.Audience),
 		"action":   map[string]string{"name": action},
 		"resource": map[string]string{"type": resourceType, "id": resourceID},
 		"context":  authzen.ActionContext(details, tool),

@@ -312,10 +312,13 @@ func refusalError(err error) error {
 // which Pontive evaluates as the (user, agent) pair, and for an action check,
 // from which Pontive tells which caller it is (pontive-spec 51 §5.1: a third-
 // party client's call is told from the user's own only by its token); the
-// principal by its kind and id otherwise.
+// principal by its kind and id otherwise. A token goes with the API's
+// identifier the resource server verified it for, as
+// subject.properties.audience, so Pontive refuses a token minted for another
+// API too (pontive-spec 58 §12 finding 2).
 func subjectOf(p *resourceserver.Principal, action bool) authzen.Subject {
 	if p.IsDelegated || (action && p.Token != "") {
-		return authzen.TokenSubject(p.Token)
+		return authzen.TokenSubject(p.Token, p.Audience)
 	}
 	return authzen.Subject{Type: string(p.Kind), ID: p.Sub}
 }

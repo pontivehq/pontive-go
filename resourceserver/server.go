@@ -338,6 +338,7 @@ func (rs *ResourceServer) VerifyToken(ctx context.Context, token string, opts ..
 	if err != nil {
 		return nil, rs.unauthorized(required, err)
 	}
+	p.Audience = rs.resource
 
 	rs.warnUnknownScopes(p.Scopes)
 
