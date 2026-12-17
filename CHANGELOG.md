@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.23.7](https://github.com/pontivehq/pontive-go/compare/v0.23.6...v0.23.7) (2026-12-17)
+
+
+### Bug Fixes
+
+* **decisions:** a paid MCP tool's session fallback transaction id hashes the session id ([2614e53](https://github.com/pontivehq/pontive-go/commit/2614e53e449e87019d9486cb2be235857f49a0a2))
+
 ## [0.23.6](https://github.com/pontivehq/pontive-go/compare/v0.23.5...v0.23.6) (2026-12-17)
 
 
