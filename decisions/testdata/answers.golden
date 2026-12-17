@@ -1,0 +1,328 @@
+=== WriteError, a scope missing
+HTTP 403
+Cache-Control: no-store
+Content-Type: application/json
+Www-Authenticate: Bearer error="insufficient_scope", scope="invoices:read invoices:pay"
+Body-Bytes: 92
+
+{"error":"insufficient_scope","error_description":"the token was not granted invoices:pay"}
+
+=== ToolResultText, a scope missing
+The tool "pay_invoice" was not run: the token was not granted invoices:pay.
+
+=== WriteError, no transaction id
+HTTP 400
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 121
+
+{"error":{"code":"transaction_id_required","message":"The call needs a transaction id, the same on every retry of it."}}
+
+=== ToolResultText, no transaction id
+The tool "pay_invoice" was not run: it has no transaction id (transaction_id_required).
+
+=== WriteError, approval required
+HTTP 403
+Cache-Control: no-store
+Content-Type: application/json
+Retry-After: 5
+Body-Bytes: 379
+
+{"error":{"approval_request_id":"apr_1","approval_url":"https://acme.auth.us.pontive.app/approve?approval_request=apr_1","code":"approval_required","expires_at":"2026-12-09T05:10:00Z","message":"This call needs a person's approval. Ask them to open https://acme.auth.us.pontive.app/approve?approval_request=apr_1 and approve it, then make the same call again.","retry_after":5}}
+
+=== ToolResultText, approval required
+This call needs a person's approval. Ask them to open https://acme.auth.us.pontive.app/approve?approval_request=apr_1 and approve it, then make the same call again.
+
+=== WriteError, approval denied
+HTTP 403
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 128
+
+{"error":{"code":"approval_denied","message":"This call was denied by its approver. Making it again asks for a new approval."}}
+
+=== ToolResultText, approval denied
+This call was denied by its approver. Making it again asks for a new approval.
+
+=== WriteError, approval queue full
+HTTP 403
+Cache-Control: no-store
+Content-Type: application/json
+Retry-After: 30
+Body-Bytes: 194
+
+{"error":{"code":"approval_queue_full","message":"This call needs approval, but too many approval requests are pending. Wait for some to be decided. Try again in 30 seconds.","retry_after":30}}
+
+=== ToolResultText, approval queue full
+This call needs approval, but too many approval requests are pending. Wait for some to be decided. Try again in 30 seconds.
+
+=== WriteError, not permitted
+HTTP 403
+Cache-Control: no-store
+Content-Type: application/json
+Www-Authenticate: Bearer error="insufficient_permission"
+Body-Bytes: 98
+
+{"error":"insufficient_permission","error_description":"the caller does not hold the permission"}
+
+=== ToolResultText, not permitted
+The tool "pay_invoice" was not run: the caller does not hold the permission.
+
+=== WriteError, not permitted, the subject side
+HTTP 403
+Cache-Control: no-store
+Content-Type: application/json
+Www-Authenticate: Bearer error="insufficient_permission"
+Body-Bytes: 96
+
+{"error":"insufficient_permission","error_description":"the user does not hold the permission"}
+
+=== ToolResultText, not permitted, the subject side
+The tool "pay_invoice" was not run: the user does not hold the permission.
+
+=== WriteError, not permitted, the actor side
+HTTP 403
+Cache-Control: no-store
+Content-Type: application/json
+Www-Authenticate: Bearer error="insufficient_permission"
+Body-Bytes: 97
+
+{"error":"insufficient_permission","error_description":"the agent does not hold the permission"}
+
+=== ToolResultText, not permitted, the actor side
+The tool "pay_invoice" was not run: the agent does not hold the permission.
+
+=== WriteError, not permitted, both sides
+HTTP 403
+Cache-Control: no-store
+Content-Type: application/json
+Www-Authenticate: Bearer error="insufficient_permission"
+Body-Bytes: 110
+
+{"error":"insufficient_permission","error_description":"neither the user nor the agent holds the permission"}
+
+=== ToolResultText, not permitted, both sides
+The tool "pay_invoice" was not run: neither the user nor the agent holds the permission.
+
+=== WriteError, delegation inactive
+HTTP 403
+Cache-Control: no-store
+Content-Type: application/json
+Www-Authenticate: Bearer error="insufficient_permission"
+Body-Bytes: 113
+
+{"error":"insufficient_permission","error_description":"the user's delegation to the agent is no longer active"}
+
+=== ToolResultText, delegation inactive
+The tool "pay_invoice" was not run: the user's delegation to the agent is no longer active.
+
+=== WriteError, outside the organization
+HTTP 403
+Cache-Control: no-store
+Content-Type: application/json
+Www-Authenticate: Bearer error="insufficient_permission"
+Body-Bytes: 107
+
+{"error":"insufficient_permission","error_description":"the resource is outside the token's organization"}
+
+=== ToolResultText, outside the organization
+The tool "pay_invoice" was not run: the resource is outside the token's organization.
+
+=== WriteError, an unknown authorization reason
+HTTP 403
+Cache-Control: no-store
+Content-Type: application/json
+Www-Authenticate: Bearer error="insufficient_permission"
+Body-Bytes: 82
+
+{"error":"insufficient_permission","error_description":"refused (something_new)"}
+
+=== ToolResultText, an unknown authorization reason
+The tool "pay_invoice" was not run: refused (something_new).
+
+=== WriteError, an actor limit
+HTTP 402
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 270
+
+{"error":{"code":"actor_limit_reached","limit":{"actor_limit_id":"alim_1","allowance":"500","used":"496","source":"plan","target":{"type":"each","actor_type":"agent"},"measure":{"feature":"ai_credits"}},"message":"limit reached for this agent (496 of 500 ai_credits)"}}
+
+=== ToolResultText, an actor limit
+The tool "pay_invoice" was not run: limit reached for this agent (496 of 500 ai_credits).
+
+=== WriteError, an allowance used up
+HTTP 402
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 140
+
+{"error":{"code":"allowance_exhausted","limit":{"allowance":"1000","used":"1000"},"message":"allowance used up (1000 of 1000 ai_credits)"}}
+
+=== ToolResultText, an allowance used up
+The tool "pay_invoice" was not run: allowance used up (1000 of 1000 ai_credits).
+
+=== WriteError, an allowance used up, no limit
+HTTP 402
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 99
+
+{"error":{"code":"allowance_exhausted","limit":null,"message":"allowance used up for ai_credits"}}
+
+=== ToolResultText, an allowance used up, no limit
+The tool "pay_invoice" was not run: allowance used up for ai_credits.
+
+=== WriteError, a balance used up
+HTTP 402
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 102
+
+{"error":{"code":"balance_exhausted","limit":null,"message":"the balance for ai_credits is used up"}}
+
+=== ToolResultText, a balance used up
+The tool "pay_invoice" was not run: the balance for ai_credits is used up.
+
+=== WriteError, a budget reached
+HTTP 402
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 98
+
+{"error":{"code":"budget_reached","limit":null,"message":"the budget for ai_credits is reached"}}
+
+=== ToolResultText, a budget reached
+The tool "pay_invoice" was not run: the budget for ai_credits is reached.
+
+=== WriteError, not entitled
+HTTP 402
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 96
+
+{"error":{"code":"not_entitled","limit":null,"message":"the plan does not include ai_credits"}}
+
+=== ToolResultText, not entitled
+The tool "pay_invoice" was not run: the plan does not include ai_credits.
+
+=== WriteError, access restricted
+HTTP 402
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 99
+
+{"error":{"code":"access_restricted","limit":null,"message":"access to ai_credits is restricted"}}
+
+=== ToolResultText, access restricted
+The tool "pay_invoice" was not run: access to ai_credits is restricted.
+
+=== WriteError, authorization unavailable
+HTTP 503
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 128
+
+{"error":{"code":"authorization_unavailable","message":"Pontive could not authorize it right now (authorization_unavailable)"}}
+
+=== ToolResultText, authorization unavailable
+The tool "pay_invoice" was not run: Pontive could not authorize it right now (authorization_unavailable).
+
+=== WriteError, entitlement unavailable
+HTTP 503
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 129
+
+{"error":{"code":"entitlement_unavailable","message":"Pontive could not reach billing to pay for it (entitlement_unavailable)"}}
+
+=== ToolResultText, entitlement unavailable
+The tool "pay_invoice" was not run: Pontive could not reach billing to pay for it (entitlement_unavailable).
+
+=== WriteError, no Customer
+HTTP 422
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 94
+
+{"error":{"code":"customer_unresolved","message":"No billing account pays for this caller."}}
+
+=== ToolResultText, no Customer
+The tool "pay_invoice" was not run: no billing account pays for this caller (customer_unresolved).
+
+=== WriteError, consume_busy after the retries
+HTTP 429
+Cache-Control: no-store
+Content-Type: application/json
+Retry-After: 3
+Body-Bytes: 85
+
+{"error":{"code":"consume_busy","message":"Busy, try again with the same request."}}
+
+=== ToolResultText, consume_busy after the retries
+The tool "pay_invoice" was not run: Pontive is busy (consume_busy); make the same call again shortly.
+
+=== WriteError, consume_busy with no Retry-After
+HTTP 429
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 85
+
+{"error":{"code":"consume_busy","message":"Busy, try again with the same request."}}
+
+=== ToolResultText, consume_busy with no Retry-After
+The tool "pay_invoice" was not run: Pontive is busy (consume_busy); make the same call again shortly.
+
+=== WriteError, Pontive refused the token
+HTTP 401
+Cache-Control: no-store
+Content-Type: application/json
+Www-Authenticate: Bearer error="invalid_token"
+Body-Bytes: 81
+
+{"error":"invalid_token","error_description":"Pontive did not accept the token"}
+
+=== ToolResultText, Pontive refused the token
+The tool "pay_invoice" was not run: Pontive did not accept the token (invalid_token).
+
+=== WriteError, an invalid request
+HTTP 500
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 79
+
+{"error":{"code":"internal_error","message":"The call could not be decided."}}
+
+=== ToolResultText, an invalid request
+The tool "pay_invoice" was not run: it could not be decided.
+
+=== WriteError, anything else
+HTTP 500
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 79
+
+{"error":{"code":"internal_error","message":"The call could not be decided."}}
+
+=== ToolResultText, anything else
+The tool "pay_invoice" was not run: it could not be decided.
+
+=== ToolResultText, a bearer error
+The tool "pay_invoice" was not run: no scope of this API lists the tool.
+
+=== ConsumeMiddleware, no principal
+HTTP 500
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 118
+
+{"error":{"code":"internal_error","message":"The route is not behind RequireBearer, so its caller is not verified."}}
+
+=== ConsumeMiddleware, the request cannot be built
+HTTP 400
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 63
+
+{"error":{"code":"invalid_request","message":"no invoice id"}}
+

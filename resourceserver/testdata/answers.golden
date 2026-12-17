@@ -1,0 +1,378 @@
+=== RequireBearer, no token
+HTTP 401
+Cache-Control: no-store
+Content-Type: application/json
+Www-Authenticate: Bearer resource_metadata="https://api.acme.com/.well-known/oauth-protected-resource/mcp"
+Body-Bytes: 74
+
+{"error":"unauthorized","error_description":"a bearer token is required"}
+
+=== RequireBearer, no token, scopes named
+HTTP 401
+Cache-Control: no-store
+Content-Type: application/json
+Www-Authenticate: Bearer resource_metadata="https://api.acme.com/.well-known/oauth-protected-resource/mcp", scope="files:read files:write"
+Body-Bytes: 74
+
+{"error":"unauthorized","error_description":"a bearer token is required"}
+
+=== RequireBearer, not a JWT
+HTTP 401
+Cache-Control: no-store
+Content-Type: application/json
+Www-Authenticate: Bearer resource_metadata="https://api.acme.com/.well-known/oauth-protected-resource/mcp", error="invalid_token"
+Body-Bytes: 71
+
+{"error":"invalid_token","error_description":"the token is not a JWT"}
+
+=== RequireBearer, expired
+HTTP 401
+Cache-Control: no-store
+Content-Type: application/json
+Www-Authenticate: Bearer resource_metadata="https://api.acme.com/.well-known/oauth-protected-resource/mcp", error="invalid_token"
+Body-Bytes: 70
+
+{"error":"invalid_token","error_description":"the token has expired"}
+
+=== RequireBearer, another audience
+HTTP 401
+Cache-Control: no-store
+Content-Type: application/json
+Www-Authenticate: Bearer resource_metadata="https://api.acme.com/.well-known/oauth-protected-resource/mcp", error="invalid_token"
+Body-Bytes: 83
+
+{"error":"invalid_token","error_description":"the token is not for this audience"}
+
+=== RequireBearer, a Basic header
+HTTP 401
+Cache-Control: no-store
+Content-Type: application/json
+Www-Authenticate: Bearer resource_metadata="https://api.acme.com/.well-known/oauth-protected-resource/mcp"
+Body-Bytes: 74
+
+{"error":"unauthorized","error_description":"a bearer token is required"}
+
+=== RequireBearer, no token, an identifier that is not a URL
+HTTP 401
+Cache-Control: no-store
+Content-Type: application/json
+Www-Authenticate: Bearer
+Body-Bytes: 74
+
+{"error":"unauthorized","error_description":"a bearer token is required"}
+
+=== RequireBearer, a scope missing
+HTTP 403
+Cache-Control: no-store
+Content-Type: application/json
+Www-Authenticate: Bearer error="insufficient_scope", scope="files:read files:write", resource_metadata="https://api.acme.com/.well-known/oauth-protected-resource/mcp"
+Body-Bytes: 94
+
+{"error":"insufficient_scope","error_description":"the token lacks a scope this route needs"}
+
+=== RequireBearer, a role missing
+HTTP 403
+Cache-Control: no-store
+Content-Type: application/json
+Www-Authenticate: Bearer error="insufficient_permission", resource_metadata="https://api.acme.com/.well-known/oauth-protected-resource/mcp"
+Body-Bytes: 110
+
+{"error":"insufficient_permission","error_description":"the token lacks the role \"admin\" this route needs"}
+
+=== RequireBearer, a permission missing
+HTTP 403
+Cache-Control: no-store
+Content-Type: application/json
+Www-Authenticate: Bearer error="insufficient_permission", resource_metadata="https://api.acme.com/.well-known/oauth-protected-resource/mcp"
+Body-Bytes: 120
+
+{"error":"insufficient_permission","error_description":"the token lacks the permission \"doc:write\" this route needs"}
+
+=== RequireBearer, a gated permission, approval_required
+HTTP 403
+Cache-Control: no-store
+Content-Type: application/json
+Retry-After: 5
+Body-Bytes: 379
+
+{"error":{"approval_request_id":"apr_1","approval_url":"https://acme.auth.us.pontive.app/approve?approval_request=apr_1","code":"approval_required","expires_at":"2026-12-09T05:10:00Z","message":"This call needs a person's approval. Ask them to open https://acme.auth.us.pontive.app/approve?approval_request=apr_1 and approve it, then make the same call again.","retry_after":5}}
+
+=== RequireBearer, a gated permission, approval_denied
+HTTP 403
+Cache-Control: no-store
+Content-Type: application/json
+Retry-After: 5
+Body-Bytes: 291
+
+{"error":{"approval_request_id":"apr_1","approval_url":"https://acme.auth.us.pontive.app/approve?approval_request=apr_1","code":"approval_denied","expires_at":"2026-12-09T05:10:00Z","message":"This call was denied by its approver. Making it again asks for a new approval.","retry_after":5}}
+
+=== RequireBearer, a gated permission, approval_expired
+HTTP 403
+Cache-Control: no-store
+Content-Type: application/json
+Retry-After: 5
+Body-Bytes: 292
+
+{"error":{"approval_request_id":"apr_1","approval_url":"https://acme.auth.us.pontive.app/approve?approval_request=apr_1","code":"approval_expired","expires_at":"2026-12-09T05:10:00Z","message":"This call's approval request expired. Making it again asks for a new approval.","retry_after":5}}
+
+=== RequireBearer, a gated permission, approval_queue_full
+HTTP 403
+Cache-Control: no-store
+Content-Type: application/json
+Retry-After: 5
+Body-Bytes: 339
+
+{"error":{"approval_request_id":"apr_1","approval_url":"https://acme.auth.us.pontive.app/approve?approval_request=apr_1","code":"approval_queue_full","expires_at":"2026-12-09T05:10:00Z","message":"This call needs approval, but too many approval requests are pending. Wait for some to be decided. Try again in 5 seconds.","retry_after":5}}
+
+=== RequireBearer, a gated permission, approval_rate_limited
+HTTP 403
+Cache-Control: no-store
+Content-Type: application/json
+Retry-After: 5
+Body-Bytes: 332
+
+{"error":{"approval_request_id":"apr_1","approval_url":"https://acme.auth.us.pontive.app/approve?approval_request=apr_1","code":"approval_rate_limited","expires_at":"2026-12-09T05:10:00Z","message":"This call needs approval, but too many approval requests were made just now. Retry later. Try again in 5 seconds.","retry_after":5}}
+
+=== RequireBearer, a gated permission, approval_limit_reached
+HTTP 403
+Cache-Control: no-store
+Content-Type: application/json
+Retry-After: 5
+Body-Bytes: 311
+
+{"error":{"approval_request_id":"apr_1","approval_url":"https://acme.auth.us.pontive.app/approve?approval_request=apr_1","code":"approval_limit_reached","expires_at":"2026-12-09T05:10:00Z","message":"This call needs approval, but this instance's approval requests are used up for the period.","retry_after":5}}
+
+=== RequireBearer, a gated permission Pontive refuses
+HTTP 403
+Cache-Control: no-store
+Content-Type: application/json
+Www-Authenticate: Bearer error="insufficient_permission", resource_metadata="https://api.acme.com/.well-known/oauth-protected-resource/mcp"
+Body-Bytes: 122
+
+{"error":"insufficient_permission","error_description":"the token lacks the permission \"invoice_pay\" this route needs"}
+
+=== RequireBearer, a gated permission, a full queue with no request
+HTTP 403
+Cache-Control: no-store
+Content-Type: application/json
+Retry-After: 30
+Body-Bytes: 194
+
+{"error":{"code":"approval_queue_full","message":"This call needs approval, but too many approval requests are pending. Wait for some to be decided. Try again in 30 seconds.","retry_after":30}}
+
+=== RequireBearer, a gated permission, no credential
+HTTP 403
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 175
+
+{"error":{"code":"approval_unavailable","message":"This call needs a person's approval, which this server cannot ask for right now (approval_unavailable). It was not made."}}
+
+=== RequireBearer, a gated permission, Pontive refuses the token
+HTTP 401
+Cache-Control: no-store
+Content-Type: application/json
+Www-Authenticate: Bearer resource_metadata="https://api.acme.com/.well-known/oauth-protected-resource/mcp", error="invalid_token"
+Body-Bytes: 117
+
+{"error":"invalid_token","error_description":"pontive refused the token: authz 400 invalid_token: delegation ended"}
+
+=== RequireBearer, the keys out of reach
+HTTP 503
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 98
+
+{"error":"temporarily_unavailable","error_description":"the token could not be checked just now"}
+
+=== RequireToolScopes, a tool no scope lists
+HTTP 403
+Cache-Control: no-store
+Content-Type: application/json
+Www-Authenticate: Bearer resource_metadata="https://api.acme.com/.well-known/oauth-protected-resource/mcp"
+Body-Bytes: 104
+
+{"error":"insufficient_scope","error_description":"no scope of this API lists the tool \"delete_all\""}
+
+=== RequireToolScopes, a scope missing
+HTTP 403
+Cache-Control: no-store
+Content-Type: application/json
+Www-Authenticate: Bearer error="insufficient_scope", scope="files:write", resource_metadata="https://api.acme.com/.well-known/oauth-protected-resource/mcp"
+Body-Bytes: 135
+
+{"error":"insufficient_scope","error_description":"the token holds none of the scopes that list the tool \"write_file\": files:write"}
+
+=== RequireToolScopes, a scope missing in a batch
+HTTP 403
+Cache-Control: no-store
+Content-Type: application/json
+Www-Authenticate: Bearer error="insufficient_scope", scope="files:write", resource_metadata="https://api.acme.com/.well-known/oauth-protected-resource/mcp"
+Body-Bytes: 135
+
+{"error":"insufficient_scope","error_description":"the token holds none of the scopes that list the tool \"write_file\": files:write"}
+
+=== RequireToolScopes, a gated tool, approval_required
+HTTP 200
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 266
+
+{"id":7,"jsonrpc":"2.0","result":{"content":[{"text":"The call to write_file needs a person's approval. Ask them to open https://acme.auth.us.pontive.app/approve?approval_request=apr_1 and approve it, then make the same call again.","type":"text"}],"isError":true}}
+
+=== RequireToolScopes, a gated tool, approval_denied
+HTTP 200
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 180
+
+{"id":7,"jsonrpc":"2.0","result":{"content":[{"text":"The call to write_file was denied by its approver. Making it again asks for a new approval.","type":"text"}],"isError":true}}
+
+=== RequireToolScopes, a gated tool, approval_expired
+HTTP 200
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 180
+
+{"id":7,"jsonrpc":"2.0","result":{"content":[{"text":"The call to write_file's approval request expired. Making it again asks for a new approval.","type":"text"}],"isError":true}}
+
+=== RequireToolScopes, a gated tool, approval_queue_full
+HTTP 200
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 224
+
+{"id":7,"jsonrpc":"2.0","result":{"content":[{"text":"The call to write_file needs approval, but too many approval requests are pending. Wait for some to be decided. Try again in 5 seconds.","type":"text"}],"isError":true}}
+
+=== RequireToolScopes, a gated tool, approval_rate_limited
+HTTP 200
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 215
+
+{"id":7,"jsonrpc":"2.0","result":{"content":[{"text":"The call to write_file needs approval, but too many approval requests were made just now. Retry later. Try again in 5 seconds.","type":"text"}],"isError":true}}
+
+=== RequireToolScopes, a gated tool, approval_limit_reached
+HTTP 200
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 193
+
+{"id":7,"jsonrpc":"2.0","result":{"content":[{"text":"The call to write_file needs approval, but this instance's approval requests are used up for the period.","type":"text"}],"isError":true}}
+
+=== RequireToolScopes, a gated tool, a string id
+HTTP 200
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 273
+
+{"id":"call-7","jsonrpc":"2.0","result":{"content":[{"text":"The call to write_file needs a person's approval. Ask them to open https://acme.auth.us.pontive.app/approve?approval_request=apr_1 and approve it, then make the same call again.","type":"text"}],"isError":true}}
+
+=== RequireToolScopes, a gated tool, a notification
+HTTP 403
+Cache-Control: no-store
+Content-Type: application/json
+Retry-After: 5
+Body-Bytes: 392
+
+{"error":{"approval_request_id":"apr_1","approval_url":"https://acme.auth.us.pontive.app/approve?approval_request=apr_1","code":"approval_required","expires_at":"2026-12-09T05:10:00Z","message":"The call to write_file needs a person's approval. Ask them to open https://acme.auth.us.pontive.app/approve?approval_request=apr_1 and approve it, then make the same call again.","retry_after":5}}
+
+=== RequireToolScopes, a gated tool in a batch
+HTTP 403
+Cache-Control: no-store
+Content-Type: application/json
+Retry-After: 5
+Body-Bytes: 392
+
+{"error":{"approval_request_id":"apr_1","approval_url":"https://acme.auth.us.pontive.app/approve?approval_request=apr_1","code":"approval_required","expires_at":"2026-12-09T05:10:00Z","message":"The call to write_file needs a person's approval. Ask them to open https://acme.auth.us.pontive.app/approve?approval_request=apr_1 and approve it, then make the same call again.","retry_after":5}}
+
+=== RequireToolScopes, a gated tool Pontive refuses
+HTTP 403
+Cache-Control: no-store
+Content-Type: application/json
+Www-Authenticate: Bearer error="insufficient_permission", resource_metadata="https://api.acme.com/.well-known/oauth-protected-resource/mcp"
+Body-Bytes: 110
+
+{"error":"insufficient_permission","error_description":"Pontive refused the call to the tool \"write_file\""}
+
+=== RequireToolScopes, a gated tool whose arguments cannot be digested
+HTTP 403
+Cache-Control: no-store
+Content-Type: application/json
+Www-Authenticate: Bearer error="insufficient_permission", resource_metadata="https://api.acme.com/.well-known/oauth-protected-resource/mcp"
+Body-Bytes: 180
+
+{"error":"insufficient_permission","error_description":"the arguments of the call to the tool \"write_file\" cannot be digested: approval: canonical JSON: duplicate member \"a\""}
+
+=== RequireToolScopes, a gated tool, no credential
+HTTP 200
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 223
+
+{"id":11,"jsonrpc":"2.0","result":{"content":[{"text":"The call to write_file needs a person's approval, which this server cannot ask for right now (approval_unavailable). It was not made.","type":"text"}],"isError":true}}
+
+=== RequireToolScopes, a gated tool, Pontive refuses the token
+HTTP 401
+Cache-Control: no-store
+Content-Type: application/json
+Www-Authenticate: Bearer resource_metadata="https://api.acme.com/.well-known/oauth-protected-resource/mcp", error="invalid_token"
+Body-Bytes: 117
+
+{"error":"invalid_token","error_description":"pontive refused the token: authz 400 invalid_token: delegation ended"}
+
+=== RequireToolScopes, a body too large
+HTTP 413
+Content-Type: text/plain; charset=utf-8
+X-Content-Type-Options: nosniff
+Body-Bytes: 23
+
+request body too large
+
+=== RequireToolScopes, without RequireBearer
+HTTP 500
+Content-Type: text/plain; charset=utf-8
+X-Content-Type-Options: nosniff
+Body-Bytes: 22
+
+internal server error
+
+=== RequireTool, no token
+HTTP 401
+Cache-Control: no-store
+Content-Type: application/json
+Www-Authenticate: Bearer resource_metadata="https://api.acme.com/.well-known/oauth-protected-resource/mcp"
+Body-Bytes: 74
+
+{"error":"unauthorized","error_description":"a bearer token is required"}
+
+=== RequireTool, a scope missing
+HTTP 403
+Cache-Control: no-store
+Content-Type: application/json
+Www-Authenticate: Bearer error="insufficient_scope", scope="files:write", resource_metadata="https://api.acme.com/.well-known/oauth-protected-resource/mcp"
+Body-Bytes: 135
+
+{"error":"insufficient_scope","error_description":"the token holds none of the scopes that list the tool \"write_file\": files:write"}
+
+=== RequireTool, a gated tool
+HTTP 403
+Cache-Control: no-store
+Content-Type: application/json
+Retry-After: 5
+Body-Bytes: 392
+
+{"error":{"approval_request_id":"apr_1","approval_url":"https://acme.auth.us.pontive.app/approve?approval_request=apr_1","code":"approval_required","expires_at":"2026-12-09T05:10:00Z","message":"The call to write_file needs a person's approval. Ask them to open https://acme.auth.us.pontive.app/approve?approval_request=apr_1 and approve it, then make the same call again.","retry_after":5}}
+
+=== MetadataHandler, the metadata out of reach
+HTTP 503
+Access-Control-Allow-Headers: *
+Access-Control-Allow-Methods: GET, OPTIONS
+Access-Control-Allow-Origin: *
+Access-Control-Max-Age: 86400
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 36
+
+{"error":"temporarily_unavailable"}
+
