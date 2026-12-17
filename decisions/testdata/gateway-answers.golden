@@ -1,0 +1,154 @@
+=== GatewayErrorResponse, an invalid request
+HTTP 400
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 100
+
+{"error":{"code":"invalid_request","message":"decisions: invalid request: Permission is required"}}
+
+=== GatewayToolResultText, an invalid request
+The tool "pay_invoice" was not run: it could not be decided: decisions: invalid request: Permission is required.
+
+=== GatewayErrorResponse, a transaction id too long
+HTTP 400
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 114
+
+{"error":{"code":"invalid_request","message":"decisions: invalid request: TransactionID is 1 to 128 characters"}}
+
+=== GatewayToolResultText, a transaction id too long
+The tool "pay_invoice" was not run: it could not be decided: decisions: invalid request: TransactionID is 1 to 128 characters.
+
+=== GatewayErrorResponse, a query that does not decode
+HTTP 400
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 131
+
+{"error":{"code":"invalid_request","message":"decisions: invalid request: the query does not decode: invalid URL escape \"%zz\""}}
+
+=== GatewayToolResultText, a query that does not decode
+The tool "pay_invoice" was not run: it could not be decided: decisions: invalid request: the query does not decode: invalid URL escape "%zz".
+
+=== GatewayErrorResponse, Pontive unreachable
+HTTP 503
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 128
+
+{"error":{"code":"authorization_unavailable","message":"Pontive could not authorize it right now (authorization_unavailable)"}}
+
+=== GatewayToolResultText, Pontive unreachable
+The tool "pay_invoice" was not run: Pontive could not authorize it right now (authorization_unavailable).
+
+=== GatewayErrorResponse, a transport's own error
+HTTP 503
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 128
+
+{"error":{"code":"authorization_unavailable","message":"Pontive could not authorize it right now (authorization_unavailable)"}}
+
+=== GatewayToolResultText, a transport's own error
+The tool "pay_invoice" was not run: Pontive could not authorize it right now (authorization_unavailable).
+
+=== GatewayErrorResponse, the deadline
+HTTP 503
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 128
+
+{"error":{"code":"authorization_unavailable","message":"Pontive could not authorize it right now (authorization_unavailable)"}}
+
+=== GatewayToolResultText, the deadline
+The tool "pay_invoice" was not run: Pontive could not authorize it right now (authorization_unavailable).
+
+=== GatewayErrorResponse, canceled
+HTTP 503
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 128
+
+{"error":{"code":"authorization_unavailable","message":"Pontive could not authorize it right now (authorization_unavailable)"}}
+
+=== GatewayToolResultText, canceled
+The tool "pay_invoice" was not run: Pontive could not authorize it right now (authorization_unavailable).
+
+=== GatewayErrorResponse, a 500
+HTTP 503
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 128
+
+{"error":{"code":"authorization_unavailable","message":"Pontive could not authorize it right now (authorization_unavailable)"}}
+
+=== GatewayToolResultText, a 500
+The tool "pay_invoice" was not run: Pontive could not authorize it right now (authorization_unavailable).
+
+=== GatewayErrorResponse, a 502
+HTTP 503
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 128
+
+{"error":{"code":"authorization_unavailable","message":"Pontive could not authorize it right now (authorization_unavailable)"}}
+
+=== GatewayToolResultText, a 502
+The tool "pay_invoice" was not run: Pontive could not authorize it right now (authorization_unavailable).
+
+=== GatewayErrorResponse, the key refused
+HTTP 503
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 128
+
+{"error":{"code":"authorization_unavailable","message":"Pontive could not authorize it right now (authorization_unavailable)"}}
+
+=== GatewayToolResultText, the key refused
+The tool "pay_invoice" was not run: Pontive could not authorize it right now (authorization_unavailable).
+
+=== GatewayErrorResponse, the key without the decision role
+HTTP 503
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 128
+
+{"error":{"code":"authorization_unavailable","message":"Pontive could not authorize it right now (authorization_unavailable)"}}
+
+=== GatewayToolResultText, the key without the decision role
+The tool "pay_invoice" was not run: Pontive could not authorize it right now (authorization_unavailable).
+
+=== GatewayErrorResponse, a request Pontive refused as malformed
+HTTP 500
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 79
+
+{"error":{"code":"internal_error","message":"The call could not be decided."}}
+
+=== GatewayToolResultText, a request Pontive refused as malformed
+The tool "pay_invoice" was not run: it could not be decided.
+
+=== GatewayErrorResponse, a route not found
+HTTP 500
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 79
+
+{"error":{"code":"internal_error","message":"The call could not be decided."}}
+
+=== GatewayToolResultText, a route not found
+The tool "pay_invoice" was not run: it could not be decided.
+
+=== GatewayErrorResponse, anything else
+HTTP 500
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 79
+
+{"error":{"code":"internal_error","message":"The call could not be decided."}}
+
+=== GatewayToolResultText, anything else
+The tool "pay_invoice" was not run: it could not be decided.
+

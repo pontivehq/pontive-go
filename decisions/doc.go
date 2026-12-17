@@ -48,8 +48,13 @@
 // words in every Pontive server SDK: `The tool "pay_invoice" was not run:
 // the agent does not hold the permission.` [ErrorResponse] is WriteError's
 // answer as data, its status, headers and body, for a caller with no
-// http.ResponseWriter, such as an Envoy external authorization server;
-// resourceserver.ToolErrorResponse makes the tool error's answer.
+// http.ResponseWriter; resourceserver.ToolErrorResponse makes the tool
+// error's answer. A gateway that decides calls for an upstream, such as an
+// Envoy external authorization server, answers with [GatewayErrorResponse]
+// and [GatewayToolResultText]: every refusal alike, but a call the API
+// would refuse is the caller's, 400 invalid_request, and no answer from
+// Pontive is 503 authorization_unavailable, where ErrorResponse answers
+// both 500.
 //
 // The decision always asks Pontive, never the token's claims, so a revoked
 // delegation stops paying at once (56 D8). It names the API the token was

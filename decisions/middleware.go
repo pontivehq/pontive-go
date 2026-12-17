@@ -190,9 +190,7 @@ func (c *Client) writeCallError(w http.ResponseWriter, r *http.Request, err erro
 		return
 	}
 	c.logger.ErrorContext(r.Context(), warnPrefix+"a paid call could not be named", "error", err)
-	respond.JSON(http.StatusInternalServerError, map[string]any{"error": map[string]any{
-		"code": "internal_error", "message": "The call could not be decided.",
-	}}).Write(w)
+	internalError().Write(w)
 }
 
 // writeError answers a refused request, logging what is not a refusal.
@@ -219,7 +217,7 @@ func principal(w http.ResponseWriter, r *http.Request) (*resourceserver.Principa
 }
 
 func badRequest(w http.ResponseWriter, err error) {
-	respond.JSON(http.StatusBadRequest, map[string]any{"error": map[string]any{"code": "invalid_request", "message": err.Error()}}).Write(w)
+	invalidRequest(err).Write(w)
 }
 
 // statusRecorder notes the status a handler answers with.

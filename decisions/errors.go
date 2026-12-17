@@ -1,9 +1,11 @@
 package decisions
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -354,8 +356,78 @@ func WriteError(w http.ResponseWriter, err error) {
 // Customer 422 customer_unresolved as the API answers it, and anything else
 // 500, for your logs. It never carries the explanation.
 // An MCP tool call is answered with ToolResultText's words instead
-// (resourceserver.ToolErrorResponse).
+// (resourceserver.ToolErrorResponse). A gateway answers with
+// GatewayErrorResponse.
 func ErrorResponse(err error) *pontive.Response {
+	if r := refusalResponse(err); r != nil {
+		return r
+	}
+	return internalError()
+}
+
+// GatewayErrorResponse is ErrorResponse for a gateway: a server that
+// decides calls for an upstream it fronts, from the call alone, such as
+// Pontive Tollgate. Every refusal is answered as ErrorResponse answers it,
+// byte for byte. Two errors ErrorResponse answers 500 are answered for
+// whose they are instead:
+//   - ErrInvalidRequest is 400 invalid_request, naming what is wrong: the
+//     gateway built the decision from the call, so a call the API would
+//     refuse, such as a transaction id too long or arguments that name a
+//     member twice, is the caller's to fix, as the middleware answers a
+//     request it cannot build;
+//   - an error that says no answer came is 503 authorization_unavailable,
+//     as an *UnavailableError of the authorization half: the network
+//     failed or the context ended before Pontive answered, or the API
+//     failed, 5xx, or refused the gateway's key, 401 or 403. The upstream
+//     did not fail, and the call was not decided.
+//
+// Anything else, such as a request Pontive refused as malformed, is 500,
+// as ErrorResponse answers it. ErrorResponse stays the answer of a server
+// that builds its own decisions, where ErrInvalidRequest is its own bug.
+// An MCP tool call is answered with GatewayToolResultText's words.
+func GatewayErrorResponse(err error) *pontive.Response {
+	if r := refusalResponse(err); r != nil {
+		return r
+	}
+	switch {
+	case errors.Is(err, ErrInvalidRequest):
+		return invalidRequest(err)
+	case unanswered(err):
+		return (&UnavailableError{Half: HalfAuthorization, Err: err}).Response()
+	}
+	return internalError()
+}
+
+// unanswered is an error that says Pontive gave no answer: the network
+// failed or the context ended before one came, or the API failed, 5xx, or
+// refused the credential, 401 or 403.
+func unanswered(err error) bool {
+	var apiErr *management.APIError
+	if errors.As(err, &apiErr) {
+		return apiErr.StatusCode >= http.StatusInternalServerError ||
+			apiErr.StatusCode == http.StatusUnauthorized || apiErr.StatusCode == http.StatusForbidden
+	}
+	var (
+		connErr *management.ConnectionError
+		netErr  net.Error
+	)
+	return errors.As(err, &connErr) || errors.As(err, &netErr) ||
+		errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
+}
+
+// internalError is the 500 of an error that is no refusal.
+func internalError() *pontive.Response {
+	return respond.JSON(http.StatusInternalServerError, map[string]any{"error": map[string]any{"code": "internal_error", "message": "The call could not be decided."}})
+}
+
+// invalidRequest is the 400 of a call that cannot be decided as sent.
+func invalidRequest(err error) *pontive.Response {
+	return respond.JSON(http.StatusBadRequest, map[string]any{"error": map[string]any{"code": "invalid_request", "message": err.Error()}})
+}
+
+// refusalResponse is ErrorResponse's answer to each error it names; nil for
+// any other.
+func refusalResponse(err error) *pontive.Response {
 	var (
 		bearer  *resourceserver.BearerError
 		appr    *approval.RequiredError
@@ -405,7 +477,7 @@ func ErrorResponse(err error) *pontive.Response {
 			Description:     "Pontive did not accept the token",
 		}).Response()
 	}
-	return respond.JSON(http.StatusInternalServerError, map[string]any{"error": map[string]any{"code": "internal_error", "message": "The call could not be decided."}})
+	return nil
 }
 
 // ToolResultText is the text of an MCP tool error result for a decision's
@@ -415,6 +487,33 @@ func ErrorResponse(err error) *pontive.Response {
 // transaction id that cannot be replayed says the call needs a new key, and
 // a call with no transaction id asks for an idempotency_key argument.
 func ToolResultText(tool string, err error) string {
+	if text, ok := refusalText(tool, err); ok {
+		return text
+	}
+	return notRun(tool, "it could not be decided")
+}
+
+// GatewayToolResultText is ToolResultText for a gateway, as
+// GatewayErrorResponse is ErrorResponse's: every refusal in the same words,
+// ErrInvalidRequest naming what is wrong with the call, `The tool
+// "pay_invoice" was not run: it could not be decided: …`, and an error that
+// says no answer came as authorization_unavailable's words.
+func GatewayToolResultText(tool string, err error) string {
+	if text, ok := refusalText(tool, err); ok {
+		return text
+	}
+	switch {
+	case errors.Is(err, ErrInvalidRequest):
+		return notRun(tool, "it could not be decided: "+err.Error())
+	case unanswered(err):
+		return (&UnavailableError{Half: HalfAuthorization, Err: err}).ToolResultText(tool)
+	}
+	return notRun(tool, "it could not be decided")
+}
+
+// refusalText is ToolResultText's words for each error it names; false for
+// any other.
+func refusalText(tool string, err error) (string, bool) {
 	var (
 		scope   *InsufficientScopeError
 		bearer  *resourceserver.BearerError
@@ -426,31 +525,31 @@ func ToolResultText(tool string, err error) string {
 	)
 	switch {
 	case errors.As(err, &scope):
-		return scope.ToolResultText(tool)
+		return scope.ToolResultText(tool), true
 	case errors.As(err, &bearer):
-		return notRun(tool, bearer.Description)
+		return notRun(tool, bearer.Description), true
 	case errors.As(err, &appr):
-		return appr.ToolResultText()
+		return appr.ToolResultText(), true
 	case errors.As(err, &authz):
-		return authz.ToolResultText(tool)
+		return authz.ToolResultText(tool), true
 	case errors.As(err, &ent):
-		return ent.ToolResultText(tool)
+		return ent.ToolResultText(tool), true
 	case errors.As(err, &unavail):
-		return unavail.ToolResultText(tool)
+		return unavail.ToolResultText(tool), true
 	case errors.Is(err, ErrTransactionIDRequired):
-		return notRun(tool, "it has no transaction id ("+codeTransactionIDRequired+"); call again with an "+IdempotencyKeyArgument+" argument")
+		return notRun(tool, "it has no transaction id ("+codeTransactionIDRequired+"); call again with an "+IdempotencyKeyArgument+" argument"), true
 	case errors.Is(err, ErrIdempotencyKeyReused):
-		return notRun(tool, "its idempotency key was already used for a different call ("+management.CodeIdempotencyKeyReused+"); call again with a new key")
+		return notRun(tool, "its idempotency key was already used for a different call ("+management.CodeIdempotencyKeyReused+"); call again with a new key"), true
 	case errors.Is(err, ErrIdempotencyKeyExhausted):
-		return notRun(tool, "its idempotency key can no longer be replayed ("+management.CodeIdempotencyKeyExhausted+"); call again with a new key")
+		return notRun(tool, "its idempotency key can no longer be replayed ("+management.CodeIdempotencyKeyExhausted+"); call again with a new key"), true
 	case errors.Is(err, ErrCustomerUnresolved):
-		return notRun(tool, "no billing account pays for this caller ("+codeCustomerUnresolved+")")
+		return notRun(tool, "no billing account pays for this caller ("+codeCustomerUnresolved+")"), true
 	case errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusTooManyRequests:
-		return notRun(tool, "Pontive is busy ("+apiErr.Code+"); make the same call again shortly")
+		return notRun(tool, "Pontive is busy ("+apiErr.Code+"); make the same call again shortly"), true
 	case errors.As(err, &apiErr) && apiErr.Code == codeInvalidToken:
-		return notRun(tool, "Pontive did not accept the token ("+codeInvalidToken+")")
+		return notRun(tool, "Pontive did not accept the token ("+codeInvalidToken+")"), true
 	}
-	return notRun(tool, "it could not be decided")
+	return "", false
 }
 
 // notRun is a tool error's text.
