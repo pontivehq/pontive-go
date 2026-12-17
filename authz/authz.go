@@ -19,7 +19,10 @@
 // check never spends an approval on a call its scopes refuse.
 //
 // A denied check is not an error: it is false. A refused request is an
-// [*Error] with the authz host's status and code.
+// [*Error] with the authz host's status and code. [Client.Evaluate] is
+// Check with the answer in full: why a denied check was denied, its reason
+// and the side of a delegation that refused, and a check the authz host did
+// not answer as an [*UnavailableError], an action check's too.
 //
 // # Approvals
 //
@@ -97,6 +100,8 @@ var (
 	ErrListingTooLarge = errors.New("authz: listing too large")
 	// ErrInvalidConfig is wrapped by every configuration error New returns.
 	ErrInvalidConfig = errors.New("authz: invalid configuration")
+	// ErrUnavailable is matched by an *UnavailableError.
+	ErrUnavailable = errors.New("authz: the check was not answered")
 )
 
 // Error is a refused authorization request.
@@ -145,6 +150,28 @@ func (e *ListingTooLargeError) Error() string {
 // Is matches ErrListingTooLarge.
 func (e *ListingTooLargeError) Is(target error) bool { return target == ErrListingTooLarge }
 
+// UnavailableError is a check the authz host did not decide: it refused the
+// credential, failed, answered something unreadable, or could not be
+// reached. The permission is not decided, so the call it guards must not
+// run. Evaluate answers it for any check; Check answers an action check's
+// as approval_unavailable and any other's as Err itself.
+type UnavailableError struct {
+	// Err is why: an *Error for an answer with a status, else the
+	// network's or the decoding's error.
+	Err error
+}
+
+func (e *UnavailableError) Error() string {
+	return "authz: the check was not answered: " + e.Err.Error()
+}
+
+// Unwrap is the cause, so errors.Is with ErrForbidden and the other
+// sentinels, and errors.As with *Error, still read it.
+func (e *UnavailableError) Unwrap() error { return e.Err }
+
+// Is matches ErrUnavailable.
+func (e *UnavailableError) Is(target error) bool { return target == ErrUnavailable }
+
 // Resource is the object a permission is checked on: an organization (type
 // org), a resource of a custom type, or the root (the instance id).
 type Resource struct {
@@ -172,6 +199,27 @@ type CheckOptions struct {
 	// check never makes or spends an approval. Check only; a batch is never
 	// an action check.
 	Approval *approval.Context
+}
+
+// Evaluation is a check's answer in full: Check's bool, and why a denied
+// check was denied, so a refusal can be worded as the decisions package
+// words one (decisions.AuthorizationRefusedError).
+type Evaluation struct {
+	// Allowed is Check's answer.
+	Allowed bool
+	// Reason is a denied answer's context.reason (pontive-spec 56 §5.3):
+	// not_permitted, delegation_inactive or outside_organization, or an
+	// approval's reason, such as approval.ReasonRequired. "" when the check
+	// was allowed, when the answer named no reason, and when Scopes denied
+	// it.
+	Reason string
+	// RefusedSide is, for not_permitted on a delegated principal, the side
+	// that refused: subject, actor or both; "" otherwise.
+	RefusedSide string
+	// MissingScopes are the CheckOptions.Scopes the token was not granted,
+	// when they denied the check: nothing was asked, or Pontive's answer
+	// was held to them. Nil otherwise.
+	MissingScopes []string
 }
 
 // ApprovalRequiredError is what a check answers while a person's approval is
@@ -341,12 +389,18 @@ func grantedScopes(p *resourceserver.Principal, byToken bool, d *authzen.Decisio
 }
 
 func hasScopes(granted, required []string) bool {
+	return len(missingScopes(granted, required)) == 0
+}
+
+// missingScopes are the required scopes granted lacks, in order.
+func missingScopes(granted, required []string) []string {
+	var missing []string
 	for _, s := range required {
 		if !slices.Contains(granted, s) {
-			return false
+			missing = append(missing, s)
 		}
 	}
-	return true
+	return missing
 }
 
 func firstOptions(opts []CheckOptions) CheckOptions {
@@ -357,19 +411,21 @@ func firstOptions(opts []CheckOptions) CheckOptions {
 }
 
 // answer is a decision held to the scope conjunct: allowed, an
-// *ApprovalRequiredError, or neither. A caller without the API's scopes is
-// denied outright: nobody is asked to approve what it could not do anyway.
-func answer(p *resourceserver.Principal, byToken bool, d *authzen.Decision, item CheckItem, scopes []string) (bool, error) {
-	if !hasScopes(grantedScopes(p, byToken, d), scopes) {
-		return false, nil
+// *ApprovalRequiredError, or neither, with the reason it names. A caller
+// without the API's scopes is denied outright: nobody is asked to approve
+// what it could not do anyway.
+func answer(p *resourceserver.Principal, byToken bool, d *authzen.Decision, item CheckItem, scopes []string) (Evaluation, error) {
+	if missing := missingScopes(grantedScopes(p, byToken, d), scopes); len(missing) > 0 {
+		return Evaluation{MissingScopes: missing}, nil
 	}
 	if d.Decision {
-		return true, nil
+		return Evaluation{Allowed: true}, nil
 	}
+	ev := Evaluation{Reason: d.Context.Reason, RefusedSide: d.Context.RefusedSide}
 	if e := d.Approval(item.Permission, item.Resource.Type, item.Resource.ID, ""); e != nil {
-		return false, e
+		return ev, e
 	}
-	return false, nil
+	return ev, nil
 }
 
 // Check reports whether the principal holds permission on resource.
@@ -385,12 +441,42 @@ func answer(p *resourceserver.Principal, byToken bool, d *authzen.Decision, item
 // fails, answers something unreadable or cannot be reached, it is an
 // *ApprovalRequiredError matching approval.ErrUnavailable. Only invalid_token
 // (the principal's token), actor_invalid and actor_refused stay an *Error.
+// Evaluate tells such a check apart from an approval's refusal, and says
+// why a denied check was denied.
 func (c *Client) Check(ctx context.Context, p *resourceserver.Principal, permission string, resource Resource, opts ...CheckOptions) (bool, error) {
+	ev, err := c.Evaluate(ctx, p, permission, resource, opts...)
+	var unavailable *UnavailableError
+	if errors.As(err, &unavailable) {
+		if firstOptions(opts).Approval != nil {
+			// An action check is an approval gate: it fails closed.
+			return false, &ApprovalRequiredError{
+				Reason: approval.ReasonUnavailable, Message: unavailable.Err.Error(),
+				Action: permission, ResourceType: resource.Type, ResourceID: resource.ID,
+			}
+		}
+		return false, unavailable.Err
+	}
+	return ev.Allowed, err
+}
+
+// Evaluate is Check, with the answer in full: allowed, or why not, by its
+// Reason and RefusedSide, or by the MissingScopes that denied it before or
+// after Pontive was asked. A denied check is not an error.
+//
+// Its errors are Check's, but for one: a check the authz host did not
+// decide, because it refused the credential, failed, answered something
+// unreadable or could not be reached, is an *UnavailableError matching
+// ErrUnavailable, an action check's too, which Check answers as
+// approval_unavailable. So an action check that guards a permission, not
+// only an approval, can answer such a check as authorization being
+// unavailable, and a refusal for approval stays an *ApprovalRequiredError,
+// returned with the Evaluation of its reason.
+func (c *Client) Evaluate(ctx context.Context, p *resourceserver.Principal, permission string, resource Resource, opts ...CheckOptions) (Evaluation, error) {
 	o := firstOptions(opts)
 	// Scopes first (pontive-spec 56 D7): a call the scope conjunct refuses
 	// is never asked about, so no approval is spent or requested for it.
-	if !hasScopes(p.Scopes, o.Scopes) {
-		return false, nil
+	if missing := missingScopes(p.Scopes, o.Scopes); len(missing) > 0 {
+		return Evaluation{MissingScopes: missing}, nil
 	}
 	item := CheckItem{Permission: permission, Resource: resource}
 	action := o.Approval != nil
@@ -402,14 +488,10 @@ func (c *Client) Check(ctx context.Context, p *resourceserver.Principal, permiss
 	}
 	var d authzen.Decision
 	if err := c.api.Post(ctx, "/evaluation", body, &d); err != nil {
-		if action && authzen.Classify(ctx, err) == authzen.Unavailable {
-			// An action check is an approval gate: it fails closed.
-			return false, &ApprovalRequiredError{
-				Reason: approval.ReasonUnavailable, Message: err.Error(),
-				Action: permission, ResourceType: resource.Type, ResourceID: resource.ID,
-			}
+		if authzen.Classify(ctx, err) == authzen.Unavailable {
+			return Evaluation{}, &UnavailableError{Err: refusalError(err)}
 		}
-		return false, refusalError(err)
+		return Evaluation{}, refusalError(err)
 	}
 	return answer(p, byToken, &d, item, o.Scopes)
 }
@@ -457,8 +539,8 @@ func (c *Client) CheckBatch(ctx context.Context, p *resourceserver.Principal, it
 			return nil, &Error{Status: http.StatusBadGateway, Message: fmt.Sprintf("evaluations answered %d of %d items", len(res.Evaluations), len(chunk))}
 		}
 		for i := range res.Evaluations {
-			ok, err := answer(p, p.IsDelegated, &res.Evaluations[i], chunk[i], scopes)
-			out = append(out, Decision{Allowed: ok, Err: err})
+			ev, err := answer(p, p.IsDelegated, &res.Evaluations[i], chunk[i], scopes)
+			out = append(out, Decision{Allowed: ev.Allowed, Err: err})
 		}
 	}
 	return out, nil

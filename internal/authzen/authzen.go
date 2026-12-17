@@ -184,7 +184,10 @@ type Decision struct {
 		Principal *struct {
 			Scope string `json:"scope"`
 		} `json:"principal"`
-		Reason          string       `json:"reason"`
+		Reason string `json:"reason"`
+		// RefusedSide is, for not_permitted on a delegated principal, the
+		// side that refused: subject, actor or both.
+		RefusedSide     string       `json:"refused_side"`
 		ApprovalRequest *RequestJSON `json:"approval_request"`
 		// RetryAfter, in seconds, also when there is no request.
 		RetryAfter float64 `json:"retry_after"`

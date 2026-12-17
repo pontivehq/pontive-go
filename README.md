@@ -196,6 +196,8 @@ kept, err := authz.FilterAccessible(ctx, az, principal, chunks, func(c Chunk) st
 
 `CheckOptions.Scopes` are tested first, against the verified principal: a token without one is denied with nothing asked. A delegated principal is checked by token, as the (user, agent) pair; anything else by subject (an action check, below, by token). A check by token names the API the token was verified for, `Principal.Audience`, the resource server's `Resource`, as `subject.properties.audience`, so Pontive refuses a token minted for another API too. A denial is `false`; a refused request is an `*authz.Error` (`errors.Is` with `ErrInvalidToken`, `ErrActorInvalid`, `ErrActorRefused`, `ErrDelegatedPermissionRequired`, `ErrForbidden`). The credential can also be `pontive.SecretKey(os.Getenv("PONTIVE_SECRET_KEY"))` or a `pontive.TokenFunc`.
 
+`az.Evaluate` is `Check` with the answer in full, `authz.Evaluation{Allowed, Reason, RefusedSide, MissingScopes}`: why a denied check was denied, such as `not_permitted` by the `actor` side of a delegation, so a refusal can say so. A check the authz host did not answer is an `*authz.UnavailableError` there (`errors.Is` with `authz.ErrUnavailable`), an action check's too.
+
 ## Approvals
 
 A customer can require a person's approval before an agent or a third-party client (Claude, ChatGPT, Cursor) does something: pay an invoice, run a destructive MCP tool. The check then answers **approval required** with a link; Pontive reaches the approver, who approves on a Pontive page, and the caller's retry is allowed, once or for a short window.
@@ -239,7 +241,7 @@ rs, _ := resourceserver.New(resourceserver.Config{
 })
 ```
 
-Without a credential (or, for tools, the API id), or when the authz host refuses the credential, fails, answers something unreadable or cannot be reached, a gated call is refused `approval_unavailable`: a rule is never optional. The same holds for `authz.Check` with `CheckOptions.Approval`; a token Pontive answers `invalid_token` for stays a 401.
+Without a credential (or, for tools, the API id), or when the authz host refuses the credential, fails, answers something unreadable or cannot be reached, a gated call is refused `approval_unavailable`: a rule is never optional. The same holds for `authz.Check` with `CheckOptions.Approval`; a token Pontive answers `invalid_token` for stays a 401. `authz.Evaluate` answers such a check `*authz.UnavailableError` instead, for an action check that guards a permission and not only an approval, whose caller answers it authorization unavailable.
 
 **Agents asking first (CIBA).** An agent that knows it needs approval asks in advance and gets a token once the person approves:
 
