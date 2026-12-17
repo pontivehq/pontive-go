@@ -14,7 +14,8 @@
 // what they share and what an agent needs:
 //
 //   - [RequiredError], what an action check answers while approval is needed,
-//     and its [RequiredError.WriteResponse] for an HTTP API.
+//     and its [RequiredError.Response] for an HTTP API, as data or written
+//     by [RequiredError.WriteResponse].
 //   - [Context], what an action check sends: the summary the approver is
 //     shown and the details digest.
 //   - [Digest], [DigestJSON] and [Canonicalize]: SHA-256 over RFC 8785
@@ -24,12 +25,14 @@
 package approval
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
 	"time"
+
+	pontive "github.com/pontivehq/pontive-go"
+	"github.com/pontivehq/pontive-go/internal/respond"
 )
 
 // The reasons a check answers false for approval (pontive-spec 51 §7.1,
@@ -203,17 +206,20 @@ func (e *RequiredError) ResponseBody() map[string]any {
 	return map[string]any{"error": body}
 }
 
-// WriteResponse answers an HTTP request with the refusal: 403, a Retry-After
-// header when the request says when to retry, and ResponseBody.
-func (e *RequiredError) WriteResponse(w http.ResponseWriter) {
-	h := w.Header()
-	h.Set("Content-Type", "application/json")
-	h.Set("Cache-Control", "no-store")
+// Response is the answer an HTTP API sends its caller for the refusal
+// (pontive-spec 51 §7.2), as data: 403, a Retry-After header when the
+// request says when to retry, and ResponseBody as JSON.
+func (e *RequiredError) Response() *pontive.Response {
+	r := respond.JSON(http.StatusForbidden, e.ResponseBody())
 	if s := int(e.RetryAfter.Seconds()); s > 0 {
-		h.Set("Retry-After", strconv.Itoa(s))
+		r.Header.Set("Retry-After", strconv.Itoa(s))
 	}
-	w.WriteHeader(http.StatusForbidden)
-	_ = json.NewEncoder(w).Encode(e.ResponseBody())
+	return r
+}
+
+// WriteResponse answers an HTTP request with the refusal's Response.
+func (e *RequiredError) WriteResponse(w http.ResponseWriter) {
+	e.Response().Write(w)
 }
 
 // ToolResultText is the text of an MCP tool error result for the refusal

@@ -1,11 +1,13 @@
 package resourceserver
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 
+	pontive "github.com/pontivehq/pontive-go"
+	"github.com/pontivehq/pontive-go/approval"
 	"github.com/pontivehq/pontive-go/internal/jwtverify"
+	"github.com/pontivehq/pontive-go/internal/respond"
 )
 
 // The refusals a resource server answers with, for errors.Is. Every
@@ -55,7 +57,7 @@ const (
 
 // BearerError is why a request was refused: a 401 (no token, or one that
 // failed) or a 403 (a valid token without a scope, role or permission the
-// route needs). WriteResponse sends it.
+// route needs). Response is the answer, as data; WriteResponse sends it.
 type BearerError struct {
 	// Status is 401 or 403.
 	Status int
@@ -89,24 +91,67 @@ func (e *BearerError) Is(target error) bool {
 	return false
 }
 
-// WriteResponse answers the request with the refusal: the status, the
-// WWW-Authenticate challenge and a JSON body {"error", "error_description"}.
-func (e *BearerError) WriteResponse(w http.ResponseWriter) {
+// Response is the refusal's answer, as data: the status, the
+// WWW-Authenticate challenge and a JSON body {"error", "error_description"},
+// the error "unauthorized" when no token was sent.
+func (e *BearerError) Response() *pontive.Response {
 	code := e.Code
 	if code == "" {
 		code = "unauthorized"
 	}
-	h := w.Header()
+	r := respond.JSON(e.Status, map[string]string{"error": code, "error_description": e.Description})
 	if e.WWWAuthenticate != "" {
-		h.Set("WWW-Authenticate", e.WWWAuthenticate)
+		r.Header.Set("WWW-Authenticate", e.WWWAuthenticate)
 	}
-	writeJSON(w, e.Status, map[string]string{"error": code, "error_description": e.Description})
+	return r
 }
 
-func writeJSON(w http.ResponseWriter, status int, body any) {
-	h := w.Header()
-	h.Set("Content-Type", "application/json")
-	h.Set("Cache-Control", "no-store")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(body)
+// WriteResponse answers the request with the refusal's Response.
+func (e *BearerError) WriteResponse(w http.ResponseWriter) {
+	e.Response().Write(w)
+}
+
+// ErrorResponse is the answer RequireBearer, RequireTool and
+// RequireToolScopes write for an error Verify, VerifyToken,
+// VerifyAuthorization, AuthorizeTool or AuthorizeToolCalls returned, as
+// data, for a caller that has no http.ResponseWriter to write it to:
+//   - a *BearerError's own: 401 with the challenge, or 403
+//     insufficient_scope or insufficient_permission;
+//   - an *approval.RequiredError's 403, with the approval URL and
+//     Retry-After (pontive-spec 51 §7.2);
+//   - an *MCPHeaderMismatchError's 400, a JSON-RPC error -32020;
+//   - a body ReadMCPMessages refused, 400 with a JSON-RPC error: -32700 for
+//     ErrNotJSONRPC, -32600 for ErrAmbiguousJSONRPC;
+//   - anything else, such as ErrKeysUnavailable or a tool map out of reach,
+//     503 temporarily_unavailable.
+//
+// A call to one MCP tool refused by its approval is answered as a tool error
+// instead (ToolErrorResponse), as RequireToolScopes answers it.
+func ErrorResponse(err error) *pontive.Response {
+	var (
+		be       *BearerError
+		ae       *approval.RequiredError
+		mismatch *MCPHeaderMismatchError
+	)
+	switch {
+	case errors.As(err, &be):
+		return be.Response()
+	case errors.As(err, &ae):
+		return ae.Response()
+	case errors.As(err, &mismatch):
+		return mismatch.Response()
+	case errors.Is(err, ErrNotJSONRPC):
+		return jsonrpcError(http.StatusBadRequest, nil, codeParseError, "Parse error: the body is not a JSON-RPC message or batch")
+	case errors.Is(err, ErrAmbiguousJSONRPC):
+		return jsonrpcError(http.StatusBadRequest, nil, codeInvalidRequest, "Invalid Request: the body can be read more than one way")
+	}
+	return unavailableResponse()
+}
+
+// unavailableResponse is the 503 of a token that could not be checked.
+func unavailableResponse() *pontive.Response {
+	return respond.JSON(http.StatusServiceUnavailable, map[string]string{
+		"error":             "temporarily_unavailable",
+		"error_description": "the token could not be checked just now",
+	})
 }

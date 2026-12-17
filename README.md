@@ -119,6 +119,32 @@ http.ListenAndServe(":8080", rs.WellKnown(mux))
 
 `MetadataFetch` reads the metadata and the tool map from Pontive instead (`GET /v1/apis/{api_id}`), and `AuthorizationServerMetadataProxy` serves `/.well-known/oauth-authorization-server` for older MCP clients.
 
+`RequireToolScopes` refuses `400` a body JSON readers read differently, which no MCP client sends: a member such as `method` or `name` named twice or in another case, or data after the message. An MCP server that read such a body another way would otherwise run a call the middleware did not check.
+
+### Without net/http
+
+Every check the middleware makes takes plain values, and every answer it writes is a `pontive.Response`, its status, headers and body, for a service that holds a request's parts but no `http.Request`, such as an Envoy external authorization server:
+
+```go
+p, err := rs.VerifyAuthorization(ctx, authorizationHeader) // the *resourceserver.Principal
+if err != nil {
+	answer := resourceserver.ErrorResponse(err) // 401 with the challenge, 403, or 503
+	// send answer.Status, answer.Header and answer.Body
+}
+msgs, err := resourceserver.ReadMCPMessages(body) // a message or a batch; ErrAmbiguousJSONRPC is refused
+call := msgs.Messages[0] // here a tools/call: call.ToolCall is set
+err = resourceserver.CheckMCPHeaders(headers, call) // Mcp-Method and Mcp-Name against the body
+check, err := rs.CheckToolCall(ctx, p, call.ToolCall.Name, call.ToolCall.Arguments)
+switch {
+case check.Approval != nil: // a tool error naming the approval URL
+	answer = resourceserver.ToolErrorResponse(call.ID, check.Approval.ToolResultText())
+case check.Refusal != nil:
+	answer = check.Refusal.Response()
+}
+```
+
+`resourceserver.ArgumentsDigest` is the digest an approval binds a call's arguments to, `rs.ScopesByTool` the tool map, and `decisions.ErrorResponse(err)` a decision's answer as `decisions.WriteError` writes it.
+
 ## Sign users in to a web app
 
 For a confidential (`web`) app with a client secret. Everything but `BaseURL` comes from `PONTIVE_ISSUER`, `PONTIVE_CLIENT_ID`, `PONTIVE_CLIENT_SECRET` and `PONTIVE_SESSION_SECRET` (32+ random characters).
@@ -312,7 +338,7 @@ if err != nil {
 }
 ```
 
-- **The refusals.** `*decisions.AuthorizationRefusedError` (`not_permitted`, with the side of a delegation that refused, `delegation_inactive`, `outside_organization`); `*decisions.ApprovalRequiredError`, which embeds `*approval.RequiredError`, so `errors.Is` with `approval.ErrRequired`, `ErrDenied` and the rest; `*decisions.EntitlementRefusedError`, with the limit (`ActorLimitReached()`, `MeteredLimit()`); `decisions.ErrCustomerUnresolved`; `*decisions.UnavailableError` (`ErrAuthorizationUnavailable`, `ErrEntitlementUnavailable`); and `*decisions.InsufficientScopeError` and `decisions.ErrTransactionIDRequired`, with nothing asked. Each writes its own response, and `decisions.ToolResultText(tool, err)` is the text for an MCP tool error: `The tool "pay_invoice" was not run: the agent does not hold the permission.`
+- **The refusals.** `*decisions.AuthorizationRefusedError` (`not_permitted`, with the side of a delegation that refused, `delegation_inactive`, `outside_organization`); `*decisions.ApprovalRequiredError`, which embeds `*approval.RequiredError`, so `errors.Is` with `approval.ErrRequired`, `ErrDenied` and the rest; `*decisions.EntitlementRefusedError`, with the limit (`ActorLimitReached()`, `MeteredLimit()`); `decisions.ErrCustomerUnresolved`; `*decisions.UnavailableError` (`ErrAuthorizationUnavailable`, `ErrEntitlementUnavailable`); and `*decisions.InsufficientScopeError` and `decisions.ErrTransactionIDRequired`, with nothing asked. Each writes its own response, `decisions.ErrorResponse(err)` is that response as data, and `decisions.ToolResultText(tool, err)` is the text for an MCP tool error: `The tool "pay_invoice" was not run: the agent does not hold the permission.`
 - **Scopes first.** A request's `Scopes` are tested against the verified principal before anything is asked: a token without one is 403 `insufficient_scope`, and no approval is spent on a call its scopes refuse. The decision always asks Pontive, never the token's claims, so a revoked delegation stops paying at once.
 - **Retries.** The `TransactionID` is the call's; the SDK never makes one up. Authorization is decided again on each retry; the consume replays, so a retry never charges twice. A `429 consume_busy` is retried after its `Retry-After`, up to the context's deadline or `Config.BusyTimeout`.
 - **Holds.** A call priced after it runs holds its worst case first, then settles what it used or releases the hold when it did not run:

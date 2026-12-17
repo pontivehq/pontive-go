@@ -2,7 +2,6 @@ package mcpsdk
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -12,6 +11,7 @@ import (
 
 	"github.com/pontivehq/pontive-go/approval"
 	"github.com/pontivehq/pontive-go/decisions"
+	"github.com/pontivehq/pontive-go/resourceserver"
 )
 
 // The input request a 2026-07-28 client is asked to fulfill for a
@@ -260,12 +260,8 @@ func approvalOf(call *mcp.CallToolRequest, given *decisions.Approval) *decisions
 	if given != nil {
 		return given
 	}
-	args := call.Params.Arguments
-	if len(args) == 0 || string(args) == "null" {
-		args = json.RawMessage("{}")
-	}
 	a := &decisions.Approval{Summary: "Call " + call.Params.Name}
-	if digest, err := approval.DigestJSON(args); err == nil {
+	if digest, err := resourceserver.ArgumentsDigest(call.Params.Arguments); err == nil {
 		a.DetailsDigest = digest
 	}
 	return a

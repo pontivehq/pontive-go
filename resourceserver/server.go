@@ -271,17 +271,9 @@ func (rs *ResourceServer) insufficientPermission(description string) *BearerErro
 
 // --- verification ------------------------------------------------------------
 
-// bearerToken is the token from Authorization: Bearer …, the only bearer
-// method this server supports.
+// bearerPattern reads the token from Authorization: Bearer …, the only
+// bearer method this server supports.
 var bearerPattern = regexp.MustCompile(`(?i)^Bearer +([^ ]+) *$`)
-
-func bearerToken(r *http.Request) string {
-	m := bearerPattern.FindStringSubmatch(r.Header.Get("Authorization"))
-	if m == nil {
-		return ""
-	}
-	return m[1]
-}
 
 // Verify verifies the request's bearer token. It returns a *BearerError when
 // the token is missing, fails, or lacks something opts require, and
@@ -289,12 +281,22 @@ func bearerToken(r *http.Request) string {
 // required permission held only with a person's approval is checked with
 // Pontive: an *approval.RequiredError while the approval is needed.
 func (rs *ResourceServer) Verify(r *http.Request, opts ...BearerOptions) (*Principal, error) {
-	o := firstOptions(opts)
-	token := bearerToken(r)
-	if token == "" {
-		return nil, rs.unauthorized(o.Scopes, nil)
+	return rs.VerifyAuthorization(r.Context(), r.Header.Get("Authorization"), opts...)
+}
+
+// VerifyAuthorization verifies the bearer token of an Authorization header's
+// value, as Verify verifies a request's, for a caller that holds the header
+// but no http.Request, such as an Envoy external authorization server. A
+// value that is not "Bearer <token>", or none, is no token: a *BearerError
+// 401 with no error code, its challenge naming opts' scopes, which
+// ErrMissingToken matches. Its answers are Verify's; ErrorResponse turns
+// them into the middleware's.
+func (rs *ResourceServer) VerifyAuthorization(ctx context.Context, authorization string, opts ...BearerOptions) (*Principal, error) {
+	m := bearerPattern.FindStringSubmatch(authorization)
+	if m == nil {
+		return nil, rs.unauthorized(firstOptions(opts).Scopes, nil)
 	}
-	return rs.VerifyToken(r.Context(), token, opts...)
+	return rs.VerifyToken(ctx, m[1], opts...)
 }
 
 // VerifyToken verifies a raw access token, as Verify does.

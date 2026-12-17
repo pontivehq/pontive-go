@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	pontive "github.com/pontivehq/pontive-go"
+	"github.com/pontivehq/pontive-go/internal/respond"
 	"github.com/pontivehq/pontive-go/management"
 	"github.com/pontivehq/pontive-go/resourceserver"
 )
@@ -147,7 +148,7 @@ func apiError(status int, code, retryAfter string, details ...map[string]string)
 		if len(details) > 0 {
 			body["details"] = details
 		}
-		writeJSON(w, status, map[string]any{"error": body})
+		respond.JSON(status, map[string]any{"error": body}).Write(w)
 	}
 }
 
@@ -162,7 +163,7 @@ func decision(parts map[string]any) http.HandlerFunc {
 	for k, v := range parts {
 		d[k] = v
 	}
-	return func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusOK, d) }
+	return func(w http.ResponseWriter, r *http.Request) { respond.JSON(http.StatusOK, d).Write(w) }
 }
 
 // errorsSeen collects what OnError receives.

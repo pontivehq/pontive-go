@@ -3,7 +3,6 @@ package resourceserver
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -14,8 +13,8 @@ import (
 	"time"
 
 	pontive "github.com/pontivehq/pontive-go"
-	"github.com/pontivehq/pontive-go/approval"
 	"github.com/pontivehq/pontive-go/internal/flight"
+	"github.com/pontivehq/pontive-go/internal/respond"
 	"github.com/pontivehq/pontive-go/internal/urlx"
 )
 
@@ -210,7 +209,7 @@ func (rs *ResourceServer) MetadataHandler() http.Handler {
 		setCORS(w, r)
 		if err != nil {
 			rs.logger.Warn(warnPrefix+"resource metadata unavailable", "error", err)
-			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "temporarily_unavailable"})
+			respond.JSON(http.StatusServiceUnavailable, map[string]string{"error": "temporarily_unavailable"}).Write(w)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -228,7 +227,7 @@ func (rs *ResourceServer) AuthorizationServerMetadataHandler() http.Handler {
 		setCORS(w, r)
 		if err != nil {
 			rs.logger.Warn(warnPrefix+"authorization server metadata unavailable", "error", err)
-			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "temporarily_unavailable"})
+			respond.JSON(http.StatusBadGateway, map[string]string{"error": "temporarily_unavailable"}).Write(w)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -297,23 +296,11 @@ func (rs *ResourceServer) RequireBearer(opts ...BearerOptions) func(http.Handler
 	}
 }
 
-// writeError answers a refusal, or a failure that is not one.
+// writeError answers a refusal, or a failure that is not one, which it logs.
 func (rs *ResourceServer) writeError(w http.ResponseWriter, r *http.Request, err error) {
-	var be *BearerError
-	if errors.As(err, &be) {
-		be.WriteResponse(w)
-		return
-	}
-	var ae *approval.RequiredError
-	if errors.As(err, &ae) {
-		ae.WriteResponse(w)
-		return
-	}
-	if r.Context().Err() == nil {
+	answer := ErrorResponse(err)
+	if answer.Status >= http.StatusInternalServerError && r.Context().Err() == nil {
 		rs.logger.Warn(warnPrefix+"could not verify a bearer token", "error", err)
 	}
-	writeJSON(w, http.StatusServiceUnavailable, map[string]string{
-		"error":             "temporarily_unavailable",
-		"error_description": "the token could not be checked just now",
-	})
+	answer.Write(w)
 }

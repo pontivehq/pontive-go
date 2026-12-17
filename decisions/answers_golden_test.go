@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -86,4 +87,40 @@ func TestAnswersGolden(t *testing.T) {
 	g.AddRecorded("ConsumeMiddleware, the request cannot be built", rec)
 
 	g.Check(t, "answers.golden")
+}
+
+// ErrorResponse is WriteError's answer as data, and each refusal's Response
+// its own part of it.
+func TestErrorResponse(t *testing.T) {
+	for _, c := range answerCases() {
+		r := ErrorResponse(c.err)
+		rec := httptest.NewRecorder()
+		WriteError(rec, c.err)
+		if rec.Code != r.Status || rec.Body.String() != string(r.Body) || len(rec.Result().Header) != len(r.Header) {
+			t.Fatalf("%s: %d %v %s\nwritten: %d %v %s", c.name, r.Status, r.Header, r.Body, rec.Code, rec.Result().Header, rec.Body)
+		}
+		for name, values := range r.Header {
+			if got := rec.Result().Header.Values(name); len(got) != len(values) || got[0] != values[0] {
+				t.Fatalf("%s: %s is %v, written %v", c.name, name, values, got)
+			}
+		}
+	}
+
+	refused := &AuthorizationRefusedError{Reason: management.ReasonDelegationInactive}
+	if r := refused.Response(); r.Status != 403 || r.Header.Get("WWW-Authenticate") != `Bearer error="insufficient_permission"` ||
+		string(r.Body) != `{"error":"insufficient_permission","error_description":"the user's delegation to the agent is no longer active"}`+"\n" {
+		t.Fatalf("%d %v %s", r.Status, r.Header, r.Body)
+	}
+	limit := &EntitlementRefusedError{Reason: management.ReasonNotEntitled, Feature: "ai_credits"}
+	if r := limit.Response(); r.Status != 402 || string(r.Body) != `{"error":{"code":"not_entitled","limit":null,"message":"the plan does not include ai_credits"}}`+"\n" {
+		t.Fatalf("%d %s", r.Status, r.Body)
+	}
+	down := &UnavailableError{Half: HalfEntitlement}
+	if r := down.Response(); r.Status != 503 || !strings.Contains(string(r.Body), `"entitlement_unavailable"`) {
+		t.Fatalf("%d %s", r.Status, r.Body)
+	}
+	busy := ErrorResponse(&management.APIError{StatusCode: 429, Code: codeConsumeBusy, Header: http.Header{"Retry-After": {"2.5"}}})
+	if busy.Status != 429 || busy.Header.Get("Retry-After") != "3" {
+		t.Fatalf("%d %v", busy.Status, busy.Header)
+	}
 }

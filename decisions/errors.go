@@ -9,7 +9,9 @@ import (
 	"strings"
 	"time"
 
+	pontive "github.com/pontivehq/pontive-go"
 	"github.com/pontivehq/pontive-go/approval"
+	"github.com/pontivehq/pontive-go/internal/respond"
 	"github.com/pontivehq/pontive-go/management"
 	"github.com/pontivehq/pontive-go/resourceserver"
 )
@@ -57,16 +59,21 @@ func (e *AuthorizationRefusedError) Error() string {
 	return msg
 }
 
-// WriteResponse answers an HTTP request with the refusal, as the resource
-// server's middleware answers a permission the token lacks: 403
+// Response is the refusal's answer, as data, as the resource server's
+// middleware answers a permission the token lacks: 403
 // insufficient_permission, naming the reason.
-func (e *AuthorizationRefusedError) WriteResponse(w http.ResponseWriter) {
-	(&resourceserver.BearerError{
+func (e *AuthorizationRefusedError) Response() *pontive.Response {
+	return (&resourceserver.BearerError{
 		Status:          http.StatusForbidden,
 		Code:            resourceserver.CodeInsufficientPermission,
 		WWWAuthenticate: `Bearer error="insufficient_permission"`,
 		Description:     e.why(),
-	}).WriteResponse(w)
+	}).Response()
+}
+
+// WriteResponse answers an HTTP request with the refusal's Response.
+func (e *AuthorizationRefusedError) WriteResponse(w http.ResponseWriter) {
+	e.Response().Write(w)
 }
 
 // ToolResultText is the text of an MCP tool error result for the refusal
@@ -151,15 +158,20 @@ func (e *EntitlementRefusedError) MeteredLimit() *management.MeteredEntitlement 
 	return r.MeteredLimit()
 }
 
-// WriteResponse answers an HTTP request with the refusal: 402, {"error":
-// {"code": the reason, "message", "limit"}}, the limit null when the answer
-// named none (pontive-spec 56 §6.1).
-func (e *EntitlementRefusedError) WriteResponse(w http.ResponseWriter) {
+// Response is the refusal's answer, as data: 402, {"error": {"code": the
+// reason, "message", "limit"}}, the limit null when the answer named none
+// (pontive-spec 56 §6.1).
+func (e *EntitlementRefusedError) Response() *pontive.Response {
 	limit := e.Limit
 	if isNull(limit) {
 		limit = json.RawMessage("null")
 	}
-	writeJSON(w, http.StatusPaymentRequired, map[string]any{"error": map[string]any{"code": e.Reason, "message": e.why(), "limit": limit}})
+	return respond.JSON(http.StatusPaymentRequired, map[string]any{"error": map[string]any{"code": e.Reason, "message": e.why(), "limit": limit}})
+}
+
+// WriteResponse answers an HTTP request with the refusal's Response.
+func (e *EntitlementRefusedError) WriteResponse(w http.ResponseWriter) {
+	e.Response().Write(w)
 }
 
 // ToolResultText is the text of an MCP tool error result for the refusal
@@ -260,9 +272,14 @@ func (e *UnavailableError) Is(target error) bool {
 		(target == ErrEntitlementUnavailable && e.Half == HalfEntitlement)
 }
 
-// WriteResponse answers 503, with the half's code.
+// Response is the answer, as data: 503, with the half's code.
+func (e *UnavailableError) Response() *pontive.Response {
+	return respond.JSON(http.StatusServiceUnavailable, map[string]any{"error": map[string]any{"code": e.code(), "message": e.why()}})
+}
+
+// WriteResponse answers an HTTP request with the Response.
 func (e *UnavailableError) WriteResponse(w http.ResponseWriter) {
-	writeJSON(w, http.StatusServiceUnavailable, map[string]any{"error": map[string]any{"code": e.code(), "message": e.why()}})
+	e.Response().Write(w)
 }
 
 // ToolResultText is the text of an MCP tool error result for a call to
@@ -308,14 +325,22 @@ func (e *InsufficientScopeError) why() string {
 	return "the token was not granted " + strings.Join(e.Missing, ", ")
 }
 
-// WriteError answers an HTTP request with a decision's error: each refusal
-// as its WriteResponse does, a token without a scope 403
-// insufficient_scope, no transaction id 400 transaction_id_required,
-// consume_busy still busy after the retries 429 with Retry-After, a token
-// Pontive did not accept 401 invalid_token, no Customer 422
-// customer_unresolved as the API answers it, and anything else 500, for
-// your logs. It never writes the explanation.
+// WriteError answers an HTTP request with a decision's error: ErrorResponse,
+// written.
 func WriteError(w http.ResponseWriter, err error) {
+	ErrorResponse(err).Write(w)
+}
+
+// ErrorResponse is the answer to an HTTP request for a decision's error, as
+// data, for a caller that has no http.ResponseWriter to write it to: each
+// refusal as its Response, a token without a scope 403 insufficient_scope,
+// no transaction id 400 transaction_id_required, consume_busy still busy
+// after the retries 429 with Retry-After, a token Pontive did not accept 401
+// invalid_token, no Customer 422 customer_unresolved as the API answers it,
+// and anything else 500, for your logs. It never carries the explanation.
+// An MCP tool call is answered with ToolResultText's words instead
+// (resourceserver.ToolErrorResponse).
+func ErrorResponse(err error) *pontive.Response {
 	var (
 		bearer  *resourceserver.BearerError
 		appr    *approval.RequiredError
@@ -326,38 +351,38 @@ func WriteError(w http.ResponseWriter, err error) {
 	)
 	switch {
 	case errors.As(err, &bearer):
-		bearer.WriteResponse(w)
+		return bearer.Response()
 	case errors.Is(err, ErrTransactionIDRequired):
-		writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{
+		return respond.JSON(http.StatusBadRequest, map[string]any{"error": map[string]any{
 			"code": codeTransactionIDRequired, "message": "The call needs a transaction id, the same on every retry of it.",
 		}})
 	case errors.As(err, &appr):
-		appr.WriteResponse(w)
+		return appr.Response()
 	case errors.As(err, &authz):
-		authz.WriteResponse(w)
+		return authz.Response()
 	case errors.As(err, &ent):
-		ent.WriteResponse(w)
+		return ent.Response()
 	case errors.As(err, &unavail):
-		unavail.WriteResponse(w)
+		return unavail.Response()
 	case errors.Is(err, ErrCustomerUnresolved):
-		writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": map[string]any{
+		return respond.JSON(http.StatusUnprocessableEntity, map[string]any{"error": map[string]any{
 			"code": codeCustomerUnresolved, "message": "No billing account pays for this caller.",
 		}})
 	case errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusTooManyRequests:
+		r := respond.JSON(http.StatusTooManyRequests, map[string]any{"error": map[string]any{"code": apiErr.Code, "message": "Busy, try again with the same request."}})
 		if d, ok := apiErr.RetryAfter(); ok {
-			w.Header().Set("Retry-After", strconv.Itoa(int((d+time.Second-1)/time.Second)))
+			r.Header.Set("Retry-After", strconv.Itoa(int((d+time.Second-1)/time.Second)))
 		}
-		writeJSON(w, http.StatusTooManyRequests, map[string]any{"error": map[string]any{"code": apiErr.Code, "message": "Busy, try again with the same request."}})
+		return r
 	case errors.As(err, &apiErr) && apiErr.Code == codeInvalidToken:
-		(&resourceserver.BearerError{
+		return (&resourceserver.BearerError{
 			Status:          http.StatusUnauthorized,
 			Code:            resourceserver.CodeInvalidToken,
 			WWWAuthenticate: `Bearer error="invalid_token"`,
 			Description:     "Pontive did not accept the token",
-		}).WriteResponse(w)
-	default:
-		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": map[string]any{"code": "internal_error", "message": "The call could not be decided."}})
+		}).Response()
 	}
+	return respond.JSON(http.StatusInternalServerError, map[string]any{"error": map[string]any{"code": "internal_error", "message": "The call could not be decided."}})
 }
 
 // ToolResultText is the text of an MCP tool error result for a decision's
@@ -459,14 +484,6 @@ func approvalError(d *management.Decision, reason, permission string, resource R
 		e.RetryAfter = time.Duration(*a.RetryAfter) * time.Second
 	}
 	return e
-}
-
-func writeJSON(w http.ResponseWriter, status int, body any) {
-	h := w.Header()
-	h.Set("Content-Type", "application/json")
-	h.Set("Cache-Control", "no-store")
-	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(body)
 }
 
 func isNull(raw json.RawMessage) bool {

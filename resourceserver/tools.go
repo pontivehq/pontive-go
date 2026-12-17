@@ -67,6 +67,24 @@ func (rs *ResourceServer) ScopesForTool(ctx context.Context, name string) ([]str
 	return slices.Clone(m.scopes[name]), nil
 }
 
+// ScopesByTool is the tool map ScopesForTool reads: every MCP tool the API's
+// scopes list, each with the scopes that list it, in the order the API lists
+// them. It is read as ScopesForTool reads it, from the configured scopes,
+// else from the API in Pontive when MetadataFetch is set, fetched on first
+// use and cached for five minutes; call it at start to have it read before
+// the first request.
+func (rs *ResourceServer) ScopesByTool(ctx context.Context) (map[string][]string, error) {
+	m, err := rs.toolMap(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string][]string, len(m.scopes))
+	for tool, scopes := range m.scopes {
+		out[tool] = slices.Clone(scopes)
+	}
+	return out, nil
+}
+
 func (rs *ResourceServer) toolMap(ctx context.Context) (toolMap, error) {
 	if rs.fetchedTools != nil {
 		return rs.fetchedTools.Get(ctx)
@@ -139,17 +157,96 @@ type ToolScopesOptions struct {
 // approval request a retry is for, name the call's JSON-RPC id, and carry the
 // requestState a later round of an MCP 2026-07-28 call echoes, whose
 // continuation lets it through the gate once (ContinueToolCall).
+//
+// CheckToolCall is the same check, its answer as data.
 func (rs *ResourceServer) AuthorizeTool(ctx context.Context, p *Principal, name string, arguments json.RawMessage, opts ...ToolCallOptions) error {
+	_, err := rs.authorizeTool(ctx, p, name, arguments, opts)
+	return err
+}
+
+// authorizeTool is AuthorizeTool, also returning the token's scopes that
+// list the tool.
+func (rs *ResourceServer) authorizeTool(ctx context.Context, p *Principal, name string, arguments json.RawMessage, opts []ToolCallOptions) ([]string, error) {
 	held, err := rs.toolScopes(ctx, p, name)
 	if err != nil || len(held) == 0 {
-		return err
+		return nil, err
 	}
 	var o ToolCallOptions
 	if len(opts) > 0 {
 		o = opts[0]
 	}
 	_, err = rs.gateTool(ctx, p, name, held, arguments, o)
-	return err
+	return held, err
+}
+
+// ToolCheck is the tool gate's answer for one call, as data (CheckToolCall).
+// Exactly one of Allowed, Approval and Refusal is set.
+type ToolCheck struct {
+	// Allowed is true when the call may run.
+	Allowed bool
+	// Scopes are the token's scopes that list the tool, any one of which
+	// lets it call it; empty for a tool no scope lists that UnlistedTools
+	// allows, and when Refusal is set.
+	Scopes []string
+	// ApprovalScope is the scope the call reaches the tool through that is
+	// in the token's approval_scopes (pontive-spec 51 §10.2): the action
+	// check was made for it. "" when the call needs no approval, and when
+	// Refusal is set.
+	ApprovalScope string
+	// Approval is set when a person's approval stopped the call: it needs
+	// one (approval.ReasonRequired, with the request and its URL while it
+	// is pending), its approval was denied or expired, too many are pending
+	// or asked for, or it cannot be asked for (approval.ReasonUnavailable:
+	// no credential, no API id, or the authz host failing; never let
+	// through). ToolResultText is its tool error's words, Response its HTTP
+	// answer.
+	Approval *approval.RequiredError
+	// Refusal is set when the call is refused otherwise: 403
+	// insufficient_scope for a token that holds none of the scopes listing
+	// the tool, naming them, or for a tool no scope lists, naming none; 403
+	// insufficient_permission when Pontive refused the call or its arguments
+	// cannot be digested; 401 invalid_token when Pontive refused the token.
+	Refusal *BearerError
+}
+
+// Err is the check as AuthorizeTool returns it: nil when the call is
+// allowed, else Approval or Refusal.
+func (c *ToolCheck) Err() error {
+	switch {
+	case c.Approval != nil:
+		return c.Approval
+	case c.Refusal != nil:
+		return c.Refusal
+	}
+	return nil
+}
+
+// CheckToolCall is AuthorizeTool's check of one MCP tool call, its answer as
+// data, for a caller with no HTTP request to answer, such as an Envoy
+// external authorization server: the token's scopes listing the tool are
+// tested, and when the call reaches the tool through a scope in the token's
+// approval_scopes, one action check by token is made with Pontive, with
+// ArgumentsDigest of arguments and the tool's summary, which spends a ready
+// approval. arguments are the call's arguments as sent ({} for none); nil
+// sends no digest. opts are AuthorizeTool's.
+//
+// Its error is only a failure that is no answer: ctx ended, the tool map
+// could not be read, or Approvals.ToolDetails failed.
+func (rs *ResourceServer) CheckToolCall(ctx context.Context, p *Principal, name string, arguments json.RawMessage, opts ...ToolCallOptions) (*ToolCheck, error) {
+	held, err := rs.authorizeTool(ctx, p, name, arguments, opts)
+	var (
+		ae *approval.RequiredError
+		be *BearerError
+	)
+	switch {
+	case err == nil:
+		return &ToolCheck{Allowed: true, Scopes: held, ApprovalScope: gatedScope(p, held)}, nil
+	case errors.As(err, &ae):
+		return &ToolCheck{Approval: ae, Scopes: held, ApprovalScope: gatedScope(p, held)}, nil
+	case errors.As(err, &be):
+		return &ToolCheck{Refusal: be}, nil
+	}
+	return nil, err
 }
 
 // toolScopes are the token's scopes that list the tool, or the refusal of a
@@ -196,11 +293,13 @@ func (rs *ResourceServer) toolScopes(ctx context.Context, p *Principal, name str
 }
 
 // AuthorizeToolCalls runs AuthorizeTool for every tools/call in a JSON-RPC
-// message or batch, as an MCP client posts it; any other message passes, and
-// so does a body that is not JSON (the MCP server refuses it itself). It
-// returns the first refusal. Run it on the body before the MCP transport sees
-// it, so a scope refusal is an HTTP 403 the client can step up from. With
-// ToolApprovalsHandler it tests scopes only.
+// message or batch, as an MCP client posts it and ReadMCPMessages reads it;
+// any other message passes, and so does a body that is no JSON-RPC message
+// (ErrNotJSONRPC: the MCP server refuses it itself). A body JSON readers read
+// differently is refused, ErrAmbiguousJSONRPC. It returns the first refusal.
+// Run it on the body before the MCP transport sees it, so a scope refusal is
+// an HTTP 403 the client can step up from. With ToolApprovalsHandler it
+// tests scopes only.
 func (rs *ResourceServer) AuthorizeToolCalls(ctx context.Context, p *Principal, body []byte, opts ...ToolScopesOptions) error {
 	_, _, err := rs.authorizeToolCalls(ctx, p, body, opts)
 	return err
@@ -209,67 +308,44 @@ func (rs *ResourceServer) AuthorizeToolCalls(ctx context.Context, p *Principal, 
 // authorizeToolCalls is AuthorizeToolCalls, also returning the refused
 // message's id and whether the body was a batch.
 func (rs *ResourceServer) authorizeToolCalls(ctx context.Context, p *Principal, body []byte, opts []ToolScopesOptions) (json.RawMessage, bool, error) {
-	type message struct {
-		ID     json.RawMessage `json:"id"`
-		Method string          `json:"method"`
-		Params struct {
-			Name         any             `json:"name"`
-			Arguments    json.RawMessage `json:"arguments"`
-			RequestState json.RawMessage `json:"requestState"`
-		} `json:"params"`
-	}
 	layer := ToolApprovalsHTTP
 	if len(opts) > 0 && opts[0].Approvals != "" {
 		layer = opts[0].Approvals
 	}
-	var batch []json.RawMessage
-	trimmed := bytes.TrimSpace(body)
-	isBatch := len(trimmed) > 0 && trimmed[0] == '['
-	if isBatch {
-		// Not a batch the MCP server could read either: it refuses it itself.
-		_ = json.Unmarshal(trimmed, &batch)
-	} else {
-		batch = []json.RawMessage{trimmed}
+	msgs, err := ReadMCPMessages(body)
+	if errors.Is(err, ErrNotJSONRPC) {
+		return nil, false, nil
 	}
-	for _, raw := range batch {
-		var m message
-		if json.Unmarshal(raw, &m) != nil {
-			continue
-		}
-		// A call without a name is the MCP server's to refuse, as invalid params.
-		name, ok := m.Params.Name.(string)
-		if m.Method != "tools/call" || !ok {
-			continue
-		}
-		held, err := rs.toolScopes(ctx, p, name)
+	if err != nil {
+		return nil, false, err
+	}
+	for _, m := range msgs.ToolCalls() {
+		call := m.ToolCall
+		held, err := rs.toolScopes(ctx, p, call.Name)
 		if err != nil {
-			return m.ID, isBatch, err
+			return m.ID, msgs.Batch, err
 		}
 		if len(held) == 0 || layer == ToolApprovalsHandler {
 			continue
 		}
-		args := m.Params.Arguments
-		if len(args) == 0 || string(args) == "null" {
-			args = json.RawMessage("{}")
-		}
-		// A requestState that is not a string is no continuation.
-		var state string
-		_ = json.Unmarshal(m.Params.RequestState, &state)
-		passed, err := rs.gateTool(ctx, p, name, held, args, ToolCallOptions{RequestState: state})
+		passed, err := rs.gateTool(ctx, p, call.Name, held, call.Arguments, ToolCallOptions{RequestState: call.RequestState})
 		if err != nil {
-			return m.ID, isBatch, err
+			return m.ID, msgs.Batch, err
 		}
 		if passed {
-			p.markPassed(m.ID, name)
+			p.markPassed(m.ID, call.Name)
 		}
 	}
-	return nil, isBatch, nil
+	return nil, msgs.Batch, nil
 }
 
 // RequireToolScopes is middleware that holds every tools/call in the request
 // body to the scopes listing the tool (AuthorizeToolCalls). It reads the body
 // (up to ToolCallBodyLimit) and hands next an identical one. Mount it after
-// RequireBearer, whose principal it reads.
+// RequireBearer, whose principal it reads. A body JSON readers read
+// differently, which no MCP client sends, is refused 400
+// (ErrAmbiguousJSONRPC), so the MCP server never runs a call it did not
+// check.
 //
 // A call to a tool that needs a person's approval (approval_scopes) is
 // answered here, without reaching next, with an MCP tool error result whose
@@ -313,7 +389,7 @@ func (rs *ResourceServer) RequireToolScopes(opts ...ToolScopesOptions) func(http
 			if id, batch, err := rs.authorizeToolCalls(r.Context(), p, body, opts); err != nil {
 				var ae *approval.RequiredError
 				if errors.As(err, &ae) && !batch && len(id) > 0 && string(id) != "null" {
-					writeToolError(w, id, ae)
+					ToolErrorResponse(id, ae.ToolResultText()).Write(w)
 					return
 				}
 				rs.writeError(w, r, err)

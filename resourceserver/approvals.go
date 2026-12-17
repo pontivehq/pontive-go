@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"os"
 	"slices"
 	"strings"
@@ -223,14 +222,16 @@ func (rs *ResourceServer) gateTool(ctx context.Context, p *Principal, name strin
 	call := ToolCall{Name: name, Title: rs.toolTitle(ctx, name), Arguments: arguments}
 	details := approval.Context{RequestID: o.RequestID}
 	if arguments != nil {
-		digested := arguments
-		if rs.approvals.details != nil {
-			var err error
-			if digested, err = rs.approvals.details(ctx, call); err != nil {
-				return false, fmt.Errorf("the details of a call to %s: %w", name, err)
+		var digest string
+		if rs.approvals.details == nil {
+			digest, err = ArgumentsDigest(arguments)
+		} else {
+			digested, detailsErr := rs.approvals.details(ctx, call)
+			if detailsErr != nil {
+				return false, fmt.Errorf("the details of a call to %s: %w", name, detailsErr)
 			}
+			digest, err = approval.DigestJSON(digested)
 		}
-		digest, err := approval.DigestJSON(digested)
 		if err != nil {
 			// Duplicate member names, say: details read two ways must not
 			// bind one approval.
@@ -259,20 +260,4 @@ func (rs *ResourceServer) warnOnce(key, msg string) {
 	if _, seen := rs.warnedApprovals.LoadOrStore(key, true); !seen {
 		rs.logger.Warn(warnPrefix+msg, "resource", rs.resource)
 	}
-}
-
-// writeToolError answers one tools/call with an MCP tool error result
-// (pontive-spec 51 §7.2): HTTP 200 and a JSON-RPC result whose text names the
-// approval URL, which an agent can show its user, rather than an HTTP refusal
-// an MCP client would take for an authorization failure.
-func writeToolError(w http.ResponseWriter, id json.RawMessage, e *approval.RequiredError) {
-	result := map[string]any{
-		"content": []map[string]string{{"type": "text", "text": e.ToolResultText()}},
-		"isError": true,
-	}
-	h := w.Header()
-	h.Set("Content-Type", "application/json")
-	h.Set("Cache-Control", "no-store")
-	w.WriteHeader(http.StatusOK)
-	_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": id, "result": result})
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 
+	"github.com/pontivehq/pontive-go/internal/respond"
 	"github.com/pontivehq/pontive-go/resourceserver"
 )
 
@@ -154,16 +155,16 @@ func (c *Client) writeError(w http.ResponseWriter, r *http.Request, err error) {
 func principal(w http.ResponseWriter, r *http.Request) (*resourceserver.Principal, bool) {
 	p := resourceserver.PrincipalFrom(r.Context())
 	if p == nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": map[string]any{
+		respond.JSON(http.StatusInternalServerError, map[string]any{"error": map[string]any{
 			"code": "internal_error", "message": "The route is not behind RequireBearer, so its caller is not verified.",
-		}})
+		}}).Write(w)
 		return nil, false
 	}
 	return p, true
 }
 
 func badRequest(w http.ResponseWriter, err error) {
-	writeJSON(w, http.StatusBadRequest, map[string]any{"error": map[string]any{"code": "invalid_request", "message": err.Error()}})
+	respond.JSON(http.StatusBadRequest, map[string]any{"error": map[string]any{"code": "invalid_request", "message": err.Error()}}).Write(w)
 }
 
 // statusRecorder notes the status a handler answers with.

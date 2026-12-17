@@ -28,6 +28,11 @@
 //     client: users, organizations, apps, roles, billing and the rest, one
 //     method per operation, generated from the API's OpenAPI documents.
 //
+// [Response] is an answer as data, its status, headers and body: every
+// refusal the middleware writes is one, for a service that has no
+// http.ResponseWriter to write it to, such as an Envoy external
+// authorization server.
+//
 // It is the Go counterpart of the @pontive/server package: the same
 // options, the same PONTIVE_* environment variables, the same error codes and
 // the same session cookie format, so a Go app and a Node app sharing a domain

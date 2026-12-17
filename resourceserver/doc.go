@@ -89,5 +89,25 @@
 // fetch the issuer's keys is [ErrKeysUnavailable], which is not a refusal. A
 // call that needs approval is an [*approval.RequiredError].
 //
+// # Without net/http
+//
+// Every check the middleware makes is a function of plain values, and every
+// answer it writes is data, a pontive.Response with its status, headers and
+// body, for a service that holds a request's parts but no http.Request or
+// http.ResponseWriter, such as an Envoy external authorization server:
+//
+//   - [ResourceServer.VerifyAuthorization] verifies an Authorization
+//     header's value into the [Principal];
+//   - [ReadMCPMessages] reads an MCP request body from bytes, a message or a
+//     batch, each tools/call's name and arguments; [CheckMCPHeaders] holds
+//     the Mcp-Method and Mcp-Name headers to it; [ArgumentsDigest] is the
+//     arguments' digest an approval binds to;
+//   - [ResourceServer.CheckToolCall] is the tool gate, its scopes and its
+//     approval action check, answering allowed, an approval with its URL,
+//     or refused; [ResourceServer.ScopesByTool] is the tool map it reads;
+//   - [ErrorResponse] is the middleware's answer for any error, and
+//     [ToolErrorResponse] an MCP tool error for one call, by its JSON-RPC
+//     id.
+//
 // [*approval.RequiredError]: https://pkg.go.dev/github.com/pontivehq/pontive-go/approval#RequiredError
 package resourceserver

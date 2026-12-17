@@ -45,7 +45,10 @@
 // [WriteError] answers each as an HTTP response, never with the
 // explanation, and [ToolResultText] is its MCP tool error's text, the same
 // words in every Pontive server SDK: `The tool "pay_invoice" was not run:
-// the agent does not hold the permission.`
+// the agent does not hold the permission.` [ErrorResponse] is WriteError's
+// answer as data, its status, headers and body, for a caller with no
+// http.ResponseWriter, such as an Envoy external authorization server;
+// resourceserver.ToolErrorResponse makes the tool error's answer.
 //
 // The decision always asks Pontive, never the token's claims, so a revoked
 // delegation stops paying at once (56 D8). The Scopes of a request are
