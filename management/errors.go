@@ -121,6 +121,19 @@ var (
 	// with the same transaction id, which never consumes twice;
 	// [APIError.RetryAfter] says when.
 	ErrConsumeBusy = errors.New("pontive: consume_busy")
+	// ErrIdempotencyKeyReused, a 422: a consume, a hold or a decision
+	// repeated a transaction id recorded for another call, by its
+	// call_digest, or for another Customer, event type or attribution
+	// (pontive-spec 39, Replay bounds; 56 §5.5). Nothing was consumed or
+	// held, and the call must not run: make it again with a new transaction
+	// id.
+	ErrIdempotencyKeyReused = errors.New("pontive: idempotency_key_reused")
+	// ErrIdempotencyKeyExhausted, a 422: a replay of a recorded transaction
+	// id more than 24 hours after its first decision, or past its third
+	// replay (pontive-spec 39, Replay bounds; 56 §5.5). Nothing was consumed
+	// or held, and the call must not run: make it again with a new
+	// transaction id.
+	ErrIdempotencyKeyExhausted = errors.New("pontive: idempotency_key_exhausted")
 )
 
 // The installed-agent limit's refusal, the catalog templates' and the catalog
@@ -161,6 +174,8 @@ const (
 	CodeActorLimitTargetInvalid      = "actor_limit_target_invalid"
 	CodeActorLimitMeasureUnsupported = "actor_limit_measure_unsupported"
 	CodeConsumeBusy                  = "consume_busy"
+	CodeIdempotencyKeyReused         = "idempotency_key_reused"
+	CodeIdempotencyKeyExhausted      = "idempotency_key_exhausted"
 	CodeInstalledAgentLimitReached   = "installed_agent_limit_reached"
 	CodeTemplateNotFound             = "template_not_found"
 	CodeTemplateParametersInvalid    = "template_parameters_invalid"
@@ -181,6 +196,8 @@ var coded = map[error]struct {
 	ErrActorLimitTargetInvalid:      {http.StatusUnprocessableEntity, CodeActorLimitTargetInvalid},
 	ErrActorLimitMeasureUnsupported: {http.StatusUnprocessableEntity, CodeActorLimitMeasureUnsupported},
 	ErrConsumeBusy:                  {http.StatusTooManyRequests, CodeConsumeBusy},
+	ErrIdempotencyKeyReused:         {http.StatusUnprocessableEntity, CodeIdempotencyKeyReused},
+	ErrIdempotencyKeyExhausted:      {http.StatusUnprocessableEntity, CodeIdempotencyKeyExhausted},
 	ErrInstalledAgentLimitReached:   {http.StatusConflict, CodeInstalledAgentLimitReached},
 	ErrTemplateNotFound:             {http.StatusNotFound, CodeTemplateNotFound},
 	ErrTemplateParametersInvalid:    {http.StatusUnprocessableEntity, CodeTemplateParametersInvalid},

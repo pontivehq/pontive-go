@@ -284,8 +284,9 @@ func TestErrorsCarryTheEnvelope(t *testing.T) {
 	}
 }
 
-// pontive-spec 39, Error Handling: each actor-limit refusal and consume_busy
-// matches its own sentinel beside its status's.
+// pontive-spec 39, Error Handling: each actor-limit refusal, consume_busy
+// and the two replay refusals match their own sentinel beside their
+// status's.
 func TestActorLimitRefusalsMatchTheirSentinels(t *testing.T) {
 	for _, tc := range []struct {
 		code      string
@@ -301,6 +302,8 @@ func TestActorLimitRefusalsMatchTheirSentinels(t *testing.T) {
 		{CodeActorLimitTargetInvalid, 422, ErrActorLimitTargetInvalid, ErrUnprocessable},
 		{CodeActorLimitMeasureUnsupported, 422, ErrActorLimitMeasureUnsupported, ErrUnprocessable},
 		{CodeConsumeBusy, 429, ErrConsumeBusy, ErrRateLimited},
+		{CodeIdempotencyKeyReused, 422, ErrIdempotencyKeyReused, ErrUnprocessable},
+		{CodeIdempotencyKeyExhausted, 422, ErrIdempotencyKeyExhausted, ErrUnprocessable},
 	} {
 		t.Run(tc.code, func(t *testing.T) {
 			f := newFakeAPI(t, func(w http.ResponseWriter, r *http.Request, _ int) {
@@ -317,6 +320,7 @@ func TestActorLimitRefusalsMatchTheirSentinels(t *testing.T) {
 			for _, sentinel := range []error{
 				ErrActorLimitConflict, ErrActorLimitQuotaReached, ErrActorLimitFromPlan, ErrActorLimitNotAllowed,
 				ErrActorLimitNotEditable, ErrActorLimitTargetInvalid, ErrActorLimitMeasureUnsupported, ErrConsumeBusy,
+				ErrIdempotencyKeyReused, ErrIdempotencyKeyExhausted,
 			} {
 				if errors.Is(err, sentinel) {
 					matched++
