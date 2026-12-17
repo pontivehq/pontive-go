@@ -254,7 +254,8 @@ type MCPHeaderMismatchError struct {
 	// Header is Mcp-Method or Mcp-Name.
 	Header string
 	// HeaderValue is the header's value, its =?base64?…?= wrapping
-	// undone; BodyValue is the body's method or tool name.
+	// undone; BodyValue is the body's method or tool name, "" for a body
+	// that names no tool.
 	HeaderValue, BodyValue string
 	// Repeated is true when the header was sent more than once.
 	Repeated bool
@@ -276,26 +277,42 @@ func (e *MCPHeaderMismatchError) Response() *pontive.Response {
 }
 
 // CheckMCPHeaders compares the Mcp-Method and Mcp-Name headers of a request
-// with its JSON-RPC message, when the client sent them: Mcp-Method with the
-// method, and for a tools/call Mcp-Name with the tool's name, decoded from
-// its =?base64?…?= wrapping for a name that is not header-safe. A header
-// that disagrees, is sent twice or does not decode is an
-// *MCPHeaderMismatchError. Clients before MCP 2026-07-28 send neither, which
-// passes. A batch's messages carry no headers of their own.
+// with its JSON-RPC message, each whenever the client sent it, whether or
+// not it sent the other: Mcp-Method with the method, and Mcp-Name with a
+// tools/call's tool name, decoded from its =?base64?…?= wrapping for a name
+// that is not header-safe. A header that disagrees, is sent twice or does
+// not decode is an *MCPHeaderMismatchError.
+//
+// Mcp-Name on a message that is not a tools/call disagrees with it too, as
+// a wrong Mcp-Method does, its body value "": the header names something
+// the body has no name for. The two other methods MCP 2026-07-28 gives the
+// header to (SEP-2243), prompts/get with the prompt's name and
+// resources/read with the resource's URI, are the exception: their Mcp-Name
+// is theirs, and is not compared here, since a gate reads no params but a
+// tools/call's; the MCP server compares it. Clients before MCP 2026-07-28
+// send neither header, which passes. A batch's messages carry no headers of
+// their own.
 func CheckMCPHeaders(h http.Header, m MCPMessage) error {
 	method, err := mcpHeader(h, headerMCPMethod, m.ID)
-	if err != nil || method == nil {
+	if err != nil {
 		return err
 	}
-	if *method != m.Method {
+	if method != nil && *method != m.Method {
 		return &MCPHeaderMismatchError{Header: headerMCPMethod, HeaderValue: *method, BodyValue: m.Method, ID: m.ID}
-	}
-	if m.Method != "tools/call" {
-		return nil
 	}
 	name, err := mcpHeader(h, headerMCPName, m.ID)
 	if err != nil || name == nil {
 		return err
+	}
+	switch m.Method {
+	case "tools/call":
+	case "prompts/get", "resources/read":
+		return nil
+	default:
+		if decoded, ok := decodeHeaderValue(*name); ok {
+			*name = decoded
+		}
+		return &MCPHeaderMismatchError{Header: headerMCPName, HeaderValue: *name, ID: m.ID}
 	}
 	var body string
 	if m.ToolCall != nil {

@@ -135,14 +135,28 @@ func TestCheckMCPHeaders(t *testing.T) {
 		header("Mcp-Method", "tools/call"),
 		header("Mcp-Method", "tools/call", "Mcp-Name", "pay_invoice"),
 		header("mcp-method", "tools/call", "mcp-name", "=?base64?cGF5X2ludm9pY2U=?="),
+		// Mcp-Name is compared without Mcp-Method too.
+		header("Mcp-Name", "pay_invoice"),
+		header("Mcp-Name", "=?base64?cGF5X2ludm9pY2U=?="),
 	} {
 		if err := CheckMCPHeaders(h, call); err != nil {
 			t.Fatalf("%v: %v", h, err)
 		}
 	}
-	// Mcp-Name is a tools/call's alone.
-	if err := CheckMCPHeaders(header("Mcp-Method", "tools/list", "Mcp-Name", "x"), read(`{"id":1,"method":"tools/list"}`)); err != nil {
-		t.Fatal(err)
+	// A prompt's name and a resource's URI are their Mcp-Name (SEP-2243),
+	// which the MCP server compares; a gate reads neither call.
+	for _, c := range []struct {
+		h    http.Header
+		body string
+	}{
+		{header("Mcp-Method", "prompts/get", "Mcp-Name", "summary"), `{"id":1,"method":"prompts/get","params":{"name":"summary"}}`},
+		{header("Mcp-Name", "summary"), `{"id":1,"method":"prompts/get","params":{"name":"summary"}}`},
+		{header("Mcp-Method", "resources/read", "Mcp-Name", "file:///a.txt"), `{"id":1,"method":"resources/read","params":{"uri":"file:///a.txt"}}`},
+		{header("Mcp-Method", "tools/list"), `{"id":1,"method":"tools/list"}`},
+	} {
+		if err := CheckMCPHeaders(c.h, read(c.body)); err != nil {
+			t.Fatalf("%v %s: %v", c.h, c.body, err)
+		}
 	}
 
 	for _, c := range []struct {
@@ -158,6 +172,21 @@ func TestCheckMCPHeaders(t *testing.T) {
 		{header("Mcp-Method", "tools/call", "Mcp-Name", "=?base64?!!?="), call, "Mcp-Name", "=?base64?!!?=", "pay_invoice", false},
 		{header("Mcp-Method", "tools/call", "Mcp-Name", "a", "Mcp-Name", "b"), call, "Mcp-Name", "", "", true},
 		{header("Mcp-Method", "tools/call", "Mcp-Name", "pay_invoice"), read(`{"id":7,"method":"tools/call","params":{"name":5}}`), "Mcp-Name", "pay_invoice", "", false},
+		// Mcp-Name without Mcp-Method, naming another tool than the body's:
+		// a gate deciding by one header must not see a call to another.
+		{header("Mcp-Name", "read_file"), call, "Mcp-Name", "read_file", "pay_invoice", false},
+		{header("Mcp-Name", "=?base64?cmVhZF9maWxl?="), call, "Mcp-Name", "read_file", "pay_invoice", false},
+		{header("Mcp-Name", "=?base64?!!?="), call, "Mcp-Name", "=?base64?!!?=", "pay_invoice", false},
+		{header("Mcp-Name", "a", "Mcp-Name", "b"), call, "Mcp-Name", "", "", true},
+		{header("Mcp-Name", "pay_invoice"), read(`{"id":7,"method":"tools/call","params":{"name":5}}`), "Mcp-Name", "pay_invoice", "", false},
+		// Mcp-Name on a method that names nothing disagrees with it, as a
+		// wrong Mcp-Method does.
+		{header("Mcp-Method", "tools/list", "Mcp-Name", "x"), read(`{"id":7,"method":"tools/list"}`), "Mcp-Name", "x", "", false},
+		{header("Mcp-Name", "pay_invoice"), read(`{"id":7,"method":"tools/list"}`), "Mcp-Name", "pay_invoice", "", false},
+		{header("Mcp-Name", "=?base64?cGF5X2ludm9pY2U=?="), read(`{"id":7,"method":"initialize","params":{}}`), "Mcp-Name", "pay_invoice", "", false},
+		{header("Mcp-Name", "pay_invoice"), read(`{"jsonrpc":"2.0","id":7,"result":{}}`), "Mcp-Name", "pay_invoice", "", false},
+		// The method is compared first.
+		{header("Mcp-Method", "tools/list", "Mcp-Name", "read_file"), call, "Mcp-Method", "tools/list", "tools/call", false},
 	} {
 		err := CheckMCPHeaders(c.h, c.m)
 		var e *MCPHeaderMismatchError
