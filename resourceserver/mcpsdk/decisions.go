@@ -2,6 +2,7 @@ package mcpsdk
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -24,11 +25,22 @@ const (
 
 // ToolDecision is how a paid tool's calls are decided (pontive-spec 56):
 // set Consume for a call whose price is known before it runs, or Hold for
-// one priced after it runs, from the call. The request's TransactionID may
-// be left empty: it is then the session's id and the call's JSON-RPC id,
-// which a stateless server has none of, so there the builder sets one,
-// such as an idempotency key among the arguments. Its Approval may be left
-// nil: an approver then sees "Call {tool}", bound to the arguments.
+// one priced after it runs, from the call.
+//
+// The request's TransactionID may be left empty. It is then, in this order
+// (56 §6.2, 58 D7), the call's idempotency_key argument when it is a string
+// that is not empty (decisions.IdempotencyKeyArgument), then the session's
+// id and the call's JSON-RPC id, "{session}:{id}" (decisions.ToolTransactionID).
+// A stateless server, as MCP 2026-07-28 is served, has no session id, so
+// there a call with neither is not run: declare idempotency_key, a string,
+// in a paid tool's input schema, so a client can repeat a call it lost the
+// answer to without paying twice.
+//
+// The request's Call may be left empty: it is then the tool's name and its
+// arguments as sent, whose digest every decision sends as call_digest, so a
+// replay of the transaction id with other arguments is refused. Its
+// Approval may be left nil: an approver then sees "Call {tool}", bound to
+// the arguments.
 type ToolDecision struct {
 	Consume func(call *mcp.CallToolRequest) (decisions.ConsumeRequest, error)
 	Hold    func(call *mcp.CallToolRequest) (decisions.HoldRequest, error)
@@ -40,7 +52,9 @@ type ToolDecision struct {
 // the decision allowed it, with the decision in its context
 // (decisions.DecisionFrom), or the hold (decisions.HoldFrom), which the
 // tool settles with what the call used. A refusal is the call's tool error
-// result naming the reason.
+// result naming the reason; a transaction id the decision cannot replay,
+// idempotency_key_reused or idempotency_key_exhausted, is one saying the
+// call was not run and needs a new key.
 //
 // While a person must approve the call, a client that declared URL-mode
 // elicitation is asked to open the approval page, as ToolScopes does for
@@ -105,8 +119,8 @@ func decideConsume(ctx context.Context, d *decisions.Client, call *mcp.CallToolR
 	if err != nil {
 		return undecided(call.Params.Name, err), nil
 	}
-	if req.TransactionID, err = transactionID(call, req.TransactionID); err != nil {
-		return undecided(call.Params.Name, err), nil
+	if req.Call, req.TransactionID, err = callOf(call, req.Call, req.TransactionID); err != nil {
+		return refusedDecision(ctx, call.Params.Name, err)
 	}
 	req.Approval = approvalOf(call, req.Approval)
 	dec, answer, err := withApproval(ctx, call, answered, func() (*decisions.Decision, error) { return d.RequireAndConsume(ctx, p, req) })
@@ -125,8 +139,8 @@ func decideHold(ctx context.Context, d *decisions.Client, call *mcp.CallToolRequ
 	if err != nil {
 		return undecided(call.Params.Name, err), nil
 	}
-	if req.TransactionID, err = transactionID(call, req.TransactionID); err != nil {
-		return undecided(call.Params.Name, err), nil
+	if req.Call, req.TransactionID, err = callOf(call, req.Call, req.TransactionID); err != nil {
+		return refusedDecision(ctx, call.Params.Name, err)
 	}
 	req.Approval = approvalOf(call, req.Approval)
 	h, answer, err := withApproval(ctx, call, answered, func() (*decisions.Hold, error) { return d.RequireAndHold(ctx, p, req) })
@@ -238,20 +252,27 @@ func finishHold(ctx context.Context, h *decisions.Hold, failed bool) {
 	}
 }
 
-// transactionID is the builder's, or the session's id and the call's
-// JSON-RPC id, the same on a transport's retry of the call.
-func transactionID(call *mcp.CallToolRequest, given string) (string, error) {
-	if given != "" {
-		return given, nil
+// callOf is the call the decision pays for, its empty Name and nil
+// Arguments the tool's, and its transaction id: the builder's, else the
+// idempotency_key argument, else the session's id and the call's JSON-RPC
+// id, the same on a transport's retry of the call.
+func callOf(call *mcp.CallToolRequest, given decisions.Call, mapped string) (decisions.Call, string, error) {
+	if given.Name == "" {
+		given.Name = call.Params.Name
+	}
+	if given.Arguments == nil {
+		given.Arguments = call.Params.Arguments
 	}
 	var session string
 	if call.Session != nil {
 		session = call.Session.ID()
 	}
-	if session == "" || !call.ID.IsValid() {
-		return "", fmt.Errorf("a stateless server has no session id to make the call's transaction id of, so the tool's decision must set TransactionID")
+	var id json.RawMessage
+	if call.ID.IsValid() {
+		id, _ = json.Marshal(call.ID.Raw())
 	}
-	return fmt.Sprintf("%s:%v", session, call.ID.Raw()), nil
+	txn, err := decisions.ToolTransactionID(mapped, call.Params.Arguments, session, id)
+	return given, txn, err
 }
 
 // approvalOf is the builder's approval, or "Call {tool}" bound to the

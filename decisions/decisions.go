@@ -196,9 +196,17 @@ type ConsumeRequest struct {
 	Quantity string
 	// TransactionID is the call's, fixed when it is made and the same on
 	// every retry of it, unique in the instance: a decision repeated with it
-	// replays the consume and charges nothing again. Required; the SDK never
-	// generates one.
+	// replays the consume and charges nothing again, within billing's replay
+	// bounds: the same Call, at most 3 times within 24 hours. Required; the
+	// SDK never generates one.
 	TransactionID string
+	// Call is the call the decision pays for: the tool and its arguments,
+	// or the route and its details. Its digest is sent as call_digest, and a
+	// replay of TransactionID for another call is refused
+	// idempotency_key_reused. Required; ConsumeMiddleware sets RouteCall's
+	// when the build leaves it empty, and resourceserver/mcpsdk's
+	// ToolDecisions the tool call's.
+	Call Call
 	// EventType is the usage event's type; required when the feature's meter
 	// has several.
 	EventType string
@@ -259,6 +267,10 @@ type HoldRequest struct {
 	// TransactionID is the call's, as ConsumeRequest's; the settled lines'
 	// usage events are {TransactionID}:{n}. Required.
 	TransactionID string
+	// Call is the call the decision pays for, as ConsumeRequest's; the
+	// hold keeps its digest. Required; HoldMiddleware sets RouteCall's when
+	// the build leaves it empty, and ToolDecisions the tool call's.
+	Call Call
 	// Approval is what an approver sees, where a rule applies.
 	Approval *Approval
 	// Scopes the token must have been granted, tested before anything is
@@ -316,7 +328,10 @@ func (c *Client) RequireAndConsume(ctx context.Context, p *resourceserver.Princi
 	if req.Feature == "" {
 		return nil, fmt.Errorf("%w: Feature is required", ErrInvalidRequest)
 	}
-	body, err := c.request(p, req.Permission, req.Resource, req.TransactionID, req.Approval, req.Scopes, req.CustomerID, req.Explain)
+	body, err := c.request(p, common{
+		permission: req.Permission, resource: req.Resource, transactionID: req.TransactionID, call: req.Call,
+		approval: req.Approval, scopes: req.Scopes, customerID: req.CustomerID, explain: req.Explain,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -335,7 +350,7 @@ func (c *Client) RequireAndConsume(ctx context.Context, p *resourceserver.Princi
 			if refused != nil {
 				return nil, refused
 			}
-			c.consumeLater(p, req, payer)
+			c.consumeLater(p, req, payer, *body.CallDigest)
 			return &Decision{Decision: fallback, Unavailable: true}, nil
 		}
 		return nil, c.failure(err, payer)
@@ -366,7 +381,10 @@ func (c *Client) RequireAndHold(ctx context.Context, p *resourceserver.Principal
 	case req.TTL != 0 && (req.TTL < minHoldTTL || req.TTL > maxHoldTTL || req.TTL%time.Second != 0):
 		return nil, fmt.Errorf("%w: TTL is %s to %s, in whole seconds", ErrInvalidRequest, minHoldTTL, maxHoldTTL)
 	}
-	body, err := c.request(p, req.Permission, req.Resource, req.TransactionID, req.Approval, req.Scopes, req.CustomerID, req.Explain)
+	body, err := c.request(p, common{
+		permission: req.Permission, resource: req.Resource, transactionID: req.TransactionID, call: req.Call,
+		approval: req.Approval, scopes: req.Scopes, customerID: req.CustomerID, explain: req.Explain,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -398,7 +416,7 @@ func (c *Client) RequireAndHold(ctx context.Context, p *resourceserver.Principal
 			if refused != nil {
 				return nil, refused
 			}
-			return c.offlineHold(p, req, payer, &Decision{Decision: fallback, Unavailable: true}), nil
+			return c.offlineHold(p, req, payer, *body.CallDigest, &Decision{Decision: fallback, Unavailable: true}), nil
 		}
 		return nil, c.failure(err, payer)
 	}
@@ -411,40 +429,59 @@ func (c *Client) RequireAndHold(ctx context.Context, p *resourceserver.Principal
 		}
 		return nil, err
 	}
-	return c.newHold(p, req, payer, &Decision{Decision: d})
+	return c.newHold(p, req, payer, *body.CallDigest, &Decision{Decision: d})
+}
+
+// common are what a decision of either mode takes.
+type common struct {
+	permission    string
+	resource      Resource
+	transactionID string
+	call          Call
+	approval      *Approval
+	scopes        []string
+	customerID    string
+	explain       bool
 }
 
 // request is the decision's common body, refused before anything is sent
-// when it lacks what the API requires or the token a scope.
-func (c *Client) request(p *resourceserver.Principal, permission string, resource Resource, transactionID string, appr *Approval, scopes []string, customerID string, explain bool) (*management.DecisionRequest, error) {
+// when it lacks what the API requires or the token a scope. It names the
+// API's identifier the token was verified for as audience, and the call's
+// digest as call_digest (pontive-spec 56 §5.1).
+func (c *Client) request(p *resourceserver.Principal, o common) (*management.DecisionRequest, error) {
 	switch {
 	case p == nil || p.Token == "":
 		return nil, fmt.Errorf("%w: a verified principal with its token is required", ErrInvalidRequest)
-	case permission == "":
+	case o.permission == "":
 		return nil, fmt.Errorf("%w: Permission is required", ErrInvalidRequest)
-	case resource.Type == "" || resource.ID == "":
+	case o.resource.Type == "" || o.resource.ID == "":
 		return nil, fmt.Errorf("%w: Resource needs a Type and an ID", ErrInvalidRequest)
 	}
-	if err := checkTransactionID(transactionID); err != nil {
+	if err := checkTransactionID(o.transactionID); err != nil {
 		return nil, err
 	}
-	if missing := missingScopes(p, scopes); len(missing) > 0 {
-		return nil, insufficientScope(scopes, missing)
+	callDigest, err := o.call.Digest()
+	if err != nil {
+		return nil, err
+	}
+	if missing := missingScopes(p, o.scopes); len(missing) > 0 {
+		return nil, insufficientScope(o.scopes, missing)
 	}
 	body := &management.DecisionRequest{
 		Token:         management.Ptr(p.Token),
-		Permission:    management.Ptr(permission),
-		Resource:      &management.DecisionResource{Type: management.Ptr(resource.Type), ID: management.Ptr(resource.ID)},
-		TransactionID: management.Ptr(transactionID),
-		CustomerID:    optional(customerID),
+		Audience:      optional(p.Audience),
+		Permission:    management.Ptr(o.permission),
+		Resource:      &management.DecisionResource{Type: management.Ptr(o.resource.Type), ID: management.Ptr(o.resource.ID)},
+		TransactionID: management.Ptr(o.transactionID),
+		CallDigest:    management.Ptr(callDigest),
+		CustomerID:    optional(o.customerID),
 	}
-	if explain {
+	if o.explain {
 		body.Explain = management.Ptr(true)
 	}
-	if appr != nil {
+	if appr := o.approval; appr != nil {
 		digest := appr.DetailsDigest
 		if digest == "" && appr.Details != nil {
-			var err error
 			if digest, err = approval.Digest(appr.Details); err != nil {
 				return nil, fmt.Errorf("%w: Approval.Details: %w", ErrInvalidRequest, err)
 			}

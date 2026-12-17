@@ -135,3 +135,75 @@ func TestHoldMiddlewareSettlesWhatTheHandlerReportsOrReleases(t *testing.T) {
 		}
 	})
 }
+
+// pontive-spec 58 §12 finding 1: a route's call is its method and path
+// template, its arguments its path parameters and query, and a transaction
+// id billing will not replay is a 422 with the code.
+func TestMiddlewareNamesTheRouteAndAnswersTheReplayRefusals(t *testing.T) {
+	f := newFakeAPI()
+	c := newTestClient(t, f, nil)
+	ran := 0
+	mw := c.ConsumeMiddleware(func(r *http.Request) (ConsumeRequest, error) {
+		req := pay()
+		req.Call = Call{}
+		req.TransactionID = r.Header.Get("Idempotency-Key")
+		return req, nil
+	})
+	mux := http.NewServeMux()
+	mux.Handle("POST api.acme.test/invoices/{id}/pay", behindBearer(alice, mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ran++
+		w.WriteHeader(http.StatusNoContent)
+	}))))
+	send := func() *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest(http.MethodPost, "http://api.acme.test/invoices/res_inv42/pay?notify=ap&notify=cfo", nil)
+		r.Header.Set("Idempotency-Key", "txn_9")
+		mux.ServeHTTP(w, r)
+		return w
+	}
+
+	if w := send(); w.Code != http.StatusNoContent || ran != 1 {
+		t.Fatalf("an allowed call: %d, ran %d", w.Code, ran)
+	}
+	want, err := Call{Name: "POST /invoices/{id}/pay", Arguments: map[string]any{
+		"path": map[string]any{"id": "res_inv42"}, "query": map[string]any{"notify": []any{"ap", "cfo"}},
+	}}.Digest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := f.of(routeDecide)[0].decoded(t)
+	if body["call_digest"] != want || body["audience"] != alice.Audience {
+		t.Fatalf("the decision sent call_digest %v and audience %v, want %s and %s", body["call_digest"], body["audience"], want, alice.Audience)
+	}
+
+	for _, code := range []string{"idempotency_key_reused", "idempotency_key_exhausted"} {
+		f.then(routeDecide, apiError(http.StatusUnprocessableEntity, code, ""))
+		if w := send(); w.Code != http.StatusUnprocessableEntity || ran != 1 || !strings.Contains(w.Body.String(), `"code":"`+code+`"`) {
+			t.Fatalf("%s: %d %s, ran %d", code, w.Code, w.Body, ran)
+		}
+	}
+}
+
+func TestHoldMiddlewareNamesTheRoute(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		f := newFakeAPI()
+		f.then(routeDecide, heldReply(nil))
+		c := newTestClient(t, f, nil)
+		mw := c.HoldMiddleware(func(*http.Request) (HoldRequest, error) {
+			req := generate()
+			req.Call.Name = ""
+			req.Call.Arguments = map[string]any{"path": map[string]any{"id": "res_r1"}, "query": map[string]any{}, "body": map[string]any{"pages": 3}}
+			return req, nil
+		})
+		mux := http.NewServeMux()
+		mux.Handle("POST /reports/{id}/generate", behindBearer(alice, mw(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))))
+		mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/reports/res_r1/generate", nil))
+		_ = c.Flush(t.Context())
+		want, _ := Call{Name: "POST /reports/{id}/generate", Arguments: map[string]any{
+			"path": map[string]any{"id": "res_r1"}, "query": map[string]any{}, "body": map[string]any{"pages": 3},
+		}}.Digest()
+		if got := f.of(routeDecide)[0].decoded(t)["call_digest"]; got != want {
+			t.Fatalf("call_digest %v, want the route's name with build's arguments, %s", got, want)
+		}
+	})
+}

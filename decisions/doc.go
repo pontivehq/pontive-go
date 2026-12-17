@@ -16,6 +16,7 @@
 //		Feature:       "ai_credits",
 //		Quantity:      "12",
 //		TransactionID: r.Header.Get("Idempotency-Key"),
+//		Call:          decisions.Call{Name: "POST /v1/invoices/{id}/pay", Arguments: body},
 //		Approval:      &decisions.Approval{Summary: "Pay invoice " + id, Details: body},
 //	})
 //	if err != nil {
@@ -51,7 +52,10 @@
 // resourceserver.ToolErrorResponse makes the tool error's answer.
 //
 // The decision always asks Pontive, never the token's claims, so a revoked
-// delegation stops paying at once (56 D8). The Scopes of a request are
+// delegation stops paying at once (56 D8). It names the API the token was
+// verified for, the principal's Audience, as audience, so Pontive refuses a
+// token minted for another API of the instance too (pontive-spec 58 §12
+// finding 2). The Scopes of a request are
 // tested first, against the verified principal: a token without one is an
 // [*InsufficientScopeError], 403 insufficient_scope, with nothing asked, so
 // no approval is spent on a call its scopes refuse (56 D7).
@@ -66,6 +70,19 @@
 // charges twice. A 429 consume_busy is retried after its Retry-After, up to
 // the context's deadline (or [Config].BusyTimeout without one); one still
 // busy matches management.ErrConsumeBusy.
+//
+// A replay must be the same call, soon, and rarely (pontive-spec 56 §5.5,
+// 58 §12 finding 1). Every decision sends the [Call] it pays for as
+// call_digest: a tool's name and arguments, or a route's method and path
+// template, "POST /v1/invoices/{id}/pay", and by default its path
+// parameters and query ([RouteCall]). A transaction id first decided for
+// another call is [ErrIdempotencyKeyReused]; one replayed more than 3
+// times, or 24 hours after its first decision, is
+// [ErrIdempotencyKeyExhausted]. Both are 422 with the code, nothing is
+// consumed or held, and the call must not run: send it again with a new
+// key. The digest is RFC 8785 canonical JSON, as an approval's details
+// digest is, the same in every Pontive server SDK and in Pontive Tollgate;
+// testdata/call-digest-vectors.json holds the shared vectors.
 //
 // # Holds
 //
@@ -99,9 +116,10 @@
 // through is [Decision].Unavailable, and its usage is recorded in the
 // background once billing answers, by billing's record-only consume, which
 // records without deciding: in consume mode one under its transaction id,
-// for a hold one per settle line under {transaction_id}:{n}. Each is the id
-// a consume or a settle that did land stored its event under, so the usage
-// is never counted twice. A hold's lines all recorded, the hold a lost
+// for a hold one per settle line under {transaction_id}:{n}, each with the
+// call's call_digest, which billing compares though the record-only consume
+// is not counted as a replay. Each is the id a consume or a settle that did
+// land stored its event under, so the usage is never counted twice. A hold's lines all recorded, the hold a lost
 // answer may have left is released by its transaction id, so it never
 // expires at its held amounts.
 // Authorization that does not answer always refuses.
@@ -109,8 +127,13 @@
 // # HTTP and MCP
 //
 // [Client.ConsumeMiddleware] and [Client.HoldMiddleware] hold a net/http
-// route to one paid call, behind resourceserver's RequireBearer. The MCP
-// adapter is resourceserver/mcpsdk's ToolDecisions, a per-tool map.
+// route to one paid call, behind resourceserver's RequireBearer, and name
+// the call by the http.ServeMux pattern the request matched when the
+// request build makes sets none. The MCP adapter is resourceserver/mcpsdk's
+// ToolDecisions, a per-tool map: its call is the tool's name and arguments,
+// and its transaction id the map's, else the call's idempotency_key
+// argument ([IdempotencyKeyArgument], [ToolTransactionID]), else the MCP
+// session id and the JSON-RPC request id.
 //
 // # The key
 //

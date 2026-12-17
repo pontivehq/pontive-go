@@ -19,7 +19,7 @@ Body-Bytes: 121
 {"error":{"code":"transaction_id_required","message":"The call needs a transaction id, the same on every retry of it."}}
 
 === ToolResultText, no transaction id
-The tool "pay_invoice" was not run: it has no transaction id (transaction_id_required).
+The tool "pay_invoice" was not run: it has no transaction id (transaction_id_required); call again with an idempotency_key argument.
 
 === WriteError, approval required
 HTTP 403
@@ -285,6 +285,28 @@ Body-Bytes: 81
 === ToolResultText, Pontive refused the token
 The tool "pay_invoice" was not run: Pontive did not accept the token (invalid_token).
 
+=== WriteError, a transaction id reused for another call
+HTTP 422
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 152
+
+{"error":{"code":"idempotency_key_reused","message":"This idempotency key was already used for a different call. Send the call again with a new key."}}
+
+=== ToolResultText, a transaction id reused for another call
+The tool "pay_invoice" was not run: its idempotency key was already used for a different call (idempotency_key_reused); call again with a new key.
+
+=== WriteError, a transaction id replayed too often
+HTTP 422
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 143
+
+{"error":{"code":"idempotency_key_exhausted","message":"This idempotency key can no longer be replayed. Send the call again with a new key."}}
+
+=== ToolResultText, a transaction id replayed too often
+The tool "pay_invoice" was not run: its idempotency key can no longer be replayed (idempotency_key_exhausted); call again with a new key.
+
 === WriteError, an invalid request
 HTTP 500
 Cache-Control: no-store
@@ -325,4 +347,20 @@ Content-Type: application/json
 Body-Bytes: 63
 
 {"error":{"code":"invalid_request","message":"no invoice id"}}
+
+=== ConsumeMiddleware, a route no ServeMux pattern matched and no Call
+HTTP 500
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 79
+
+{"error":{"code":"internal_error","message":"The call could not be decided."}}
+
+=== ConsumeMiddleware, a query that does not decode
+HTTP 400
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 131
+
+{"error":{"code":"invalid_request","message":"decisions: invalid request: the query does not decode: invalid URL escape \"%zz\""}}
 

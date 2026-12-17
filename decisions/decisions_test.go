@@ -39,8 +39,8 @@ func TestRequireAndConsumeAsksOnceAndAnswersTheDecision(t *testing.T) {
 	body := calls[0].decoded(t)
 	digest, _ := approval.Digest(req.Approval.Details)
 	want := map[string]any{
-		"token": "the-token", "permission": "invoice_pay", "resource": map[string]any{"type": "invoice", "id": "res_inv42"},
-		"mode": "consume", "feature": "ai_credits", "quantity": "12", "transaction_id": "txn_1",
+		"token": "the-token", "audience": "https://mcp.acme.com/mcp", "permission": "invoice_pay", "resource": map[string]any{"type": "invoice", "id": "res_inv42"},
+		"mode": "consume", "feature": "ai_credits", "quantity": "12", "transaction_id": "txn_1", "call_digest": payDigest,
 		"event_type": "tool_call", "properties": map[string]any{"tool": "pay_invoice"},
 		"approval": map[string]any{"summary": "Pay invoice INV-0042", "details_digest": digest},
 	}
@@ -341,7 +341,7 @@ func TestOnUnavailableIsTheLastSeenPerCustomerAndFeature(t *testing.T) {
 		"subject": map[string]any{"type": "organization", "id": "org_acme"}, "feature": "ai_credits", "quantity": "12", "transaction_id": "txn_1",
 		"event_type": "tool_call", "properties": map[string]any{"tool": "pay_invoice"},
 		"actor": map[string]any{"type": "agent", "id": "agt_research", "instance": "pod-7f3"}, "on_behalf_of": map[string]any{"type": "user", "id": "user_alice"},
-		"record_only": true,
+		"record_only": true, "call_digest": payDigest,
 	}
 	if got := consumes[0].decoded(t); !reflect.DeepEqual(got, want) {
 		t.Fatalf("the record-only consume sent once billing answered\n%v\nwant\n%v", got, want)
@@ -629,6 +629,7 @@ func TestAHoldLetThroughWhileBillingIsDownIsRecordedOnSettle(t *testing.T) {
 			m["actor"] = map[string]any{"type": "agent", "id": "agt_research", "instance": "pod-7f3"}
 			m["on_behalf_of"] = map[string]any{"type": "user", "id": "user_alice"}
 			m["record_only"] = true
+			m["call_digest"] = generateDigest
 			return m
 		}
 		output := attributed(map[string]any{

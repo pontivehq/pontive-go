@@ -38,7 +38,7 @@ const (
 // alice is a delegated principal: the agent agt_research acting for the
 // user, in the organization org_acme.
 var alice = &resourceserver.Principal{
-	Sub: "user_alice", Kind: resourceserver.KindUser, OrgID: "org_acme", Token: "the-token",
+	Sub: "user_alice", Kind: resourceserver.KindUser, OrgID: "org_acme", Token: "the-token", Audience: "https://mcp.acme.com/mcp",
 	Scopes: []string{"invoices:pay"}, IsDelegated: true,
 	Actor: &resourceserver.Actor{Sub: "agt_research", Kind: resourceserver.KindAgent, AgentInstance: "pod-7f3"},
 }
@@ -216,9 +216,13 @@ func pay() ConsumeRequest {
 	return ConsumeRequest{
 		Permission: "invoice_pay", Resource: Resource{Type: "invoice", ID: "res_inv42"},
 		Feature: "ai_credits", Quantity: "12", TransactionID: "txn_1",
+		Call:      Call{Name: "pay_invoice", Arguments: map[string]any{"invoice_id": "INV-0042"}},
 		EventType: "tool_call", Properties: map[string]any{"tool": "pay_invoice"},
 	}
 }
+
+// payDigest is pay's call digest.
+const payDigest = "sha256:8f3f84e4732367e663a7e32da4c46790aca0afed4bee670bc4bb386f8d6ebf31"
 
 // generate is the hold the tests decide.
 func generate() HoldRequest {
@@ -229,8 +233,12 @@ func generate() HoldRequest {
 			{Feature: "llm_output_tokens", Quantity: "1000", EventType: "llm_call"},
 		},
 		TransactionID: "txn_1",
+		Call:          Call{Name: "POST /reports/{id}/generate", Arguments: map[string]any{"path": map[string]any{"id": "res_r1"}, "query": map[string]any{}}},
 	}
 }
+
+// generateDigest is generate's call digest.
+const generateDigest = "sha256:58f7a5e58fd74b0f4cf5d67570aa129cde7ff5b18ee18a7b7f4fcf5f1b3966b9"
 
 // heldReply is an allowed hold-mode decision's answer.
 func heldReply(onUnavailable map[string]string) http.HandlerFunc {

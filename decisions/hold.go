@@ -105,17 +105,18 @@ type Hold struct {
 	// estimated line been 1 + EstimateMargin times its quantity.
 	NearLimit bool
 
-	c         *Client
-	principal *resourceserver.Principal
-	payer     holds.Payer
-	req       HoldRequest
+	c          *Client
+	principal  *resourceserver.Principal
+	payer      holds.Payer
+	req        HoldRequest
+	callDigest string
 
 	mu     sync.Mutex
 	closed string // the Op that closed it
 }
 
 // newHold is the handle of an allowed hold-mode decision.
-func (c *Client) newHold(p *resourceserver.Principal, req HoldRequest, payer holds.Payer, d *Decision) (*Hold, error) {
+func (c *Client) newHold(p *resourceserver.Principal, req HoldRequest, payer holds.Payer, callDigest string, d *Decision) (*Hold, error) {
 	res := d.EntitlementHold()
 	if res == nil || res.Hold == nil || res.Hold.HoldID == "" {
 		return nil, fmt.Errorf("decisions: the allowed decision %s names no hold", req.TransactionID)
@@ -123,7 +124,7 @@ func (c *Client) newHold(p *resourceserver.Principal, req HoldRequest, payer hol
 	h := &Hold{
 		Decision: d, ID: res.Hold.HoldID, TransactionID: req.TransactionID, Status: res.Hold.Status,
 		Lines: res.Hold.Lines, Replayed: res.Replayed, NearLimit: res.NearLimit,
-		c: c, principal: p, payer: payer, req: req,
+		c: c, principal: p, payer: payer, req: req, callDigest: callDigest,
 	}
 	if res.Hold.ExpiresAt != nil {
 		if t, err := time.Parse(time.RFC3339, *res.Hold.ExpiresAt); err == nil {
@@ -135,14 +136,14 @@ func (c *Client) newHold(p *resourceserver.Principal, req HoldRequest, payer hol
 
 // offlineHold is the handle of a call let through while billing did not
 // answer: no hold landed that the SDK knows of.
-func (c *Client) offlineHold(p *resourceserver.Principal, req HoldRequest, payer holds.Payer, d *Decision) *Hold {
+func (c *Client) offlineHold(p *resourceserver.Principal, req HoldRequest, payer holds.Payer, callDigest string, d *Decision) *Hold {
 	lines := make([]management.HoldLine, len(req.Lines))
 	for i, l := range req.Lines {
 		lines[i] = management.HoldLine{Feature: l.Feature, Quantity: l.Quantity, EventType: l.EventType, Properties: l.Properties}
 	}
 	return &Hold{
 		Decision: d, TransactionID: req.TransactionID, Status: "held", Lines: lines,
-		c: c, principal: p, payer: payer, req: req,
+		c: c, principal: p, payer: payer, req: req, callDigest: callDigest,
 	}
 }
 
@@ -177,9 +178,10 @@ func (h *Hold) Closed() bool {
 // For a call let through while billing did not answer, Settle records the
 // lines once billing answers, attributed from the token as the decision
 // would have: one record-only consume per line above zero, which records
-// without deciding, under {TransactionID}:{n}, n the place of the held
-// line a settle would give it, with that held line's event type and
-// properties and the line's own merged over them. A settle or an expiry of
+// without deciding, under {TransactionID}:{n}, n the place of the held line
+// a settle would give it, with that held line's event type and properties
+// and the line's own merged over them, and the call's digest, which billing
+// compares with the one the hold kept. A settle or an expiry of
 // a hold that did land records each such line once, answering the event
 // already stored. Once every line is recorded, the hold that may have
 // landed is released by the transaction id; when billing refused a line,
@@ -285,7 +287,7 @@ func (h *Hold) planLate(lines []SettleLine) (*holds.SettleWrite, error) {
 	for i, l := range lines {
 		settled[i] = holds.Line{Feature: l.Feature, Quantity: l.Quantity, Properties: l.Properties}
 	}
-	late := holds.Late{API: h.c.api, Payer: h.payer, Attribution: attribution(h.principal), TransactionID: h.TransactionID}
+	late := holds.Late{API: h.c.api, Payer: h.payer, Attribution: attribution(h.principal), TransactionID: h.TransactionID, CallDigest: h.callDigest}
 	return late.Settle(held, settled)
 }
 
@@ -306,10 +308,11 @@ func (h *Hold) settleLater(late *holds.SettleWrite) error {
 
 // consumeLater records the usage of a consume-mode call let through while
 // billing did not answer, once it does, by the shared late write: one
-// record-only consume under the call's transaction id.
-func (c *Client) consumeLater(p *resourceserver.Principal, req ConsumeRequest, payer holds.Payer) {
+// record-only consume under the call's transaction id, with its call
+// digest, which billing compares with a consume that did land.
+func (c *Client) consumeLater(p *resourceserver.Principal, req ConsumeRequest, payer holds.Payer, callDigest string) {
 	line := holds.Line{Feature: req.Feature, Quantity: req.Quantity, EventType: req.EventType, Properties: req.Properties}
-	late := holds.Late{API: c.api, Payer: payer, Attribution: attribution(p), TransactionID: req.TransactionID}
+	late := holds.Late{API: c.api, Payer: payer, Attribution: attribution(p), TransactionID: req.TransactionID, CallDigest: callDigest}
 	err := c.run(time.Now().Add(defaultHoldTTL), func(ctx context.Context) error {
 		if err := resolvable(payer); err != nil {
 			return err

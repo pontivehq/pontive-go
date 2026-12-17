@@ -23,20 +23,41 @@ import (
 	"github.com/pontivehq/pontive-go/resourceserver"
 )
 
-// The shared vectors of pontive-spec 56 §6.1, copied byte for byte from
-// pontkit's packages/server/src/decisions/testdata/decision-vectors.json.
+// The shared vectors of pontive-spec 56 §6.1 and §6.2, byte for byte the
+// same file in pontkit, pontive-python, pontive-go and pontive-conformance.
 type vectorFile struct {
-	Principals map[string]struct {
-		Token  string         `json:"token"`
-		Claims map[string]any `json:"claims"`
-	} `json:"principals"`
-	Vectors []vector `json:"vectors"`
+	Principals map[string]vectorPrincipalOf `json:"principals"`
+	Vectors    []vector                     `json:"vectors"`
+}
+
+type vectorPrincipalOf struct {
+	Token    string         `json:"token"`
+	Audience string         `json:"audience"`
+	Claims   map[string]any `json:"claims"`
+}
+
+// vectorCall is a call: options.call, or an MCP tool call's tool.
+type vectorCall struct {
+	Name      string          `json:"name"`
+	Arguments json.RawMessage `json:"arguments"`
+}
+
+func (c *vectorCall) call() Call {
+	if c == nil {
+		return Call{}
+	}
+	return Call{Name: c.Name, Arguments: c.Arguments}
 }
 
 type vector struct {
-	Name       string           `json:"name"`
-	Call       string           `json:"call"`
-	Principal  string           `json:"principal"`
+	Name      string      `json:"name"`
+	Call      string      `json:"call"`
+	Principal string      `json:"principal"`
+	Tool      *vectorCall `json:"tool"`
+	MCP       *struct {
+		SessionID *string         `json:"session_id"`
+		RequestID json.RawMessage `json:"request_id"`
+	} `json:"mcp"`
 	Options    vectorOptions    `json:"options"`
 	Remembered []vectorMemory   `json:"remembered"`
 	Exchanges  []vectorExchange `json:"exchanges"`
@@ -56,6 +77,7 @@ type vectorOptions struct {
 	Feature       string         `json:"feature"`
 	Quantity      string         `json:"quantity"`
 	TransactionID string         `json:"transaction_id"`
+	Call          *vectorCall    `json:"call"`
 	CustomerID    string         `json:"customer_id"`
 	EventType     string         `json:"event_type"`
 	Properties    map[string]any `json:"properties"`
@@ -198,7 +220,9 @@ func TestSharedVectors(t *testing.T) {
 				if !ok {
 					t.Fatalf("no principal %q", v.Principal)
 				}
-				runVector(t, v, vectorPrincipal(pr.Token, pr.Claims))
+				p := vectorPrincipal(pr.Token, pr.Claims)
+				p.Audience = pr.Audience
+				runVector(t, v, p)
 			})
 		})
 	}
@@ -258,12 +282,29 @@ func runVector(t *testing.T, v vector, p *resourceserver.Principal) {
 	case "require_and_consume":
 		d, cerr = c.RequireAndConsume(ctx, p, ConsumeRequest{
 			Permission: o.Permission, Resource: o.Resource, Feature: o.Feature, Quantity: o.Quantity,
-			TransactionID: o.TransactionID, EventType: o.EventType, Properties: o.Properties,
+			TransactionID: o.TransactionID, Call: o.Call.call(), EventType: o.EventType, Properties: o.Properties,
+			Approval: appr, Scopes: o.Scopes, CustomerID: o.CustomerID,
+		})
+	case "mcp_tool_call":
+		// What the MCP adapters do for a paid tool in consume mode: the
+		// transaction id by the order 56 §6.2 gives, the call the tool's
+		// name and its arguments as sent.
+		if v.Tool == nil || v.MCP == nil || o.Call != nil {
+			t.Fatal("an mcp_tool_call names its tool and mcp, and its options no call")
+		}
+		txn, err := ToolTransactionID(o.TransactionID, v.Tool.Arguments, deref(v.MCP.SessionID), v.MCP.RequestID)
+		if err != nil {
+			cerr = err
+			break
+		}
+		d, cerr = c.RequireAndConsume(ctx, p, ConsumeRequest{
+			Permission: o.Permission, Resource: o.Resource, Feature: o.Feature, Quantity: o.Quantity,
+			TransactionID: txn, Call: v.Tool.call(), EventType: o.EventType, Properties: o.Properties,
 			Approval: appr, Scopes: o.Scopes, CustomerID: o.CustomerID,
 		})
 	case "require_and_hold":
 		req := HoldRequest{
-			Permission: o.Permission, Resource: o.Resource, TransactionID: o.TransactionID,
+			Permission: o.Permission, Resource: o.Resource, TransactionID: o.TransactionID, Call: o.Call.call(),
 			TTL: time.Duration(o.HoldTTL) * time.Second, EstimateMargin: o.EstimateMargin,
 			Approval: appr, Scopes: o.Scopes, CustomerID: o.CustomerID,
 		}
@@ -470,6 +511,12 @@ func checkError(t *testing.T, want map[string]any, err error) {
 		sentinel := map[string]error{"authorization_unavailable": ErrAuthorizationUnavailable, "entitlement_unavailable": ErrEntitlementUnavailable}[kind]
 		var e *UnavailableError
 		if !errors.As(err, &e) || !errors.Is(err, sentinel) {
+			t.Errorf("%v: want %v", err, sentinel)
+		}
+	case "idempotency_key_reused", "idempotency_key_exhausted":
+		apiError()
+		sentinel := map[string]error{"idempotency_key_reused": ErrIdempotencyKeyReused, "idempotency_key_exhausted": ErrIdempotencyKeyExhausted}[kind]
+		if !errors.Is(err, sentinel) {
 			t.Errorf("%v: want %v", err, sentinel)
 		}
 	case "api_error":

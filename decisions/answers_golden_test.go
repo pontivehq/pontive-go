@@ -59,6 +59,8 @@ func answerCases() []struct {
 		{"consume_busy after the retries", busy},
 		{"consume_busy with no Retry-After", &management.APIError{StatusCode: 429, Code: codeConsumeBusy}},
 		{"Pontive refused the token", &management.APIError{StatusCode: 400, Code: codeInvalidToken, Message: "expired"}},
+		{"a transaction id reused for another call", &management.APIError{StatusCode: 422, Code: management.CodeIdempotencyKeyReused, Message: "the call_digest differs"}},
+		{"a transaction id replayed too often", &management.APIError{StatusCode: 422, Code: management.CodeIdempotencyKeyExhausted, Message: "past its third replay"}},
 		{"an invalid request", fmt.Errorf("%w: Permission is required", ErrInvalidRequest)},
 		{"anything else", errors.New("boom")},
 	}
@@ -85,6 +87,15 @@ func TestAnswersGolden(t *testing.T) {
 	rec = httptest.NewRecorder()
 	d.ConsumeMiddleware(build)(never).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/pay", nil).WithContext(resourceserver.WithPrincipal(t.Context(), alice)))
 	g.AddRecorded("ConsumeMiddleware, the request cannot be built", rec)
+	built := func(*http.Request) (ConsumeRequest, error) { return ConsumeRequest{Permission: "invoice_pay"}, nil }
+	rec = httptest.NewRecorder()
+	d.ConsumeMiddleware(built)(never).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/pay", nil).WithContext(resourceserver.WithPrincipal(t.Context(), alice)))
+	g.AddRecorded("ConsumeMiddleware, a route no ServeMux pattern matched and no Call", rec)
+	mux := http.NewServeMux()
+	mux.Handle("POST /invoices/{id}/pay", d.ConsumeMiddleware(built)(never))
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/invoices/inv_1/pay?a=%zz", nil).WithContext(resourceserver.WithPrincipal(t.Context(), alice)))
+	g.AddRecorded("ConsumeMiddleware, a query that does not decode", rec)
 
 	g.Check(t, "answers.golden")
 }

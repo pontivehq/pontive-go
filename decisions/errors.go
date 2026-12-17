@@ -32,6 +32,19 @@ var (
 	// entitlement half: billing did not answer after authorization did, and
 	// the feature's on_unavailable did not let the call through.
 	ErrEntitlementUnavailable = errors.New("decisions: " + codeEntitlementUnavailable)
+	// ErrIdempotencyKeyReused matches a decision whose transaction id was
+	// first decided for another call, by its call_digest, or for another
+	// Customer or attribution (422 idempotency_key_reused, pontive-spec 56
+	// §5.5). It is the management package's sentinel, and the error a
+	// *management.APIError. Nothing was consumed or held: the call must not
+	// run, and a new call needs a new transaction id. [WriteError] answers it
+	// 422 with the code.
+	ErrIdempotencyKeyReused = management.ErrIdempotencyKeyReused
+	// ErrIdempotencyKeyExhausted matches a decision replaying a transaction
+	// id more than 24 hours after its first decision, or past its third
+	// replay (422 idempotency_key_exhausted, pontive-spec 56 §5.5), as
+	// ErrIdempotencyKeyReused does.
+	ErrIdempotencyKeyExhausted = management.ErrIdempotencyKeyExhausted
 )
 
 // AuthorizationRefusedError is a decision refused by authorization
@@ -334,10 +347,12 @@ func WriteError(w http.ResponseWriter, err error) {
 // ErrorResponse is the answer to an HTTP request for a decision's error, as
 // data, for a caller that has no http.ResponseWriter to write it to: each
 // refusal as its Response, a token without a scope 403 insufficient_scope,
-// no transaction id 400 transaction_id_required, consume_busy still busy
-// after the retries 429 with Retry-After, a token Pontive did not accept 401
-// invalid_token, no Customer 422 customer_unresolved as the API answers it,
-// and anything else 500, for your logs. It never carries the explanation.
+// no transaction id 400 transaction_id_required, a transaction id that
+// cannot be replayed 422 idempotency_key_reused or
+// idempotency_key_exhausted, consume_busy still busy after the retries 429
+// with Retry-After, a token Pontive did not accept 401 invalid_token, no
+// Customer 422 customer_unresolved as the API answers it, and anything else
+// 500, for your logs. It never carries the explanation.
 // An MCP tool call is answered with ToolResultText's words instead
 // (resourceserver.ToolErrorResponse).
 func ErrorResponse(err error) *pontive.Response {
@@ -368,6 +383,14 @@ func ErrorResponse(err error) *pontive.Response {
 		return respond.JSON(http.StatusUnprocessableEntity, map[string]any{"error": map[string]any{
 			"code": codeCustomerUnresolved, "message": "No billing account pays for this caller.",
 		}})
+	case errors.Is(err, ErrIdempotencyKeyReused):
+		return respond.JSON(http.StatusUnprocessableEntity, map[string]any{"error": map[string]any{
+			"code": management.CodeIdempotencyKeyReused, "message": "This idempotency key was already used for a different call. Send the call again with a new key.",
+		}})
+	case errors.Is(err, ErrIdempotencyKeyExhausted):
+		return respond.JSON(http.StatusUnprocessableEntity, map[string]any{"error": map[string]any{
+			"code": management.CodeIdempotencyKeyExhausted, "message": "This idempotency key can no longer be replayed. Send the call again with a new key.",
+		}})
 	case errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusTooManyRequests:
 		r := respond.JSON(http.StatusTooManyRequests, map[string]any{"error": map[string]any{"code": apiErr.Code, "message": "Busy, try again with the same request."}})
 		if d, ok := apiErr.RetryAfter(); ok {
@@ -388,7 +411,9 @@ func ErrorResponse(err error) *pontive.Response {
 // ToolResultText is the text of an MCP tool error result for a decision's
 // error that stopped a call to tool, never with the explanation: `The tool
 // "pay_invoice" was not run: …`, the same words in every Pontive server SDK.
-// An approval's is the approval package's, naming the approval page.
+// An approval's is the approval package's, naming the approval page. A
+// transaction id that cannot be replayed says the call needs a new key, and
+// a call with no transaction id asks for an idempotency_key argument.
 func ToolResultText(tool string, err error) string {
 	var (
 		scope   *InsufficientScopeError
@@ -413,7 +438,11 @@ func ToolResultText(tool string, err error) string {
 	case errors.As(err, &unavail):
 		return unavail.ToolResultText(tool)
 	case errors.Is(err, ErrTransactionIDRequired):
-		return notRun(tool, "it has no transaction id ("+codeTransactionIDRequired+")")
+		return notRun(tool, "it has no transaction id ("+codeTransactionIDRequired+"); call again with an "+IdempotencyKeyArgument+" argument")
+	case errors.Is(err, ErrIdempotencyKeyReused):
+		return notRun(tool, "its idempotency key was already used for a different call ("+management.CodeIdempotencyKeyReused+"); call again with a new key")
+	case errors.Is(err, ErrIdempotencyKeyExhausted):
+		return notRun(tool, "its idempotency key can no longer be replayed ("+management.CodeIdempotencyKeyExhausted+"); call again with a new key")
 	case errors.Is(err, ErrCustomerUnresolved):
 		return notRun(tool, "no billing account pays for this caller ("+codeCustomerUnresolved+")")
 	case errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusTooManyRequests:

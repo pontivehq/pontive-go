@@ -38,6 +38,12 @@ type Late struct {
 	Payer         Payer
 	Attribution   Attribution
 	TransactionID string
+	// CallDigest is the call's call_digest, sent on each record-only
+	// consume: billing compares it with the digest a write that landed
+	// kept, as it compares a replay's, though the record-only consume is
+	// exempt from the replay window and count (pontive-spec 39, Replay
+	// bounds). "" sends none, as the metered client's holds send none.
+	CallDigest string
 }
 
 // Line is one line of a call's usage: a held line, a settle line, or a
@@ -168,6 +174,9 @@ func (l Late) record(ctx context.Context, transactionID string, line Line) error
 	}
 	if len(line.Properties) > 0 {
 		body.Properties = line.Properties
+	}
+	if l.CallDigest != "" {
+		body.CallDigest = management.Ptr(l.CallDigest)
 	}
 	l.Attribution.OnConsume(body)
 	res, err := l.API.Billing.Entitlements.Consume(ctx, body, management.WithMaxRetries(0))
