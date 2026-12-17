@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.23.3](https://github.com/pontivehq/pontive-go/compare/v0.23.2...v0.23.3) (2026-12-17)
+
+
+### Bug Fixes
+
+* a catalog template reference's Key is a plain string, from management-api v1.180.4 ([0178537](https://github.com/pontivehq/pontive-go/commit/0178537fc19e66b09f092d1834f4a45ba48c5cdd))
+
 ## [0.23.2](https://github.com/pontivehq/pontive-go/compare/v0.23.1...v0.23.2) (2026-12-17)
 
 
