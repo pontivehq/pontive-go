@@ -1,3 +1,5 @@
+![Pontive SDK for Go](https://raw.githubusercontent.com/pontivehq/pontive-go/main/.github/assets/banner.png)
+
 # Pontive SDK for Go
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/pontivehq/pontive-go.svg)](https://pkg.go.dev/github.com/pontivehq/pontive-go)
