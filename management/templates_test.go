@@ -207,7 +207,7 @@ func TestATemplateIsImportedByReference(t *testing.T) {
 	ctx := context.Background()
 
 	req := TemplateImportRequest(TemplateAICreditsStarter, map[string]any{"key_prefix": "acme", "currency": "EUR"})
-	if req.Document != nil || req.DryRun != nil || req.Template.Version != nil || *req.Mode != ImportModeCreateOnly || *req.Template.Key != TemplateAICreditsStarter {
+	if req.Document != nil || req.DryRun != nil || req.Template.Version != nil || *req.Mode != ImportModeCreateOnly || req.Template.Key != TemplateAICreditsStarter {
 		t.Fatalf("TemplateImportRequest %+v %+v", req, req.Template)
 	}
 	plan, err := c.Billing.Catalog.Import(ctx, req)

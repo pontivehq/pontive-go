@@ -128,7 +128,7 @@ func importPlan(ctx context.Context, billing *management.BillingCatalogService, 
 	var apiErr *management.APIError
 	switch {
 	case errors.Is(err, management.ErrTemplateNotFound):
-		return nil, fmt.Errorf("no template %s %s: run with -list", *req.Template.Key, deref(req.Template.Version))
+		return nil, fmt.Errorf("no template %s %s: run with -list", req.Template.Key, deref(req.Template.Version))
 	case (errors.Is(err, management.ErrTemplateParametersInvalid) || errors.Is(err, management.ErrConflict)) && errors.As(err, &apiErr):
 		for _, d := range apiErr.Details {
 			fmt.Fprintf(out, "%s: %s\n", d.Field, d.Message)

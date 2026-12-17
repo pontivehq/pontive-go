@@ -78,7 +78,7 @@ func (r *RenderCatalogTemplateResponse) ImportRequest() *ImportCatalogRequest {
 //	_, err = client.Billing.Catalog.Import(ctx, req)
 func TemplateImportRequest(key string, parameters map[string]any) *ImportCatalogRequest {
 	return &ImportCatalogRequest{
-		Template: &CatalogTemplateReferenceInput{Key: Ptr(key), Parameters: parameters},
+		Template: &CatalogTemplateReferenceInput{Key: key, Parameters: parameters},
 		Mode:     Ptr(ImportModeCreateOnly),
 	}
 }
