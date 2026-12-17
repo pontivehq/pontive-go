@@ -2,6 +2,8 @@ package decisions
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -211,13 +213,12 @@ func pathTemplate(rest string) (template string, names []string) {
 // pontive-spec 56 §6.2 and 58 D7 decide: mapped, the one the tool's map
 // gives, when it is not empty; else the call's idempotency_key argument
 // ([IdempotencyKeyArgument]) when it is a string that is not empty, any
-// other value read as none; else the MCP session id and the JSON-RPC
-// request id, "{session}:{id}", stable across the transport's retries of
-// one call, the id a string's value or a number as sent. A stateless
-// server, as MCP 2026-07-28 is served, has no session id, so a call with
-// neither of the first two is ErrTransactionIDRequired, and is not run.
-// Arguments that do not decode, or name the argument twice, are
-// ErrInvalidRequest.
+// other value read as none; else [SessionTransactionID], from the MCP
+// session id and the JSON-RPC request id, stable across the transport's
+// retries of one call. A stateless server, as MCP 2026-07-28 is served,
+// has no session id, so a call with neither of the first two is
+// ErrTransactionIDRequired, and is not run. Arguments that do not decode,
+// or name the argument twice, are ErrInvalidRequest.
 func ToolTransactionID(mapped string, arguments json.RawMessage, sessionID string, requestID json.RawMessage) (string, error) {
 	if mapped != "" {
 		return mapped, nil
@@ -226,18 +227,44 @@ func ToolTransactionID(mapped string, arguments json.RawMessage, sessionID strin
 	if err != nil || key != "" {
 		return key, err
 	}
-	id := bytes.TrimSpace(requestID)
-	if sessionID == "" || len(id) == 0 || bytes.Equal(id, []byte("null")) {
-		return "", fmt.Errorf("%w: the tool's map gives none, the call has no %s argument, and there is no MCP session", ErrTransactionIDRequired, IdempotencyKeyArgument)
+	txn, err := SessionTransactionID(sessionID, requestID)
+	if errors.Is(err, ErrTransactionIDRequired) {
+		return "", fmt.Errorf("%w: the tool's map gives none, the call has no %s argument, and there is no MCP session id and JSON-RPC request id", ErrTransactionIDRequired, IdempotencyKeyArgument)
 	}
-	var s string
+	return txn, err
+}
+
+// SessionTransactionID is a paid MCP tool call's transaction id when
+// neither the tool's map nor the call's idempotency_key argument gives one
+// (pontive-spec 56 §6.2, 58 D7): "{h}:{id}", h the first 32 lowercase hex
+// characters of the SHA-256 of the MCP session id's bytes, and id the
+// JSON-RPC request id, a string's value or a number as sent. MCP bounds no
+// session id, agentgateway's run to 228 characters, and a transaction id
+// holds at most 128, so the session id is hashed whatever its length. The
+// same call on the same session is the same id on every retry, in every
+// Pontive SDK and in Tollgate.
+//
+// No session id, as on a stateless server, or no request id, or a null
+// one, is ErrTransactionIDRequired; a string request id that does not
+// decode is ErrInvalidRequest.
+func SessionTransactionID(sessionID string, requestID json.RawMessage) (string, error) {
+	id := bytes.TrimSpace(requestID)
+	if sessionID == "" {
+		return "", fmt.Errorf("%w: there is no MCP session id", ErrTransactionIDRequired)
+	}
+	if len(id) == 0 || bytes.Equal(id, []byte("null")) {
+		return "", fmt.Errorf("%w: the call has no JSON-RPC request id", ErrTransactionIDRequired)
+	}
+	sum := sha256.Sum256([]byte(sessionID))
+	h := hex.EncodeToString(sum[:16])
 	if id[0] == '"' {
+		var s string
 		if err := json.Unmarshal(id, &s); err != nil {
 			return "", fmt.Errorf("%w: the JSON-RPC id %s does not decode", ErrInvalidRequest, id)
 		}
-		return sessionID + ":" + s, nil
+		return h + ":" + s, nil
 	}
-	return sessionID + ":" + string(id), nil
+	return h + ":" + string(id), nil
 }
 
 // idempotencyKey is the arguments' idempotency_key when it is a string

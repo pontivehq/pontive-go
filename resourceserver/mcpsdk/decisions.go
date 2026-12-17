@@ -29,8 +29,10 @@ const (
 //
 // The request's TransactionID may be left empty. It is then, in this order
 // (56 §6.2, 58 D7), the call's idempotency_key argument when it is a string
-// that is not empty (decisions.IdempotencyKeyArgument), then the session's
-// id and the call's JSON-RPC id, "{session}:{id}" (decisions.ToolTransactionID).
+// that is not empty (decisions.IdempotencyKeyArgument), then "{h}:{id}", h
+// the first 32 hex characters of the SHA-256 of the session's id, which MCP
+// sets no length for, and id the call's JSON-RPC id
+// (decisions.SessionTransactionID, decisions.ToolTransactionID).
 // A stateless server, as MCP 2026-07-28 is served, has no session id, so
 // there a call with neither is not run: declare idempotency_key, a string,
 // in a paid tool's input schema, so a client can repeat a call it lost the
@@ -254,8 +256,8 @@ func finishHold(ctx context.Context, h *decisions.Hold, failed bool) {
 
 // callOf is the call the decision pays for, its empty Name and nil
 // Arguments the tool's, and its transaction id: the builder's, else the
-// idempotency_key argument, else the session's id and the call's JSON-RPC
-// id, the same on a transport's retry of the call.
+// idempotency_key argument, else the session id's hash and the call's
+// JSON-RPC id, the same on a transport's retry of the call.
 func callOf(call *mcp.CallToolRequest, given decisions.Call, mapped string) (decisions.Call, string, error) {
 	if given.Name == "" {
 		given.Name = call.Params.Name

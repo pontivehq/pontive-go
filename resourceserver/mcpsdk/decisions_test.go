@@ -2,6 +2,8 @@ package mcpsdk_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -254,10 +256,13 @@ func TestToolDecisionsConsumeBeforeTheToolRuns(t *testing.T) {
 	if len(sent) != 1 {
 		t.Fatalf("%d decisions", len(sent))
 	}
+	// pontive-spec 56 §6.2: the session id's hash, the first 32 hex
+	// characters of its SHA-256, and the call's JSON-RPC id.
 	tx, _ := sent[0]["transaction_id"].(string)
-	session, id, ok := strings.Cut(tx, ":")
-	if !ok || session == "" || session != s.ID() || id == "" {
-		t.Fatalf("the transaction id %q is not the session's id and the call's", tx)
+	h, id, ok := strings.Cut(tx, ":")
+	sum := sha256.Sum256([]byte(s.ID()))
+	if !ok || s.ID() == "" || h != hex.EncodeToString(sum[:16]) || id == "" {
+		t.Fatalf("the transaction id %q is not the session id's hash and the call's id", tx)
 	}
 	appr, _ := sent[0]["approval"].(map[string]any)
 	if sent[0]["mode"] != "consume" || appr["summary"] != "Call pay" || appr["details_digest"] == "" || sent[0]["token"] == "" {

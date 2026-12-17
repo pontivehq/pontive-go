@@ -219,8 +219,9 @@ func TestCallDigestRefuses(t *testing.T) {
 }
 
 // pontive-spec 56 §6.2, 58 §12 finding 3: the map's id, then the
-// idempotency_key argument, then {session}:{id}.
+// idempotency_key argument, then {h}:{id}, h the session id's hash.
 func TestToolTransactionID(t *testing.T) {
+	const s1 = "e8bc163c82eee18733288c7d4ac636db" // SHA-256 of "s1", its first 32 hex characters
 	for _, c := range []struct {
 		name, mapped, args, session, id, want string
 		err                                   error
@@ -229,15 +230,15 @@ func TestToolTransactionID(t *testing.T) {
 		{"the argument", "", `{"invoice_id":"INV-1","idempotency_key":"key_1"}`, "s1", "7", "key_1", nil},
 		{"the argument, stateless", "", `{"idempotency_key":"key_1"}`, "", "7", "key_1", nil},
 		{"an escaped argument", "", `{"idempotency_key":"kéy"}`, "", "7", "kéy", nil},
-		{"an empty argument is none", "", `{"idempotency_key":""}`, "s1", "7", "s1:7", nil},
-		{"a number argument is none", "", `{"idempotency_key":42}`, "s1", "7", "s1:7", nil},
-		{"a null argument is none", "", `{"idempotency_key":null}`, "s1", "7", "s1:7", nil},
-		{"an object argument is none", "", `{"idempotency_key":{"v":"key_1"}}`, "s1", "7", "s1:7", nil},
-		{"a nested key is not the argument", "", `{"options":{"idempotency_key":"key_1"}}`, "s1", "7", "s1:7", nil},
-		{"arguments not an object", "", `["idempotency_key","key_1"]`, "s1", "7", "s1:7", nil},
-		{"no arguments", "", ``, "s1", "7", "s1:7", nil},
-		{"a string request id", "", `{}`, "s1", `"c-7"`, "s1:c-7", nil},
-		{"a number request id as sent", "", `{}`, "s1", "7.0", "s1:7.0", nil},
+		{"an empty argument is none", "", `{"idempotency_key":""}`, "s1", "7", s1 + ":7", nil},
+		{"a number argument is none", "", `{"idempotency_key":42}`, "s1", "7", s1 + ":7", nil},
+		{"a null argument is none", "", `{"idempotency_key":null}`, "s1", "7", s1 + ":7", nil},
+		{"an object argument is none", "", `{"idempotency_key":{"v":"key_1"}}`, "s1", "7", s1 + ":7", nil},
+		{"a nested key is not the argument", "", `{"options":{"idempotency_key":"key_1"}}`, "s1", "7", s1 + ":7", nil},
+		{"arguments not an object", "", `["idempotency_key","key_1"]`, "s1", "7", s1 + ":7", nil},
+		{"no arguments", "", ``, "s1", "7", s1 + ":7", nil},
+		{"a string request id", "", `{}`, "s1", `"c-7"`, s1 + ":c-7", nil},
+		{"a number request id as sent", "", `{}`, "s1", "7.0", s1 + ":7.0", nil},
 		{"stateless, no argument", "", `{"invoice_id":"INV-1"}`, "", "7", "", ErrTransactionIDRequired},
 		{"no request id", "", `{}`, "s1", "", "", ErrTransactionIDRequired},
 		{"a null request id", "", `{}`, "s1", "null", "", ErrTransactionIDRequired},
@@ -249,5 +250,48 @@ func TestToolTransactionID(t *testing.T) {
 		if got != c.want || !errors.Is(err, c.err) || (c.err == nil) != (err == nil) {
 			t.Errorf("%s: %q, %v; want %q, %v", c.name, got, err, c.want, c.err)
 		}
+	}
+}
+
+// pontive-spec 56 §6.2: the session fallback is "{h}:{id}", h the first 32
+// lowercase hex characters of the SHA-256 of the session id, whatever its
+// length, so agentgateway's 228-character session ids fit the 128
+// characters a transaction id may hold.
+func TestSessionTransactionID(t *testing.T) {
+	// A session id as long as agentgateway's, the decision vectors' own.
+	const long = "UnJfiZ2k1AoBhv1y3cY2aX2AkwHa7exQCXHkqk4Kms3u7jbQmYcEcJnQvXbQ0TqBshg3QMsAd7cwbt_kOSeUJCcbvqeORkgIbJYl-j21J07VxlPK2u1OBbCSXzKgtzSzT4dwD4yT819lnCuWD-ZqD3HUBhiTs4MhH-fB7w3atqlDZ5ahx9z0A6WAaTM6FOA1_sXMgQW2qQnSVZxU4Ng8ENbWF-oj0woeArgN"
+	if len(long) != 228 {
+		t.Fatalf("the long session id is %d characters", len(long))
+	}
+	for _, c := range []struct {
+		name, session, id, want string
+		err                     error
+	}{
+		{"a number id", "s81Hq2", "17", "923eea59b0961ff10b5218f5cebc54a2:17", nil},
+		{"a number id as sent", "s81Hq2", "17.0", "923eea59b0961ff10b5218f5cebc54a2:17.0", nil},
+		{"a number id, spaces trimmed", "s81Hq2", " 17\n", "923eea59b0961ff10b5218f5cebc54a2:17", nil},
+		{"a string id, its value", "s81Hq2", `"c-18"`, "923eea59b0961ff10b5218f5cebc54a2:c-18", nil},
+		{"a string id with an escape, its value", "s81Hq2", `"c\u002d18"`, "923eea59b0961ff10b5218f5cebc54a2:c-18", nil},
+		{"a string id holding a colon", "s81Hq2", `"a:b"`, "923eea59b0961ff10b5218f5cebc54a2:a:b", nil},
+		{"a short session id is hashed too", "s1", "7", "e8bc163c82eee18733288c7d4ac636db:7", nil},
+		{"a 228-character session id", long, "17", "242194db950d82097357cf033f91d0cf:17", nil},
+		{"no session id", "", "17", "", ErrTransactionIDRequired},
+		{"no request id", "s81Hq2", "", "", ErrTransactionIDRequired},
+		{"a null request id", "s81Hq2", "null", "", ErrTransactionIDRequired},
+		{"a string id that does not decode", "s81Hq2", `"c-18`, "", ErrInvalidRequest},
+	} {
+		got, err := SessionTransactionID(c.session, json.RawMessage(c.id))
+		if got != c.want || !errors.Is(err, c.err) || (c.err == nil) != (err == nil) {
+			t.Errorf("%s: %q, %v; want %q, %v", c.name, got, err, c.want, c.err)
+		}
+		if c.err == nil {
+			if h, _, _ := strings.Cut(got, ":"); len(h) != 32 || strings.ToLower(h) != h {
+				t.Errorf("%s: the hash %q is not 32 lowercase hex characters", c.name, h)
+			}
+		}
+	}
+	// A 228-character session's id fits a transaction id's 128 characters.
+	if got, _ := SessionTransactionID(long, json.RawMessage("17")); len(got) != 35 {
+		t.Errorf("a 228-character session's transaction id is %d characters", len(got))
 	}
 }

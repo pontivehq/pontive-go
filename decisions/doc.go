@@ -139,8 +139,10 @@
 // such as a gateway, names it with [RouteCallFor]. The MCP adapter is resourceserver/mcpsdk's
 // ToolDecisions, a per-tool map: its call is the tool's name and arguments,
 // and its transaction id the map's, else the call's idempotency_key
-// argument ([IdempotencyKeyArgument], [ToolTransactionID]), else the MCP
-// session id and the JSON-RPC request id.
+// argument ([IdempotencyKeyArgument], [ToolTransactionID]), else
+// [SessionTransactionID]: "{h}:{id}", h the first 32 lowercase hex
+// characters of the SHA-256 of the MCP session id, whatever its length, and
+// id the JSON-RPC request id.
 //
 // # The key
 //
