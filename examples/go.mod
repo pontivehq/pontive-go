@@ -7,7 +7,7 @@ replace github.com/pontivehq/pontive-go => ../
 require (
 	github.com/anthropics/anthropic-sdk-go/v2 v2.23.0
 	github.com/go-chi/chi/v5 v5.5.0
-	github.com/modelcontextprotocol/go-sdk v1.9.0
+	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/openai/openai-go/v4 v4.10.0
 	github.com/pontivehq/pontive-go v0.0.0-00010101000000-000000000000
 )
