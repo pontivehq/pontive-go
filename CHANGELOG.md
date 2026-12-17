@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.23.4](https://github.com/pontivehq/pontive-go/compare/v0.23.3...v0.23.4) (2026-12-17)
+
+
+### Features
+
+* answers as data and the MCP body read from bytes; RequireToolScopes refuses a body read two ways ([13df6c3](https://github.com/pontivehq/pontive-go/commit/13df6c3794dd58a528e281069e571484d6959b81))
+
 ## [0.23.3](https://github.com/pontivehq/pontive-go/compare/v0.23.2...v0.23.3) (2026-12-17)
 
 
