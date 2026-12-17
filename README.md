@@ -363,7 +363,7 @@ for u, err := range client.Users.All(ctx, &management.ListUsersParams{Search: "a
 - **Credentials.** `Credential` is a `pontive.SecretKey` (the instance's `pontive_sk_…` key, which names its instance and region), a `pontive.TokenFunc`, or `pontive.ClientCredentials` (a service account's, exchanged at `Issuer` and cached). The region picks `https://api.{region}.pontive.com` and the `authz.` and `ingest.` hosts beside it; `ManagementURL` overrides it.
 - **Shape.** Services and methods follow the API's namespaces and operation ids: `client.Users.ListSessions`, `client.Billing.Invoices.GetPDF`, `client.Authn.PasswordPolicy.Update`. Optional body fields are pointers (`management.Ptr`); query and header parameters are a `…Params` struct whose zero values are left out.
 - **Retries.** A 429, a 5xx or a network failure is retried twice with backoff, honouring `Retry-After`, when the call is safe to repeat: any method but `POST`, or a `POST` that takes an idempotency key, which the client sets for you (`management.WithIdempotencyKey` to choose it).
-- **Errors.** A refusal is an `*management.APIError` with the API's `Code`, `Message`, `Details` and `RequestID`; `errors.Is(err, management.ErrNotFound)` and the other sentinels match by status. Actor limits' refusals match their own beside their status's: `ErrActorLimitConflict`, `ErrActorLimitQuotaReached` and `ErrActorLimitFromPlan` (409), `ErrActorLimitNotAllowed` and `ErrActorLimitNotEditable` (403), `ErrActorLimitTargetInvalid` and `ErrActorLimitMeasureUnsupported` (422). So do `ErrInstalledAgentLimitReached` (409) and the catalog templates' `ErrTemplateNotFound` (404) and `ErrTemplateParametersInvalid` (422).
+- **Errors.** A refusal is an `*management.APIError` with the API's `Code`, `Message`, `Details` and `RequestID`; `errors.Is(err, management.ErrNotFound)` and the other sentinels match by status. Actor limits' refusals match their own beside their status's: `ErrActorLimitConflict`, `ErrActorLimitQuotaReached` and `ErrActorLimitFromPlan` (409), `ErrActorLimitNotAllowed` and `ErrActorLimitNotEditable` (403), `ErrActorLimitTargetInvalid` and `ErrActorLimitMeasureUnsupported` (422). So do `ErrInstalledAgentLimitReached` (409), the catalog templates' `ErrTemplateNotFound` (404) and `ErrTemplateParametersInvalid` (422), and the catalog import's `ErrEffectiveAtBeforeRates` (422).
 - **Null.** An optional request field is a pointer, set with `management.Ptr`, and nil leaves it out. Only a field where null clears something, an update's field the API resets when it is null, is a `management.Nullable[T]`, because it has three states a pointer cannot tell apart: its zero value leaves the field out, so the API keeps what it has, `management.Null[T]()` sends null, which clears it, and `management.Value(v)` sends `v`, as in `&management.UpdateAgentRequest{JWKSURI: management.Null[string]()}` or `&management.UpdateActorLimitRequest{WarnAt: management.Value([]int64{50, 80})}`. An answer's field that may be null is a pointer, nil when null, such as an actor limit's `Used`.
 - **Lists in requests.** A nil slice or map is left out; an empty one is sent as `[]` or `{}`, which clears a list the API replaces whole, such as an agent's `Metadata`.
 - **Headers.** `management.OnResponse(func(*http.Response))` reads a response header, such as the `ETag` an `If-Match` update needs.
@@ -372,27 +372,51 @@ The client is generated from the management API's OpenAPI documents; `zz_generat
 
 ### Catalog templates
 
-Billing renders ready-made catalogs, such as `ai_credits_starter`: prepaid AI credits over token meters, priced per model from the providers' list prices, with a free plan, a per-seat plan and an agents add-on, which `billing/ai` meters LLM calls against. Render one with your parameters and import it with mode `create_only`, which adds what your catalog lacks and never changes what it has:
+Billing renders ready-made catalogs, such as `ai_credits_starter`: prepaid AI credits over token meters, priced per model from the providers' list prices, with a free plan, a per-seat plan and an agents add-on, which `billing/ai` meters LLM calls against. Import one by reference: name the template and your parameters, and billing renders it and imports what it rendered, so the document never passes through your code. `management.TemplateImportRequest` is that import with mode `create_only`, which adds what your catalog lacks and never changes what it has:
 
 ```go
 for t, err := range client.Billing.Catalog.Templates.All(ctx, nil) {
 	// t.Key, t.Version, t.Versions, t.Parameters: each one's Key, Type, Required, DefaultValue, Min, Max, Values
 }
 
-rendered, err := client.Billing.Catalog.Templates.Render(ctx, management.TemplateAICreditsStarter, &management.RenderCatalogTemplateRequest{
-	Parameters: map[string]any{"currency": "EUR", "key_prefix": "ai", "markup": "0.25"}, // the rest at their defaults
+req := management.TemplateImportRequest(management.TemplateAICreditsStarter, map[string]any{
+	"currency": "EUR", "key_prefix": "ai", "markup": "0.25", // the rest at their defaults
 })
-req := rendered.ImportRequest() // mode create_only, a dry run
-plan, err := client.Billing.Catalog.Import(ctx, req)
+plan, err := client.Billing.Catalog.Import(ctx, req) // a dry run of the latest version
 // plan.Created, plan.Conflicts: an object the catalog has already, with a difference
+// plan.Template: the version billing rendered, and every parameter with its default resolved
+req.Template.Version = management.Ptr(plan.Template.Version) // apply what the dry run planned
 req.DryRun = management.Ptr(false)
 _, err = client.Billing.Catalog.Import(ctx, req)
 ```
 
-- **Versions.** `Version` picks one of `t.Versions`, `YYYY-MM`; unset is the latest. A released version never changes, so a render is the same tomorrow.
-- **Parameters.** A decimal is given as a string, a list as `[]string`, and one left out takes its default. An unknown template or version matches `management.ErrTemplateNotFound`; a parameter out of range `management.ErrTemplateParametersInvalid`, with one `Details` entry per parameter, its `Field` `parameters.<key>`.
-- **The document** is an ordinary catalog document, headed by the template's key and version, which the import's `catalog.imported` event and audit entry repeat. It has no catalog rules, which stay yours.
-- **The key.** Listing and rendering need `sys:billing:read` and write nothing; the import needs `sys:billing:manage`. [`examples/templates`](examples/templates) does it from the command line.
+Billing records every applied import of a template. To update to a newer version, apply it with the parameters of the newest import under your key prefix, so your markup and credit price stay yours: defaults in their place would reprice every model.
+
+```go
+var previous *management.CatalogTemplateImport
+for rec, err := range client.Billing.Catalog.Templates.AllImports(ctx, management.TemplateAICreditsStarter, nil) {
+	if err != nil {
+		return err
+	}
+	if rec.KeyPrefix != nil && *rec.KeyPrefix == "ai" { // newest first
+		previous = &rec
+		break
+	}
+}
+req := management.TemplateImportRequest(previous.Key, previous.Parameters)
+req.Mode = management.Ptr(management.ImportModeApply)
+plan, err := client.Billing.Catalog.Import(ctx, req) // plan.Changed: the rates the newer version changes
+req.Template.Version = management.Ptr(plan.Template.Version)
+req.DryRun = management.Ptr(false)
+_, err = client.Billing.Catalog.Import(ctx, req)
+```
+
+- **Versions.** `req.Template.Version` names one of `t.Versions`, `YYYY-MM`; unset is the latest, which only a dry run or a `create_only` import may take: an apply that is not a dry run names its version, so what the dry run planned is what applies, whatever billing release comes between. A released version is never removed or changed, and `Templates.GetVersion(ctx, key, version)` reads an older one's parameters. Applying an older version is no rollback: it only appends its prices from `EffectiveAt`, and models a newer version added stay.
+- **Parameters.** A decimal is given as a string, a list as `[]string`, and one left out takes its default. An unknown template or version matches `management.ErrTemplateNotFound`; a parameter out of range `management.ErrTemplateParametersInvalid`, with one `Details` entry per parameter, its `Field` `template.parameters.<key>`.
+- **`EffectiveAt`** is when changed rates start, now when unset. One that would leave a rate series unpriced, for a template any before the first of its version's month on a rate card priced earlier, matches `management.ErrEffectiveAtBeforeRates`, a 422, on a dry run too. A future one schedules the change: until then a model new in the version is priced at the rate card's default rate.
+- **The record.** `Templates.ListImports` and `AllImports` answer each applied import, newest first: its `Version`, `Parameters`, `KeyPrefix`, `Mode`, `Source`, `EffectiveAt`, `CreatedAt` and `Actor`. A dry run is never recorded.
+- **Render.** `Templates.Render` still answers the document, headed by the template's key, version and parameters, to read or edit; `rendered.ImportRequest()` imports it `create_only` as a document. It has no catalog rules, which stay yours.
+- **The key.** Listing, reading and rendering need `sys:billing:read` and write nothing; the import needs `sys:billing:manage`. [`examples/templates`](examples/templates) does it from the command line, `-update` included.
 
 ### Agents pricing and installed-agent limits
 

@@ -1,7 +1,7 @@
 package management
 
 // The catalog templates billing renders (pontive-spec 57 §7.1, §7.2), the
-// template of Billing.Catalog.Templates.Render.
+// template of Billing.Catalog.Templates.Render and of [TemplateImportRequest].
 const (
 	// TemplateAICreditsStarter is prepaid AI credits over token meters,
 	// priced per model from the providers' list prices, with a free plan, a
@@ -53,4 +53,32 @@ func (t *CatalogTemplate) Parameter(key string) *CatalogTemplateParameter {
 // to apply the plan.
 func (r *RenderCatalogTemplateResponse) ImportRequest() *ImportCatalogRequest {
 	return &ImportCatalogRequest{Document: r.Document, Mode: Ptr(ImportModeCreateOnly)}
+}
+
+// TemplateImportRequest is the request that imports the catalog template key
+// by reference, rendered with parameters: billing renders it as
+// Billing.Catalog.Templates.Render does and imports what it rendered, so the
+// document never passes through the caller. A parameter left out takes its
+// default.
+//
+// Its mode is create_only, as [RenderCatalogTemplateResponse.ImportRequest]'s
+// is; set Mode to Ptr(ImportModeApply) to update what the catalog has, such
+// as to a newer version with the parameters of the newest of
+// Billing.Catalog.Templates.ListImports for the key prefix. Template.Version
+// is unset, the latest, and DryRun is unset, which the API takes as true. An
+// apply that is not a dry run must name its version, so what the dry run
+// planned is what applies: plan first, then pin the version the plan's
+// Template echoes and set DryRun to Ptr(false).
+//
+//	req := management.TemplateImportRequest(management.TemplateAICreditsStarter, map[string]any{"currency": "EUR"})
+//	plan, err := client.Billing.Catalog.Import(ctx, req) // a dry run of the latest version
+//	…
+//	req.Template.Version = management.Ptr(plan.Template.Version)
+//	req.DryRun = management.Ptr(false)
+//	_, err = client.Billing.Catalog.Import(ctx, req)
+func TemplateImportRequest(key string, parameters map[string]any) *ImportCatalogRequest {
+	return &ImportCatalogRequest{
+		Template: &CatalogTemplateReferenceInput{Key: Ptr(key), Parameters: parameters},
+		Mode:     Ptr(ImportModeCreateOnly),
+	}
 }

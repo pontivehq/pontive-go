@@ -106,6 +106,56 @@ func ExampleBillingCatalogTemplatesService_Render() {
 	}
 }
 
+// Import the AI credits starter by reference, so the document never passes
+// through the client: a dry run of the latest version, then the version the
+// plan rendered applied. A later update to a newer version reuses the
+// parameters of the newest import under the same key prefix.
+func ExampleTemplateImportRequest() {
+	ctx := context.Background()
+	client, _ := management.New(management.Config{})
+
+	req := management.TemplateImportRequest(management.TemplateAICreditsStarter, map[string]any{
+		"currency": "EUR", "key_prefix": "ai", "markup": "0.25",
+	})
+	plan, err := client.Billing.Catalog.Import(ctx, req) // a dry run, mode create_only
+	if err != nil {
+		log.Fatal(err)
+	}
+	if len(plan.Conflicts) > 0 {
+		log.Fatalf("the catalog has %d of these objects already", len(plan.Conflicts))
+	}
+	req.Template.Version = management.Ptr(plan.Template.Version)
+	req.DryRun = management.Ptr(false)
+	if _, err := client.Billing.Catalog.Import(ctx, req); err != nil {
+		log.Fatal(err)
+	}
+
+	// Later: update to the latest version with the parameters given then.
+	for rec, err := range client.Billing.Catalog.Templates.AllImports(ctx, management.TemplateAICreditsStarter, nil) {
+		if err != nil {
+			log.Fatal(err)
+		}
+		if rec.KeyPrefix == nil || *rec.KeyPrefix != "ai" {
+			continue
+		}
+		update := management.TemplateImportRequest(rec.Key, rec.Parameters)
+		update.Mode = management.Ptr(management.ImportModeApply)
+		plan, err := client.Billing.Catalog.Import(ctx, update)
+		if errors.Is(err, management.ErrEffectiveAtBeforeRates) {
+			log.Fatal(err) // its message names the earliest effective_at that leaves no gap
+		}
+		if err != nil {
+			log.Fatal(err)
+		}
+		update.Template.Version = management.Ptr(plan.Template.Version)
+		update.DryRun = management.Ptr(false)
+		if _, err := client.Billing.Catalog.Import(ctx, update); err != nil {
+			log.Fatal(err)
+		}
+		break // the newest first
+	}
+}
+
 // Cap the agents an organization installs, and tell the user which limit
 // refused an install.
 func ExampleAPIError_InstalledAgentLimitReached() {

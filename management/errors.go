@@ -123,8 +123,9 @@ var (
 	ErrConsumeBusy = errors.New("pontive: consume_busy")
 )
 
-// The installed-agent limit's refusal and the catalog templates' (pontive-spec
-// 57 §6.5, §7.2), each matched by errors.Is beside its status's sentinel.
+// The installed-agent limit's refusal, the catalog templates' and the catalog
+// import's (pontive-spec 57 §6.5, §7.2; 34, Catalog templates), each matched
+// by errors.Is beside its status's sentinel.
 var (
 	// ErrInstalledAgentLimitReached, a 409: an install, an organization
 	// agent's creation or a resume would take the organization past one of
@@ -135,10 +136,19 @@ var (
 	// ErrTemplateNotFound, a 404: no catalog template, or no version of it,
 	// by the key or version given.
 	ErrTemplateNotFound = errors.New("pontive: template_not_found")
-	// ErrTemplateParametersInvalid, a 422: a render's parameter is unknown
-	// or out of range, or a required one is missing. Details hold one entry
-	// per parameter, its Field parameters.<key>.
+	// ErrTemplateParametersInvalid, a 422: a render's or an import's
+	// parameter is unknown or out of range, or a required one is missing.
+	// Details hold one entry per parameter, its Field parameters.<key> on a
+	// render and template.parameters.<key> on an import by reference.
 	ErrTemplateParametersInvalid = errors.New("pontive: template_parameters_invalid")
+	// ErrEffectiveAtBeforeRates, a 422: a catalog import's effective_at would
+	// end a rate series on a rate card the instance has while the document's
+	// first rate of that series starts later, leaving the series unpriced in
+	// between; for a template, any effective_at before the first of its
+	// version's month on a card priced earlier. Param is effective_at, and
+	// the message names the earliest effective_at that leaves no gap.
+	// Refused on a dry run too; a create_only import never is.
+	ErrEffectiveAtBeforeRates = errors.New("pontive: effective_at_before_rates")
 )
 
 // The codes of the refusals above, as APIError.Code carries them.
@@ -154,6 +164,7 @@ const (
 	CodeInstalledAgentLimitReached   = "installed_agent_limit_reached"
 	CodeTemplateNotFound             = "template_not_found"
 	CodeTemplateParametersInvalid    = "template_parameters_invalid"
+	CodeEffectiveAtBeforeRates       = "effective_at_before_rates"
 )
 
 // coded is each code sentinel's status and code: a code matches only with
@@ -173,6 +184,7 @@ var coded = map[error]struct {
 	ErrInstalledAgentLimitReached:   {http.StatusConflict, CodeInstalledAgentLimitReached},
 	ErrTemplateNotFound:             {http.StatusNotFound, CodeTemplateNotFound},
 	ErrTemplateParametersInvalid:    {http.StatusUnprocessableEntity, CodeTemplateParametersInvalid},
+	ErrEffectiveAtBeforeRates:       {http.StatusUnprocessableEntity, CodeEffectiveAtBeforeRates},
 }
 
 // Is matches the sentinel for the error's status, and for a code with a

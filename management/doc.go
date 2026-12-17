@@ -63,8 +63,10 @@
 // consume still busy after the retries matches [ErrConsumeBusy], and
 // [APIError.RetryAfter] says when to try again. An install past an
 // organization's installed-agent limit matches
-// [ErrInstalledAgentLimitReached], and a catalog template's render
-// [ErrTemplateNotFound] or [ErrTemplateParametersInvalid].
+// [ErrInstalledAgentLimitReached], a catalog template's render or import
+// [ErrTemplateNotFound] or [ErrTemplateParametersInvalid], and a catalog
+// import whose effective_at would leave a rate series unpriced
+// [ErrEffectiveAtBeforeRates].
 //
 // # Entitlement decisions
 //
@@ -103,11 +105,27 @@
 // # Catalog templates
 //
 // Billing.Catalog.Templates lists the catalog templates billing renders,
-// such as [TemplateAICreditsStarter], with their parameters, and Render
-// renders one into an ordinary catalog document. Import it with mode
+// such as [TemplateAICreditsStarter], with their parameters; GetVersion
+// reads one version's, an older one's included; ListImports and AllImports
+// answer billing's record of a template's applied imports, newest first.
+// Billing.Catalog.Import imports a template by reference:
+// [TemplateImportRequest] names it and its parameters, with mode
 // [ImportModeCreateOnly], which adds what the catalog lacks and never
-// changes what it has: [RenderCatalogTemplateResponse.ImportRequest] is
-// that import, a dry run until DryRun is set to false.
+// changes what it has, and billing renders and imports it, a dry run until
+// DryRun is set to false. An apply that is not a dry run names its version,
+// the one the dry run's plan echoes:
+//
+//	req := management.TemplateImportRequest(management.TemplateAICreditsStarter, map[string]any{"currency": "EUR"})
+//	plan, err := client.Billing.Catalog.Import(ctx, req)
+//	…
+//	req.Template.Version = management.Ptr(plan.Template.Version)
+//	req.DryRun = management.Ptr(false)
+//	_, err = client.Billing.Catalog.Import(ctx, req)
+//
+// An update to a newer version is mode [ImportModeApply] with the
+// parameters of the newest import under its key prefix. Render renders a
+// template into an ordinary catalog document instead, and
+// [RenderCatalogTemplateResponse.ImportRequest] imports that document.
 //
 // [pontive.SecretKey]: https://pkg.go.dev/github.com/pontivehq/pontive-go#SecretKey
 // [pontive.TokenFunc]: https://pkg.go.dev/github.com/pontivehq/pontive-go#TokenFunc
