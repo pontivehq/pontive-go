@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.23.5](https://github.com/pontivehq/pontive-go/compare/v0.23.4...v0.23.5) (2026-12-17)
+
+
+### Bug Fixes
+
+* CheckMCPHeaders compares Mcp-Name whenever it is sent, with or without Mcp-Method ([c714975](https://github.com/pontivehq/pontive-go/commit/c7149755289a78135f5d7b10347a9183c6b65080))
+* **decisions:** every decision sends its call_digest and audience, and answers the replay refusals ([457e336](https://github.com/pontivehq/pontive-go/commit/457e3366b2b9e178e2491a001597f611e3d81d08))
+* **management:** regenerate from management-api 1.180.6, where a decision requires its call_digest ([0c0ab30](https://github.com/pontivehq/pontive-go/commit/0c0ab30d5b602bc6c865e779e087464631a8913a))
+* **management:** regenerate from management-api 763125bd, and the two replay codes ([c622b95](https://github.com/pontivehq/pontive-go/commit/c622b9554d2f5e74a4978ebcecf137ef00956a87))
+* **resourceserver:** a check by token names the API the token was verified for ([b624b90](https://github.com/pontivehq/pontive-go/commit/b624b9096127966a97ad438e6f3a2ac1940299b4))
+
 ## [0.23.4](https://github.com/pontivehq/pontive-go/compare/v0.23.3...v0.23.4) (2026-12-17)
 
 
