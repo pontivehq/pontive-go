@@ -130,7 +130,8 @@
 // [Client.ConsumeMiddleware] and [Client.HoldMiddleware] hold a net/http
 // route to one paid call, behind resourceserver's RequireBearer, and name
 // the call by the http.ServeMux pattern the request matched when the
-// request build makes sets none. The MCP adapter is resourceserver/mcpsdk's
+// request build makes sets none; a server that matched the route itself,
+// such as a gateway, names it with [RouteCallFor]. The MCP adapter is resourceserver/mcpsdk's
 // ToolDecisions, a per-tool map: its call is the tool's name and arguments,
 // and its transaction id the map's, else the call's idempotency_key
 // argument ([IdempotencyKeyArgument], [ToolTransactionID]), else the MCP

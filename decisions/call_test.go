@@ -7,8 +7,11 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
+	"reflect"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/pontivehq/pontive-go/approval"
@@ -95,6 +98,75 @@ func checkRouteVector(t *testing.T, v callDigestVector) {
 	}
 	if d, err := got.Digest(); err != nil || d != v.CallDigest {
 		t.Fatalf("the route's digest %s, %v; want %s", d, err, v.CallDigest)
+	}
+
+	// RouteCallFor, from the method, the template, the path parameters a
+	// gateway matched and the query as sent, gives the same call.
+	path, rawQuery, _ := strings.Cut(v.Route.Target, "?")
+	params := map[string]string{}
+	segments := strings.Split(path, "/")
+	for i, seg := range strings.Split(v.Route.Template, "/") {
+		if name, ok := strings.CutPrefix(seg, "{"); ok {
+			value, err := url.PathUnescape(segments[i])
+			if err != nil {
+				t.Fatal(err)
+			}
+			params[strings.TrimSuffix(name, "}")] = value
+		}
+	}
+	method := strings.ToLower(v.Route.Method)
+	built, err := RouteCallFor(method, v.Route.Template, params, rawQuery)
+	if err != nil || !reflect.DeepEqual(built, got) {
+		t.Fatalf("RouteCallFor %#v, %v\nwant RouteCall's %#v", built, err, got)
+	}
+	if d, err := built.Digest(); err != nil || d != v.CallDigest {
+		t.Fatalf("RouteCallFor's digest %s, %v; want %s", d, err, v.CallDigest)
+	}
+}
+
+// RouteCallFor writes a template as RouteCall writes a pattern's, and
+// tells the caller's query from the server's mistakes.
+func TestRouteCallFor(t *testing.T) {
+	// A wildcard to the path's end, and {$}, as http.ServeMux routes them.
+	for _, c := range []struct {
+		pattern, template, target string
+		params                    map[string]string
+	}{
+		{"GET /v1/files/{path...}", "/v1/files/{path...}", "/v1/files/a/b%20c.txt?v=2", map[string]string{"path": "a/b c.txt"}},
+		{"GET /v1/reports/{$}", "/v1/reports/{$}", "/v1/reports/", nil},
+		{"POST /v1/{org}/members/{user}", "/v1/{org}/members/{user}", "/v1/org_1/members/user_1", map[string]string{"org": "org_1", "user": "user_1"}},
+	} {
+		var want Call
+		mux := http.NewServeMux()
+		mux.HandleFunc(c.pattern, func(w http.ResponseWriter, r *http.Request) { want, _ = RouteCall(r) })
+		method, _, _ := strings.Cut(c.pattern, " ")
+		mux.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(method, c.target, nil))
+		_, rawQuery, _ := strings.Cut(c.target, "?")
+		got, err := RouteCallFor(method, c.template, c.params, rawQuery)
+		if err != nil || want.Name == "" || !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: %#v, %v; want %#v", c.pattern, got, err, want)
+		}
+	}
+
+	// A query that does not decode is the caller's.
+	if _, err := RouteCallFor("POST", "/v1/invoices/{id}/pay", map[string]string{"id": "INV-1"}, "a=%zz"); !errors.Is(err, ErrInvalidRequest) {
+		t.Fatalf("a query that does not decode: %v", err)
+	}
+	// The rest are the server's.
+	for name, c := range map[string]struct {
+		method, template string
+		params           map[string]string
+	}{
+		"no method":            {"", "/v1/invoices/{id}/pay", map[string]string{"id": "INV-1"}},
+		"no leading slash":     {"POST", "v1/invoices/{id}/pay", map[string]string{"id": "INV-1"}},
+		"a pattern":            {"POST", "POST /v1/invoices/{id}/pay", map[string]string{"id": "INV-1"}},
+		"a parameter missing":  {"POST", "/v1/invoices/{id}/pay", nil},
+		"a parameter too many": {"POST", "/v1/invoices/{id}/pay", map[string]string{"id": "INV-1", "org": "org_1"}},
+		"a parameter misnamed": {"POST", "/v1/invoices/{id}/pay", map[string]string{"invoice": "INV-1"}},
+	} {
+		if _, err := RouteCallFor(c.method, c.template, c.params, ""); err == nil || errors.Is(err, ErrInvalidRequest) {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }
 

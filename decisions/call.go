@@ -89,6 +89,49 @@ func RouteCall(r *http.Request) (Call, error) {
 	return routeCallOf(r, Call{})
 }
 
+// RouteCallFor is the call of a route named by its parts, for a server that
+// matched the route itself rather than by an http.ServeMux pattern, such as
+// a gateway reading its own map: the Call RouteCall gives a request routed
+// to the same route, and so the same digest. method is the request's,
+// written in uppercase. template is the route's path template from the
+// server's root, "/v1/invoices/{id}/pay", in which a {name...} wildcard is
+// written {name} and {$} is dropped, as RouteCall writes a pattern's.
+// params are the values of its path parameters, each decoded, and no
+// other. rawQuery is the request's query as sent, without the '?', decoded
+// as [RouteArguments] decodes one.
+//
+// A query that does not decode is ErrInvalidRequest, the caller's to fix.
+// No method, a template that does not start with '/', and params that do
+// not name the template's path parameters exactly are the server's, and
+// are not ErrInvalidRequest.
+func RouteCallFor(method, template string, params map[string]string, rawQuery string) (Call, error) {
+	if method == "" {
+		return Call{}, errors.New("decisions: RouteCallFor needs the request's method")
+	}
+	if !strings.HasPrefix(template, "/") {
+		return Call{}, fmt.Errorf("decisions: the route template %q does not start with /", template)
+	}
+	template, names := pathTemplate(template)
+	path := make(map[string]string, len(names))
+	for _, n := range names {
+		v, ok := params[n]
+		if !ok {
+			return Call{}, fmt.Errorf("decisions: the route template's path parameter {%s} has no value", n)
+		}
+		path[n] = v
+	}
+	for n := range params {
+		if _, ok := path[n]; !ok {
+			return Call{}, fmt.Errorf("decisions: the path parameter %q is not one of the route template's", n)
+		}
+	}
+	args, err := routeArguments(path, rawQuery)
+	if err != nil {
+		return Call{}, err
+	}
+	return Call{Name: strings.ToUpper(method) + " " + template, Arguments: args}, nil
+}
+
 // RouteArguments are a route's details as a call digests them by default:
 // {"path": {name: value}, "query": {name: [values]}}, each path parameter
 // of the pattern the request matched decoded, and the query decoded as
@@ -101,9 +144,19 @@ func RouteArguments(r *http.Request) (map[string]any, error) {
 	for _, n := range names {
 		path[n] = r.PathValue(n)
 	}
+	rawQuery := ""
+	if r.URL != nil {
+		rawQuery = r.URL.RawQuery
+	}
+	return routeArguments(path, rawQuery)
+}
+
+// routeArguments are RouteArguments of a route's decoded path parameters
+// and its query as sent.
+func routeArguments(path map[string]string, rawQuery string) (map[string]any, error) {
 	query := map[string][]string{}
-	if r.URL != nil && r.URL.RawQuery != "" {
-		q, err := url.ParseQuery(r.URL.RawQuery)
+	if rawQuery != "" {
+		q, err := url.ParseQuery(rawQuery)
 		if err != nil {
 			return nil, fmt.Errorf("%w: the query does not decode: %w", ErrInvalidRequest, err)
 		}
@@ -124,7 +177,13 @@ func routeTemplate(pattern string) (template string, names []string, ok bool) {
 	if slash < 0 {
 		return "", nil, false
 	}
-	rest = rest[slash:]
+	template, names = pathTemplate(rest[slash:])
+	return template, names, true
+}
+
+// pathTemplate is a path from the server's root with each wildcard written
+// {name} and {$} dropped, and its wildcards' names.
+func pathTemplate(rest string) (template string, names []string) {
 	var b strings.Builder
 	for rest != "" {
 		open := strings.IndexByte(rest, '{')
@@ -145,7 +204,7 @@ func routeTemplate(pattern string) (template string, names []string, ok bool) {
 		}
 		rest = rest[open+closing+1:]
 	}
-	return b.String(), names, true
+	return b.String(), names
 }
 
 // ToolTransactionID is a paid MCP tool call's transaction id, in the order
