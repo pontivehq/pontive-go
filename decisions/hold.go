@@ -296,7 +296,7 @@ func (h *Hold) planLate(lines []SettleLine) (*holds.SettleWrite, error) {
 // zero, under the id the hold's settle would have given its event, then
 // the release by transaction id of a hold that may have landed.
 func (h *Hold) settleLater(late *holds.SettleWrite) error {
-	return h.c.run(time.Now().Add(ttlOr(h.req.TTL)), func(ctx context.Context) error {
+	return h.c.runLate(time.Now().Add(ttlOr(h.req.TTL)), func(ctx context.Context) error {
 		if err := resolvable(h.payer); err != nil {
 			return err
 		}
@@ -313,7 +313,7 @@ func (h *Hold) settleLater(late *holds.SettleWrite) error {
 func (c *Client) consumeLater(p *resourceserver.Principal, req ConsumeRequest, payer holds.Payer, callDigest string) {
 	line := holds.Line{Feature: req.Feature, Quantity: req.Quantity, EventType: req.EventType, Properties: req.Properties}
 	late := holds.Late{API: c.api, Payer: payer, Attribution: attribution(p), TransactionID: req.TransactionID, CallDigest: callDigest}
-	err := c.run(time.Now().Add(defaultHoldTTL), func(ctx context.Context) error {
+	err := c.runLate(time.Now().Add(defaultHoldTTL), func(ctx context.Context) error {
 		if err := resolvable(payer); err != nil {
 			return err
 		}
@@ -358,6 +358,26 @@ func (c *Client) releaseByTransaction(payer holds.Payer, transactionID string, t
 // run sends call in the background, off the response path.
 func (c *Client) run(until time.Time, call func(context.Context) error, failed func(error) error) error {
 	_, err := c.queue.Run(until, call, failed)
+	return err
+}
+
+// runLate sends a late write as run does, counted in PendingLateWrites from
+// now until billing records it or it is given up, before it is reported.
+func (c *Client) runLate(until time.Time, call func(context.Context) error, failed func(error) error) error {
+	c.late.Add(1)
+	err := c.run(until, func(ctx context.Context) error {
+		err := call(ctx)
+		if err == nil {
+			c.late.Add(-1)
+		}
+		return err
+	}, func(err error) error {
+		c.late.Add(-1)
+		return failed(err)
+	})
+	if err != nil {
+		c.late.Add(-1)
+	}
 	return err
 }
 

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/pontivehq/pontive-go/approval"
@@ -102,6 +103,8 @@ type Client struct {
 	logger      *slog.Logger
 	memory      *holds.Memory
 	queue       *holds.Queue
+	// late counts the late writes queued and not yet recorded or given up.
+	late atomic.Int64
 }
 
 // New returns a client.
@@ -134,6 +137,18 @@ func New(cfg Config) (*Client, error) {
 // delivered or reported to OnError, or ctx ends.
 func (c *Client) Flush(ctx context.Context) error {
 	return c.queue.Wait(ctx)
+}
+
+// PendingLateWrites is how many late writes the client holds in memory:
+// the usage of calls let through while billing did not answer
+// ([Decision].Unavailable), queued and not yet recorded by billing or given
+// up. A consume-mode call's is queued by its decision, a hold's by its
+// Settle, one for all its lines. Each leaves the count once billing records
+// it, or when it is given up and reported to OnError; Flush and Close wait
+// for them. Read it for a gauge, or before Close to say what a shutdown
+// waits for.
+func (c *Client) PendingLateWrites() int {
+	return int(c.late.Load())
 }
 
 // Close stops taking settles and releases, and waits for what is pending.
