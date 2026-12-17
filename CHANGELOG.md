@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.23.8](https://github.com/pontivehq/pontive-go/compare/v0.23.7...v0.23.8) (2026-12-17)
+
+
+### Bug Fixes
+
+* **platform:** regenerate from management-api v1.180.8 and platform-management-api v1.69.1, the instance's powered_by_badge ([fa88d69](https://github.com/pontivehq/pontive-go/commit/fa88d69e42e5ad7ae8e807bcc5811d1844b71f24))
+
 ## [0.23.7](https://github.com/pontivehq/pontive-go/compare/v0.23.6...v0.23.7) (2026-12-17)
 
 
