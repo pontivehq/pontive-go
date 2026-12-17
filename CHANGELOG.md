@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.23.1](https://github.com/pontivehq/pontive-go/compare/v0.23.0...v0.23.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* the management client from management-api v1.180.1, whose sign-up fields are login_ids ([309e40c](https://github.com/pontivehq/pontive-go/commit/309e40cef1414ec1afb242139acbdf7ac86377ed))
+
 ## [0.23.0](https://github.com/pontivehq/pontive-go/compare/v0.22.1...v0.23.0) (2026-12-16)
 
 
