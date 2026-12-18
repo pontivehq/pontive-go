@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -149,7 +150,8 @@ func TestRouteCallFor(t *testing.T) {
 	}
 
 	// A query that does not decode is the caller's.
-	if _, err := RouteCallFor("POST", "/v1/invoices/{id}/pay", map[string]string{"id": "INV-1"}, "a=%zz"); !errors.Is(err, ErrInvalidRequest) {
+	_, err := RouteCallFor("POST", "/v1/invoices/{id}/pay", map[string]string{"id": "INV-1"}, "a=%zz")
+	if caller := (*CallerError)(nil); !errors.Is(err, ErrInvalidRequest) || !errors.As(err, &caller) || caller.Message != "the call's query string does not decode" {
 		t.Fatalf("a query that does not decode: %v", err)
 	}
 	// The rest are the server's.
@@ -164,7 +166,7 @@ func TestRouteCallFor(t *testing.T) {
 		"a parameter too many": {"POST", "/v1/invoices/{id}/pay", map[string]string{"id": "INV-1", "org": "org_1"}},
 		"a parameter misnamed": {"POST", "/v1/invoices/{id}/pay", map[string]string{"invoice": "INV-1"}},
 	} {
-		if _, err := RouteCallFor(c.method, c.template, c.params, ""); err == nil || errors.Is(err, ErrInvalidRequest) {
+		if _, err := RouteCallFor(c.method, c.template, c.params, ""); err == nil || errors.Is(err, ErrInvalidRequest) || errors.As(err, new(*CallerError)) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
@@ -200,14 +202,29 @@ func TestRouteCallNeedsAPattern(t *testing.T) {
 }
 
 func TestCallDigestRefuses(t *testing.T) {
-	for name, c := range map[string]Call{
-		"no name":                {Arguments: map[string]any{"a": 1}},
-		"arguments not JSON":     {Name: "pay_invoice", Arguments: make(chan int)},
-		"a member named twice":   {Name: "pay_invoice", Arguments: json.RawMessage(`{"invoice_id":"INV-1","invoice_id":"INV-2"}`)},
-		"a number JSON can't be": {Name: "pay_invoice", Arguments: json.RawMessage(`{"n":1e400}`)},
+	const notJSON = "the call's arguments do not decode"
+	const notCanonical = "the call's arguments cannot be canonicalized: a member is named twice, a number is out of range, or a string is not UTF-8"
+	for name, c := range map[string]struct {
+		call Call
+		// caller is the *CallerError's Message; "" for the server's.
+		caller string
+	}{
+		"no name":                      {Call{Arguments: map[string]any{"a": 1}}, ""},
+		"arguments not JSON":           {Call{Name: "pay_invoice", Arguments: make(chan int)}, ""},
+		"a NaN":                        {Call{Name: "pay_invoice", Arguments: map[string]any{"n": math.NaN()}}, ""},
+		"a member named twice":         {Call{Name: "pay_invoice", Arguments: json.RawMessage(`{"invoice_id":"INV-1","invoice_id":"INV-2"}`)}, notCanonical},
+		"a number JSON can't be":       {Call{Name: "pay_invoice", Arguments: json.RawMessage(`{"n":1e400}`)}, notCanonical},
+		"JSON as received, not JSON":   {Call{Name: "pay_invoice", Arguments: json.RawMessage(`{"invoice_id":`)}, notJSON},
+		"a body in a map, not JSON":    {Call{Name: "POST /v1/invoices/{id}/pay", Arguments: map[string]any{"body": json.RawMessage(`{"a"`)}}, notJSON},
+		"a body in a map, named twice": {Call{Name: "POST /v1/invoices/{id}/pay", Arguments: map[string]any{"body": json.RawMessage(`{"a":1,"a":2}`)}}, notCanonical},
 	} {
-		if d, err := c.Digest(); !errors.Is(err, ErrInvalidRequest) {
+		d, err := c.call.Digest()
+		if !errors.Is(err, ErrInvalidRequest) {
 			t.Errorf("%s: %q, %v; want ErrInvalidRequest", name, d, err)
+		}
+		caller := (*CallerError)(nil)
+		if errors.As(err, &caller) != (c.caller != "") || (caller != nil && caller.Message != c.caller) {
+			t.Errorf("%s: %v; want the caller's %q", name, err, c.caller)
 		}
 	}
 	// A map and the same JSON digest alike.
@@ -229,7 +246,8 @@ func TestToolTransactionID(t *testing.T) {
 		{"the map's wins", "txn_mapped", `{"idempotency_key":"key_1"}`, "s1", "7", "txn_mapped", nil},
 		{"the argument", "", `{"invoice_id":"INV-1","idempotency_key":"key_1"}`, "s1", "7", "key_1", nil},
 		{"the argument, stateless", "", `{"idempotency_key":"key_1"}`, "", "7", "key_1", nil},
-		{"an escaped argument", "", `{"idempotency_key":"kéy"}`, "", "7", "kéy", nil},
+		{"an escaped argument", "", `{"idempotency_key":"k\u0065y"}`, "", "7", "key", nil},
+		{"an argument of 128 characters", "", `{"idempotency_key":"` + strings.Repeat("k", 128) + `"}`, "", "7", strings.Repeat("k", 128), nil},
 		{"an empty argument is none", "", `{"idempotency_key":""}`, "s1", "7", s1 + ":7", nil},
 		{"a number argument is none", "", `{"idempotency_key":42}`, "s1", "7", s1 + ":7", nil},
 		{"a null argument is none", "", `{"idempotency_key":null}`, "s1", "7", s1 + ":7", nil},
@@ -245,12 +263,35 @@ func TestToolTransactionID(t *testing.T) {
 		{"the argument named twice", "", `{"idempotency_key":"a","idempotency_key":"b"}`, "s1", "7", "", ErrInvalidRequest},
 		{"arguments that do not decode", "", `{"idempotency_key":`, "s1", "7", "", ErrInvalidRequest},
 		{"arguments that do not decode, the map's id given", "txn_mapped", `{"idempotency_key":`, "s1", "7", "txn_mapped", nil},
+		{"an argument too long", "", `{"idempotency_key":"` + strings.Repeat("k", 129) + `"}`, "s1", "7", "", ErrInvalidRequest},
+		{"an argument not ASCII", "", `{"idempotency_key":"kéy"}`, "s1", "7", "", ErrInvalidRequest},
+		{"an argument with a control character", "", `{"idempotency_key":"k\ny"}`, "s1", "7", "", ErrInvalidRequest},
+		{"a request id too long for the session's id", "", `{}`, "s1", `"` + strings.Repeat("c", 96) + `"`, "", ErrInvalidRequest},
+		{"a request id not ASCII", "", `{}`, "s1", `"c-é"`, "", ErrInvalidRequest},
+		{"the map's id is not checked here", strings.Repeat("m", 129), `{}`, "s1", "7", strings.Repeat("m", 129), nil},
 	} {
 		got, err := ToolTransactionID(c.mapped, json.RawMessage(c.args), c.session, json.RawMessage(c.id))
 		if got != c.want || !errors.Is(err, c.err) || (c.err == nil) != (err == nil) {
 			t.Errorf("%s: %q, %v; want %q, %v", c.name, got, err, c.want, c.err)
 		}
+		// Each invalid request is the caller's, in words of the SDK's own.
+		if errors.Is(err, ErrInvalidRequest) && !errors.Is(err, ErrTransactionIDRequired) {
+			if caller := (*CallerError)(nil); !errors.As(err, &caller) || !slices.Contains(toolKeyWords, caller.Message) {
+				t.Errorf("%s: %v is not a caller error in the SDK's words", c.name, err)
+			}
+		}
 	}
+	// A session's id of 128 characters is taken, 129 is not.
+	if got, err := ToolTransactionID("", nil, "s1", json.RawMessage(`"`+strings.Repeat("c", 95)+`"`)); err != nil || len(got) != 128 {
+		t.Errorf("a session's id of 128 characters: %d, %v", len(got), err)
+	}
+}
+
+// toolKeyWords are the words of each caller error ToolTransactionID returns.
+var toolKeyWords = []string{
+	"the call's transaction id is invalid; call again with an idempotency_key argument of 1 to 128 printable ASCII characters",
+	"the call's arguments name idempotency_key twice; call again with it once",
+	"the call's arguments do not decode",
 }
 
 // pontive-spec 56 §6.2: the session fallback is "{h}:{id}", h the first 32

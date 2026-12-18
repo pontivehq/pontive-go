@@ -45,8 +45,14 @@ const (
 // the arguments.
 //
 // An error from Consume or Hold is the tool error `The tool "pay_invoice"
-// was not run: it could not be decided as sent.`, whatever it says: the
-// error is logged with slog, never sent to the client.
+// was not run: it could not be decided as sent.`, whatever it says, unless
+// it holds a *decisions.CallerError: then `The tool "pay_invoice" was not
+// run: it could not be decided: {Message}.`, so return one to tell the
+// client what to change, such as an argument the call lacks. The error is
+// logged with slog, and its text never sent to the client. A call the SDK
+// finds the client can fix is answered so too: an idempotency_key argument
+// named twice, or that is not 1 to 128 printable ASCII characters, or
+// arguments that cannot be canonicalized.
 type ToolDecision struct {
 	Consume func(call *mcp.CallToolRequest) (decisions.ConsumeRequest, error)
 	Hold    func(call *mcp.CallToolRequest) (decisions.HoldRequest, error)
@@ -308,9 +314,14 @@ func unverified(name string) *mcp.CallToolResult {
 }
 
 // undecided is the tool error of a call its builder could not make a
-// decision of, in the same words whatever the builder said: err is logged,
-// never sent to the client.
+// decision of: a *decisions.CallerError's Message, or the same words
+// whatever else the builder said. err is logged, and its text never sent to
+// the client.
 func undecided(ctx context.Context, name string, err error) *mcp.CallToolResult {
 	slog.WarnContext(ctx, "pontive: a tool call could not be decided as sent; it was not run", "tool", name, "error", err)
+	var caller *decisions.CallerError
+	if errors.As(err, &caller) {
+		return toolError(decisions.ToolResultText(name, caller))
+	}
 	return toolError(fmt.Sprintf("The tool %q was not run: it could not be decided as sent.", name))
 }

@@ -50,10 +50,14 @@ func HoldFrom(ctx context.Context) *Hold {
 // with the decision in its context (DecisionFrom). A refusal is answered as
 // WriteError does: 403 for authorization and approval, 402 for the
 // entitlement, 422 for a transaction id that cannot be replayed, 429 for
-// consume_busy after its retries. An error from build is 400
-// invalid_request, "The call could not be decided as sent.", the error
-// logged and never in the answer, and a request without a verified
-// principal 500: mount RequireBearer first.
+// consume_busy after its retries, and 400 invalid_request for a call its
+// caller can fix, a *CallerError, with its Message: a query that does not
+// decode, or a transaction id that is not 1 to 128 printable ASCII
+// characters. An error from build is 400 invalid_request too: its Message
+// when it holds a *CallerError, so return one to tell the caller what to
+// change, and otherwise "The call could not be decided as sent.". Each is
+// logged, and no answer carries an error's text. A request without a
+// verified principal is 500: mount RequireBearer first.
 //
 // The call is the route's ([RouteCall]): a Call whose Name build leaves
 // empty is named by the request's method and the path template of the
@@ -184,8 +188,8 @@ func routeCallOf(r *http.Request, given Call) (Call, error) {
 }
 
 // writeCallError answers a request whose call cannot be named: a query
-// that does not decode is the caller's, 400; a route with no pattern the
-// server's, 500. Each is logged.
+// that does not decode is the caller's, 400 with a *CallerError's words; a
+// route with no pattern the server's, 500. Each is logged.
 func (c *Client) writeCallError(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.Is(err, ErrInvalidRequest) {
 		c.writeInvalid(w, r, err)
@@ -195,8 +199,14 @@ func (c *Client) writeCallError(w http.ResponseWriter, r *http.Request, err erro
 	internalError().Write(w)
 }
 
-// writeError answers a refused request, logging what is not a refusal.
+// writeError answers a refused request, logging what is not a refusal: a
+// call its caller can fix as writeInvalid answers it, anything else no
+// refusal explains 500.
 func (c *Client) writeError(w http.ResponseWriter, r *http.Request, err error) {
+	if callerError(err) != nil {
+		c.writeInvalid(w, r, err)
+		return
+	}
 	rec := &statusRecorder{ResponseWriter: w}
 	WriteError(rec, err)
 	if rec.status >= http.StatusInternalServerError {
@@ -219,11 +229,13 @@ func principal(w http.ResponseWriter, r *http.Request) (*resourceserver.Principa
 }
 
 // writeInvalid answers a request that cannot be decided as sent, 400
-// invalid_request in the same words whatever err says, and logs err: what
-// build returned, or what the call's naming found wrong.
+// invalid_request with the Message of the *CallerError err holds, or in
+// the same words whatever else err says, and logs err: what build
+// returned, what the call's naming found wrong, or what the decision
+// refused before sending.
 func (c *Client) writeInvalid(w http.ResponseWriter, r *http.Request, err error) {
 	c.logger.WarnContext(r.Context(), warnPrefix+"a paid call could not be decided as sent; it is refused invalid_request", "error", err)
-	invalidRequest().Write(w)
+	invalidRequest(callerError(err)).Write(w)
 }
 
 // statusRecorder notes the status a handler answers with.

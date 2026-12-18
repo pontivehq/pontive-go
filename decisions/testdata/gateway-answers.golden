@@ -9,28 +9,6 @@ Body-Bytes: 88
 === GatewayToolResultText, an invalid request
 The tool "pay_invoice" was not run: it could not be decided as sent.
 
-=== GatewayErrorResponse, a transaction id too long
-HTTP 400
-Cache-Control: no-store
-Content-Type: application/json
-Body-Bytes: 88
-
-{"error":{"code":"invalid_request","message":"The call could not be decided as sent."}}
-
-=== GatewayToolResultText, a transaction id too long
-The tool "pay_invoice" was not run: it could not be decided as sent.
-
-=== GatewayErrorResponse, a query that does not decode
-HTTP 400
-Cache-Control: no-store
-Content-Type: application/json
-Body-Bytes: 88
-
-{"error":{"code":"invalid_request","message":"The call could not be decided as sent."}}
-
-=== GatewayToolResultText, a query that does not decode
-The tool "pay_invoice" was not run: it could not be decided as sent.
-
 === GatewayErrorResponse, Pontive unreachable
 HTTP 503
 Cache-Control: no-store
@@ -151,4 +129,158 @@ Body-Bytes: 79
 
 === GatewayToolResultText, anything else
 The tool "pay_invoice" was not run: it could not be decided.
+
+=== GatewayErrorResponse, the server's invalid request: a Call with no Name
+HTTP 400
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 88
+
+{"error":{"code":"invalid_request","message":"The call could not be decided as sent."}}
+
+=== GatewayToolResultText, the server's invalid request: a Call with no Name
+The tool "pay_invoice" was not run: it could not be decided as sent.
+
+=== GatewayErrorResponse, the server's invalid request: arguments encoding/json cannot marshal
+HTTP 400
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 88
+
+{"error":{"code":"invalid_request","message":"The call could not be decided as sent."}}
+
+=== GatewayToolResultText, the server's invalid request: arguments encoding/json cannot marshal
+The tool "pay_invoice" was not run: it could not be decided as sent.
+
+=== GatewayErrorResponse, the server's invalid request: arguments holding NaN
+HTTP 400
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 88
+
+{"error":{"code":"invalid_request","message":"The call could not be decided as sent."}}
+
+=== GatewayToolResultText, the server's invalid request: arguments holding NaN
+The tool "pay_invoice" was not run: it could not be decided as sent.
+
+=== GatewayErrorResponse, the server's invalid request: no Feature
+HTTP 400
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 88
+
+{"error":{"code":"invalid_request","message":"The call could not be decided as sent."}}
+
+=== GatewayToolResultText, the server's invalid request: no Feature
+The tool "pay_invoice" was not run: it could not be decided as sent.
+
+=== GatewayErrorResponse, the server's invalid request: no Permission
+HTTP 400
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 88
+
+{"error":{"code":"invalid_request","message":"The call could not be decided as sent."}}
+
+=== GatewayToolResultText, the server's invalid request: no Permission
+The tool "pay_invoice" was not run: it could not be decided as sent.
+
+=== GatewayErrorResponse, the server's invalid request: no resource id
+HTTP 400
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 88
+
+{"error":{"code":"invalid_request","message":"The call could not be decided as sent."}}
+
+=== GatewayToolResultText, the server's invalid request: no resource id
+The tool "pay_invoice" was not run: it could not be decided as sent.
+
+=== GatewayErrorResponse, the server's invalid request: no verified principal
+HTTP 400
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 88
+
+{"error":{"code":"invalid_request","message":"The call could not be decided as sent."}}
+
+=== GatewayToolResultText, the server's invalid request: no verified principal
+The tool "pay_invoice" was not run: it could not be decided as sent.
+
+=== GatewayErrorResponse, the server's invalid request: a principal without its token
+HTTP 400
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 88
+
+{"error":{"code":"invalid_request","message":"The call could not be decided as sent."}}
+
+=== GatewayToolResultText, the server's invalid request: a principal without its token
+The tool "pay_invoice" was not run: it could not be decided as sent.
+
+=== GatewayErrorResponse, the server's invalid request: approval details encoding/json cannot marshal
+HTTP 400
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 88
+
+{"error":{"code":"invalid_request","message":"The call could not be decided as sent."}}
+
+=== GatewayToolResultText, the server's invalid request: approval details encoding/json cannot marshal
+The tool "pay_invoice" was not run: it could not be decided as sent.
+
+=== GatewayErrorResponse, the server's invalid request: no lines
+HTTP 400
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 88
+
+{"error":{"code":"invalid_request","message":"The call could not be decided as sent."}}
+
+=== GatewayToolResultText, the server's invalid request: no lines
+The tool "pay_invoice" was not run: it could not be decided as sent.
+
+=== GatewayErrorResponse, the server's invalid request: a line unpriced
+HTTP 400
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 88
+
+{"error":{"code":"invalid_request","message":"The call could not be decided as sent."}}
+
+=== GatewayToolResultText, the server's invalid request: a line unpriced
+The tool "pay_invoice" was not run: it could not be decided as sent.
+
+=== GatewayErrorResponse, the server's invalid request: a TTL out of bounds
+HTTP 400
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 88
+
+{"error":{"code":"invalid_request","message":"The call could not be decided as sent."}}
+
+=== GatewayToolResultText, the server's invalid request: a TTL out of bounds
+The tool "pay_invoice" was not run: it could not be decided as sent.
+
+=== GatewayErrorResponse, the server's invalid request: a request id that does not decode
+HTTP 400
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 88
+
+{"error":{"code":"invalid_request","message":"The call could not be decided as sent."}}
+
+=== GatewayToolResultText, the server's invalid request: a request id that does not decode
+The tool "pay_invoice" was not run: it could not be decided as sent.
+
+=== GatewayErrorResponse, the server's invalid request: an error that wraps ErrInvalidRequest
+HTTP 400
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 88
+
+{"error":{"code":"invalid_request","message":"The call could not be decided as sent."}}
+
+=== GatewayToolResultText, the server's invalid request: an error that wraps ErrInvalidRequest
+The tool "pay_invoice" was not run: it could not be decided as sent.
 

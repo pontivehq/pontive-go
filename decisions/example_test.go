@@ -105,7 +105,8 @@ func ExampleClient_ConsumeMiddleware() {
 	pay := d.ConsumeMiddleware(func(r *http.Request) (decisions.ConsumeRequest, error) {
 		key := r.Header.Get("Idempotency-Key")
 		if key == "" {
-			return decisions.ConsumeRequest{}, errors.New("an Idempotency-Key header is required")
+			// The caller's to fix: 400 invalid_request, saying what to send.
+			return decisions.ConsumeRequest{}, &decisions.CallerError{Message: "send the call again with an Idempotency-Key header"}
 		}
 		return decisions.ConsumeRequest{
 			Permission:    "invoice_pay",

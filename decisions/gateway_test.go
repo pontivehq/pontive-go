@@ -15,20 +15,18 @@ import (
 )
 
 // gatewayCases are the errors GatewayErrorResponse answers otherwise than
-// ErrorResponse: a call the caller sent that the API would refuse, and no
-// answer from Pontive.
+// ErrorResponse: an invalid request that is not a *CallerError, which a
+// gateway built from the call, and no answer from Pontive. A *CallerError
+// is answered alike by both (answerCases).
 func gatewayCases() []struct {
 	name string
 	err  error
 } {
-	_, badQuery := RouteCallFor("POST", "/v1/invoices/{id}/pay", map[string]string{"id": "INV-1"}, "a=%zz")
-	return []struct {
+	cases := []struct {
 		name string
 		err  error
 	}{
 		{"an invalid request", fmt.Errorf("%w: Permission is required", ErrInvalidRequest)},
-		{"a transaction id too long", checkTransactionID(string(make([]byte, 129)))},
-		{"a query that does not decode", badQuery},
 		{"Pontive unreachable", &management.ConnectionError{Err: &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")}}},
 		{"a transport's own error", &url.Error{Op: "Post", URL: "https://authz.us.pontive.com/v1/decisions", Err: &net.DNSError{Err: "no such host", IsNotFound: true}}},
 		{"the deadline", fmt.Errorf("pontive: %w", context.DeadlineExceeded)},
@@ -41,6 +39,13 @@ func gatewayCases() []struct {
 		{"a route not found", &management.APIError{StatusCode: 404, Code: "route_not_found"}},
 		{"anything else", errors.New("boom")},
 	}
+	for _, c := range serverCases() {
+		cases = append(cases, struct {
+			name string
+			err  error
+		}{"the server's invalid request: " + c.name, c.err})
+	}
+	return cases
 }
 
 // TestGatewayAnswersGolden holds every answer GatewayErrorResponse and
@@ -57,8 +62,9 @@ func TestGatewayAnswersGolden(t *testing.T) {
 }
 
 // Every refusal is answered by the gateway's functions exactly as by
-// ErrorResponse and ToolResultText; only an invalid request differs among
-// the errors a decision answers.
+// ErrorResponse and ToolResultText, a *CallerError among them; only an
+// invalid request that is not one differs among the errors a decision
+// answers.
 func TestGatewayAnswersRefusalsAsErrorResponse(t *testing.T) {
 	for _, c := range answerCases() {
 		want, got := ErrorResponse(c.err), GatewayErrorResponse(c.err)
@@ -78,7 +84,7 @@ func TestGatewayAnswersRefusalsAsErrorResponse(t *testing.T) {
 
 // The words of the two answers that differ.
 func TestGatewayAnswers(t *testing.T) {
-	invalid := checkTransactionID("tx\n1")
+	invalid := fmt.Errorf("%w: Permission is required", ErrInvalidRequest)
 	if r := GatewayErrorResponse(invalid); r.Status != http.StatusBadRequest ||
 		string(r.Body) != `{"error":{"code":"invalid_request","message":"The call could not be decided as sent."}}`+"\n" {
 		t.Fatalf("invalid: %d %s", r.Status, r.Body)
@@ -95,6 +101,17 @@ func TestGatewayAnswers(t *testing.T) {
 	}
 	if text := GatewayToolResultText("pay_invoice", worded); text != GatewayToolResultText("pay_invoice", invalid) {
 		t.Fatalf("invalid, worded: %s", text)
+	}
+	// A call its caller can fix says what to change, as ErrorResponse
+	// says it.
+	tooLong := checkTransactionID("tx\n1")
+	if r := GatewayErrorResponse(tooLong); r.Status != http.StatusBadRequest || string(r.Body) != string(ErrorResponse(tooLong).Body) ||
+		string(r.Body) != `{"error":{"code":"invalid_request","message":"the call's transaction id is not 1 to 128 printable ASCII characters"}}`+"\n" {
+		t.Fatalf("a caller error: %d %s", r.Status, r.Body)
+	}
+	if text := GatewayToolResultText("pay_invoice", tooLong); text != ToolResultText("pay_invoice", tooLong) ||
+		text != `The tool "pay_invoice" was not run: it could not be decided: the call's transaction id is not 1 to 128 printable ASCII characters.` {
+		t.Fatalf("a caller error: %s", text)
 	}
 	// No transaction id keeps its own code.
 	if r := GatewayErrorResponse(ErrTransactionIDRequired); r.Status != http.StatusBadRequest || ErrorResponse(ErrTransactionIDRequired).Status != r.Status ||

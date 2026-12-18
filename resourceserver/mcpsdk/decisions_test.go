@@ -140,6 +140,10 @@ func newPaidFixture(t *testing.T, stateless, withTransactionID, scoped bool) *pa
 		f.record("broken")
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "broken ran"}}}, nil, nil
 	})
+	mcp.AddTool(server, &mcp.Tool{Name: "fixable"}, func(context.Context, *mcp.CallToolRequest, map[string]any) (*mcp.CallToolResult, any, error) {
+		f.record("fixable")
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "fixable ran"}}}, nil, nil
+	})
 	mcp.AddTool(server, &mcp.Tool{Name: "summarize"}, func(ctx context.Context, req *mcp.CallToolRequest, args map[string]any) (*mcp.CallToolResult, any, error) {
 		f.record("summarize")
 		h := decisions.HoldFrom(ctx)
@@ -177,6 +181,9 @@ func newPaidFixture(t *testing.T, stateless, withTransactionID, scoped bool) *pa
 		}},
 		"broken": {Consume: func(*mcp.CallToolRequest) (decisions.ConsumeRequest, error) {
 			return decisions.ConsumeRequest{}, errorText("the ledger at 10.0.0.7 is locked")
+		}},
+		"fixable": {Consume: func(*mcp.CallToolRequest) (decisions.ConsumeRequest, error) {
+			return decisions.ConsumeRequest{}, &decisions.CallerError{Message: "call again with an invoice_id argument", Err: errorText("the ledger at 10.0.0.7 has no row")}
 		}},
 		"summarize": {Hold: func(call *mcp.CallToolRequest) (decisions.HoldRequest, error) {
 			return decisions.HoldRequest{
@@ -307,6 +314,33 @@ func TestToolDecisionsKeepTheBuildersErrorFromTheClient(t *testing.T) {
 	text, isError := callTool(t, s, "broken", nil)
 	if !isError || text != `The tool "broken" was not run: it could not be decided as sent.` || f.runs() != 0 || len(f.host.sent()) != 0 {
 		t.Fatalf("a builder's error: %v %q, ran %d, %d decisions", isError, text, f.runs(), len(f.host.sent()))
+	}
+}
+
+// A call its builder or the SDK finds the client can fix is a tool error
+// saying what to change, never with an error's text.
+func TestToolDecisionsSayWhatTheClientCanFix(t *testing.T) {
+	f := newPaidFixture(t, true, false, false)
+	s := f.connect(t, true)
+	for _, c := range []struct {
+		tool string
+		args map[string]any
+		want string
+	}{
+		{"fixable", nil, `The tool "fixable" was not run: it could not be decided: call again with an invoice_id argument.`},
+		{"pay", map[string]any{"idempotency_key": strings.Repeat("k", 129)},
+			`The tool "pay" was not run: it could not be decided: the call's transaction id is invalid; call again with an idempotency_key argument of 1 to 128 printable ASCII characters.`},
+		{"pay", map[string]any{"idempotency_key": "kéy"},
+			`The tool "pay" was not run: it could not be decided: the call's transaction id is invalid; call again with an idempotency_key argument of 1 to 128 printable ASCII characters.`},
+		{"summarize", map[string]any{"idempotency_key": "key\n1"},
+			`The tool "summarize" was not run: it could not be decided: the call's transaction id is invalid; call again with an idempotency_key argument of 1 to 128 printable ASCII characters.`},
+	} {
+		if text, isError := callTool(t, s, c.tool, c.args); !isError || text != c.want {
+			t.Errorf("%s %v: %v %q", c.tool, c.args, isError, text)
+		}
+	}
+	if f.runs() != 0 || len(f.host.sent()) != 0 {
+		t.Fatalf("ran %d, %d decisions", f.runs(), len(f.host.sent()))
 	}
 }
 

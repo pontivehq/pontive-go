@@ -16,7 +16,8 @@ import (
 	"github.com/pontivehq/pontive-go/resourceserver"
 )
 
-// answerCases are the decisions' errors, each as RequireAndConsume returns it.
+// answerCases are the decisions' errors, each as RequireAndConsume returns it,
+// and the calls the SDK finds its caller can fix (callerCases).
 func answerCases() []struct {
 	name string
 	err  error
@@ -30,7 +31,7 @@ func answerCases() []struct {
 		Request: &approval.Request{ID: "apr_1", Status: "pending", URL: "https://acme.auth.us.pontive.app/approve?approval_request=apr_1",
 			ExpiresAt: time.Date(2026, 12, 9, 5, 10, 0, 0, time.UTC), RetryAfter: 5 * time.Second},
 	}
-	return []struct {
+	cases := []struct {
 		name string
 		err  error
 	}{
@@ -64,6 +65,13 @@ func answerCases() []struct {
 		{"an invalid request", fmt.Errorf("%w: Permission is required", ErrInvalidRequest)},
 		{"anything else", errors.New("boom")},
 	}
+	for _, c := range callerCases() {
+		cases = append(cases, struct {
+			name string
+			err  error
+		}{"the caller's: " + c.name, c.err})
+	}
+	return cases
 }
 
 // TestAnswersGolden holds every answer WriteError and the middleware write,
@@ -87,6 +95,12 @@ func TestAnswersGolden(t *testing.T) {
 	rec = httptest.NewRecorder()
 	d.ConsumeMiddleware(build)(never).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/pay", nil).WithContext(resourceserver.WithPrincipal(t.Context(), alice)))
 	g.AddRecorded("ConsumeMiddleware, the request cannot be built", rec)
+	fixable := func(*http.Request) (ConsumeRequest, error) {
+		return ConsumeRequest{}, &CallerError{Message: "call again with an invoice_id argument", Err: errors.New("no invoice id")}
+	}
+	rec = httptest.NewRecorder()
+	d.ConsumeMiddleware(fixable)(never).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/pay", nil).WithContext(resourceserver.WithPrincipal(t.Context(), alice)))
+	g.AddRecorded("ConsumeMiddleware, the request cannot be built, the caller's to fix", rec)
 	built := func(*http.Request) (ConsumeRequest, error) { return ConsumeRequest{Permission: "invoice_pay"}, nil }
 	rec = httptest.NewRecorder()
 	d.ConsumeMiddleware(built)(never).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/pay", nil).WithContext(resourceserver.WithPrincipal(t.Context(), alice)))

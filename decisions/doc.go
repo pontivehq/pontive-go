@@ -51,10 +51,21 @@
 // http.ResponseWriter; resourceserver.ToolErrorResponse makes the tool
 // error's answer. A gateway that decides calls for an upstream, such as an
 // Envoy external authorization server, answers with [GatewayErrorResponse]
-// and [GatewayToolResultText]: every refusal alike, but a call the API
-// would refuse is the caller's, 400 invalid_request, "The call could not be
-// decided as sent.", and no answer from Pontive is 503
-// authorization_unavailable, where ErrorResponse answers both 500. No
+// and [GatewayToolResultText]: every refusal alike, but any other call the
+// API would refuse is 400 invalid_request, "The call could not be decided
+// as sent.", and no answer from Pontive is 503 authorization_unavailable,
+// where ErrorResponse answers both 500.
+//
+// A call its caller can fix is a [*CallerError], which says what to change
+// in words written for the caller, and which every writer answers alike:
+// 400 invalid_request with its Message, and the tool error `The tool
+// "pay_invoice" was not run: it could not be decided: the call's query
+// string does not decode.`. The SDK returns one for a transaction id that
+// is not 1 to 128 printable ASCII characters, an idempotency_key argument
+// named twice, a query or arguments that do not decode, and arguments or
+// approval details RFC 8785 cannot canonicalize; a build function returns
+// one to say what else the caller must change. Any other ErrInvalidRequest,
+// such as a request without a Permission, is the server's own to fix. No
 // answer carries an error's own text, which is for the server's log: the
 // middleware logs it to [Config].Logger, and a gateway logs the error it
 // was handed.

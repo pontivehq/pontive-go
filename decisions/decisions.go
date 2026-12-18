@@ -50,7 +50,9 @@ var (
 	// ErrInvalidConfig is wrapped by every configuration error New returns.
 	ErrInvalidConfig = errors.New("decisions: invalid configuration")
 	// ErrInvalidRequest is wrapped by the refusal of a decision, a settle or
-	// a release that lacks what the API requires; nothing was sent.
+	// a release that lacks what the API requires; nothing was sent. One the
+	// caller can fix is a *CallerError, which says what to change; any
+	// other is the server's own to fix.
 	ErrInvalidRequest = errors.New("decisions: invalid request")
 	// ErrTransactionIDRequired is a decision without a TransactionID, which
 	// the SDK never makes up: nothing was asked. It wraps ErrInvalidRequest,
@@ -499,8 +501,8 @@ func (c *Client) request(p *resourceserver.Principal, o common) (*management.Dec
 	if appr := o.approval; appr != nil {
 		digest := appr.DetailsDigest
 		if digest == "" && appr.Details != nil {
-			if digest, err = approval.Digest(appr.Details); err != nil {
-				return nil, fmt.Errorf("%w: Approval.Details: %w", ErrInvalidRequest, err)
+			if digest, err = detailsDigest(appr.Details); err != nil {
+				return nil, err
 			}
 		}
 		body.Approval = &management.DecisionApproval{Summary: optional(appr.Summary), DetailsDigest: optional(digest)}
@@ -597,18 +599,43 @@ func insufficientScope(scopes, missing []string) *InsufficientScopeError {
 	}}
 }
 
-// checkTransactionID refuses a transaction id the API would: empty, longer
-// than 128 characters, or not printable ASCII.
+// detailsDigest is approval.Digest of an approval's details: details that
+// hold JSON as received that does not decode, or that RFC 8785 refuses, are
+// a *CallerError; any other value encoding/json refuses is the server's.
+func detailsDigest(details any) (string, error) {
+	raw, err := marshalReceived("Approval.Details", details, callerDetails)
+	if err != nil {
+		return "", err
+	}
+	digest, err := approval.DigestJSON(raw)
+	if err != nil {
+		return "", &CallerError{Message: callerDetailsCanonical, Err: fmt.Errorf("Approval.Details: %w", err)}
+	}
+	return digest, nil
+}
+
+// checkTransactionID refuses a transaction id the API would: empty,
+// ErrTransactionIDRequired; longer than 128 characters, or not printable
+// ASCII, a *CallerError, since the server reads it from the call.
 func checkTransactionID(id string) error {
 	if id == "" {
 		return ErrTransactionIDRequired
 	}
+	if problem := transactionIDProblem(id); problem != nil {
+		return &CallerError{Message: callerTransactionID, Err: fmt.Errorf("TransactionID: %w", problem)}
+	}
+	return nil
+}
+
+// transactionIDProblem is why the API would refuse a transaction id that
+// is not empty, for the log; nil when it would take it.
+func transactionIDProblem(id string) error {
 	if len(id) > maxTransactionID {
-		return fmt.Errorf("%w: TransactionID is 1 to %d characters", ErrInvalidRequest, maxTransactionID)
+		return fmt.Errorf("it is %d bytes, more than %d", len(id), maxTransactionID)
 	}
 	for i := 0; i < len(id); i++ {
 		if b := id[i]; b < 0x20 || b > 0x7e {
-			return fmt.Errorf("%w: TransactionID is printable ASCII only", ErrInvalidRequest)
+			return fmt.Errorf("its byte %d is not printable ASCII", i)
 		}
 	}
 	return nil

@@ -317,6 +317,94 @@ func (e *UnavailableError) why() string {
 	return "Pontive could not reach billing to pay for it (" + e.code() + ")"
 }
 
+// CallerError is a call that cannot be decided as sent, for a reason its
+// caller can fix: Message says what to change, in words written for the
+// caller, and Err, when set, what was found, for the log. errors.Is with
+// ErrInvalidRequest matches it.
+//
+// The SDK returns one only where the caller's own values are at fault: a
+// transaction id the decision route would refuse, an idempotency_key
+// argument named twice or not 1 to 128 printable ASCII characters, a query
+// or arguments that do not decode, and arguments or approval details RFC
+// 8785 cannot canonicalize. Any other ErrInvalidRequest, such as a request
+// without a Permission or a Call without a Name, is the server's own to
+// fix. A build function of ConsumeMiddleware, HoldMiddleware or
+// resourceserver/mcpsdk's ToolDecisions, or a gateway building its own
+// decisions, returns one to tell its caller what to change:
+//
+//	return decisions.ConsumeRequest{}, &decisions.CallerError{Message: "call again with an invoice_id argument"}
+//
+// Every writer answers it alike, as its Message says: ErrorResponse,
+// GatewayErrorResponse and the middleware 400 invalid_request with Message
+// as the message, and ToolResultText, GatewayToolResultText and
+// ToolDecisions `The tool "pay_invoice" was not run: it could not be
+// decided: {Message}.`. No answer carries Err's text, nor any other
+// error's, which may quote what the caller sent or name the server's code.
+type CallerError struct {
+	// Message is what the caller is told: a clause, lowercase and with no
+	// final period, as the SDK's refusals word theirs, naming what to
+	// change: "the call's query string does not decode". Write it yourself,
+	// never from an error's text or a value the caller sent. Empty, the
+	// answer is invalid_request's own words, "The call could not be decided
+	// as sent.".
+	Message string
+	// Err is what was found wrong, for the log: Error carries its text, and
+	// Unwrap returns it. nil when Message says it all.
+	Err error
+}
+
+// Error is Message and, for logs, Err's text.
+func (e *CallerError) Error() string {
+	msg := ErrInvalidRequest.Error()
+	if e.Message != "" {
+		msg += ": " + e.Message
+	}
+	if e.Err != nil {
+		msg += ": " + e.Err.Error()
+	}
+	return msg
+}
+
+// Unwrap is Err.
+func (e *CallerError) Unwrap() error { return e.Err }
+
+// Is matches ErrInvalidRequest.
+func (e *CallerError) Is(target error) bool { return target == ErrInvalidRequest }
+
+// The words of each *CallerError the SDK returns, each written once and
+// never with a value the caller sent: what cannot be decided, and where the
+// caller can say, what to send instead.
+const (
+	// callerQuery is a route's query that does not decode.
+	callerQuery = "the call's query string does not decode"
+	// callerArguments are a call's arguments, as received, that are not
+	// JSON.
+	callerArguments = "the call's arguments do not decode"
+	// callerArgumentsCanonical are a call's arguments RFC 8785 refuses.
+	callerArgumentsCanonical = "the call's arguments cannot be canonicalized: " + uncanonical
+	// callerDetails are an approval's details, as received, that are not
+	// JSON.
+	callerDetails = "the call's details do not decode"
+	// callerDetailsCanonical are an approval's details RFC 8785 refuses.
+	callerDetailsCanonical = "the call's details cannot be canonicalized: " + uncanonical
+	// uncanonical is what RFC 8785 refuses in a document that decodes.
+	uncanonical = "a member is named twice, a number is out of range, or a string is not UTF-8"
+	// callerTransactionID is a transaction id the decision route would
+	// refuse, wherever the server read it from.
+	callerTransactionID = "the call's transaction id is not " + transactionIDForm
+	// callerIdempotencyKey is a tool call's transaction id the decision
+	// route would refuse, read from its idempotency_key argument or made
+	// from its session: one the caller fixes with a key of its own. Pontive
+	// Tollgate's words, which it answered before the SDK did.
+	callerIdempotencyKey = "the call's transaction id is invalid; call again with an " + IdempotencyKeyArgument + " argument of " + transactionIDForm
+	// callerIdempotencyKeyTwice are a tool call's arguments that name
+	// idempotency_key twice.
+	callerIdempotencyKeyTwice = "the call's arguments name " + IdempotencyKeyArgument + " twice; call again with it once"
+	// transactionIDForm is what the decision route takes as a transaction
+	// id.
+	transactionIDForm = "1 to 128 printable ASCII characters"
+)
+
 // InsufficientScopeError is a request whose Scopes the verified token was
 // not granted (pontive-spec 56 D7): nothing was asked. It is a
 // *resourceserver.BearerError, 403 insufficient_scope with the challenge
@@ -349,12 +437,13 @@ func WriteError(w http.ResponseWriter, err error) {
 // ErrorResponse is the answer to an HTTP request for a decision's error, as
 // data, for a caller that has no http.ResponseWriter to write it to: each
 // refusal as its Response, a token without a scope 403 insufficient_scope,
-// no transaction id 400 transaction_id_required, a transaction id that
-// cannot be replayed 422 idempotency_key_reused or
-// idempotency_key_exhausted, consume_busy still busy after the retries 429
-// with Retry-After, a token Pontive did not accept 401 invalid_token, no
-// Customer 422 customer_unresolved as the API answers it, and anything else
-// 500, for your logs. It never carries the explanation.
+// no transaction id 400 transaction_id_required, a *CallerError 400
+// invalid_request with its Message, a transaction id that cannot be
+// replayed 422 idempotency_key_reused or idempotency_key_exhausted,
+// consume_busy still busy after the retries 429 with Retry-After, a token
+// Pontive did not accept 401 invalid_token, no Customer 422
+// customer_unresolved as the API answers it, and anything else 500, for
+// your logs, with no error's text. It never carries the explanation.
 // An MCP tool call is answered with ToolResultText's words instead
 // (resourceserver.ToolErrorResponse). A gateway answers with
 // GatewayErrorResponse.
@@ -368,13 +457,13 @@ func ErrorResponse(err error) *pontive.Response {
 // GatewayErrorResponse is ErrorResponse for a gateway: a server that
 // decides calls for an upstream it fronts, from the call alone, such as
 // Pontive Tollgate. Every refusal is answered as ErrorResponse answers it,
-// byte for byte. Two errors ErrorResponse answers 500 are answered for
-// whose they are instead:
-//   - ErrInvalidRequest is 400 invalid_request, "The call could not be
-//     decided as sent.": the gateway built the decision from the call, so a
-//     call the API would refuse, such as a transaction id too long or
-//     arguments that name a member twice, is the caller's to fix, as the
-//     middleware answers a request it cannot build. The answer never
+// byte for byte, a *CallerError among them: 400 invalid_request with its
+// Message, which says what the caller is to change. Two errors
+// ErrorResponse answers 500 are answered for whose they are instead:
+//   - any other ErrInvalidRequest is 400 invalid_request, "The call could
+//     not be decided as sent.": the gateway built the decision from the
+//     call, so a call the API would refuse is not the gateway's to run, as
+//     the middleware answers a request it cannot build. The answer never
 //     carries err's text, which names the SDK's packages and what the
 //     caller cannot act on: log err to say what was wrong;
 //   - an error that says no answer came is 503 authorization_unavailable,
@@ -385,7 +474,8 @@ func ErrorResponse(err error) *pontive.Response {
 //
 // Anything else, such as a request Pontive refused as malformed, is 500,
 // as ErrorResponse answers it. ErrorResponse stays the answer of a server
-// that builds its own decisions, where ErrInvalidRequest is its own bug.
+// that builds its own decisions, where an ErrInvalidRequest that is not a
+// *CallerError is its own bug.
 // An MCP tool call is answered with GatewayToolResultText's words.
 func GatewayErrorResponse(err error) *pontive.Response {
 	if r := refusalResponse(err); r != nil {
@@ -393,7 +483,7 @@ func GatewayErrorResponse(err error) *pontive.Response {
 	}
 	switch {
 	case errors.Is(err, ErrInvalidRequest):
-		return invalidRequest()
+		return invalidRequest(nil)
 	case unanswered(err):
 		return (&UnavailableError{Half: HalfAuthorization, Err: err}).Response()
 	}
@@ -422,18 +512,43 @@ func internalError() *pontive.Response {
 	return respond.JSON(http.StatusInternalServerError, map[string]any{"error": map[string]any{"code": "internal_error", "message": "The call could not be decided."}})
 }
 
-// invalidRequest is the 400 of a call that cannot be decided as sent, in
-// the same words whatever made it so: the error's own text is for the
-// server's log, never the caller.
-func invalidRequest() *pontive.Response {
-	return respond.JSON(http.StatusBadRequest, map[string]any{"error": map[string]any{"code": "invalid_request", "message": invalidRequestMessage}})
+// invalidRequest is the 400 of a call that cannot be decided as sent: a
+// caller error's Message, or for any other error, or nil, the same words
+// whatever made it so. No error's own text is ever the caller's: it is for
+// the server's log.
+func invalidRequest(caller *CallerError) *pontive.Response {
+	msg := invalidRequestMessage
+	if caller != nil && caller.Message != "" {
+		msg = caller.Message
+	}
+	return respond.JSON(http.StatusBadRequest, map[string]any{"error": map[string]any{"code": "invalid_request", "message": msg}})
 }
 
-// invalidRequestMessage is invalid_request's message, and
-// invalidRequestWhy the tool error's words for it.
+// invalidRequestWhy is a tool error's words for a call that cannot be
+// decided as sent: a caller error's Message, or for any other error, or
+// nil, the same words whatever made it so.
+func invalidRequestWhy(caller *CallerError) string {
+	if caller != nil && caller.Message != "" {
+		return "it could not be decided: " + caller.Message
+	}
+	return invalidRequestGeneric
+}
+
+// callerError is the *CallerError err holds, or nil.
+func callerError(err error) *CallerError {
+	var caller *CallerError
+	if errors.As(err, &caller) {
+		return caller
+	}
+	return nil
+}
+
+// invalidRequestMessage is invalid_request's message for an error that is
+// not a *CallerError, and invalidRequestGeneric the tool error's words for
+// it.
 const (
 	invalidRequestMessage = "The call could not be decided as sent."
-	invalidRequestWhy     = "it could not be decided as sent"
+	invalidRequestGeneric = "it could not be decided as sent"
 )
 
 // refusalResponse is ErrorResponse's answer to each error it names; nil for
@@ -441,6 +556,7 @@ const (
 func refusalResponse(err error) *pontive.Response {
 	var (
 		bearer  *resourceserver.BearerError
+		caller  *CallerError
 		appr    *approval.RequiredError
 		authz   *AuthorizationRefusedError
 		ent     *EntitlementRefusedError
@@ -454,6 +570,8 @@ func refusalResponse(err error) *pontive.Response {
 		return respond.JSON(http.StatusBadRequest, map[string]any{"error": map[string]any{
 			"code": codeTransactionIDRequired, "message": "The call needs a transaction id, the same on every retry of it.",
 		}})
+	case errors.As(err, &caller):
+		return invalidRequest(caller)
 	case errors.As(err, &appr):
 		return appr.Response()
 	case errors.As(err, &authz):
@@ -495,8 +613,11 @@ func refusalResponse(err error) *pontive.Response {
 // error that stopped a call to tool, never with the explanation: `The tool
 // "pay_invoice" was not run: …`, the same words in every Pontive server SDK.
 // An approval's is the approval package's, naming the approval page. A
-// transaction id that cannot be replayed says the call needs a new key, and
-// a call with no transaction id asks for an idempotency_key argument.
+// transaction id that cannot be replayed says the call needs a new key, a
+// call with no transaction id asks for an idempotency_key argument, and a
+// *CallerError is `The tool "pay_invoice" was not run: it could not be
+// decided: {Message}.`. Anything else is `… it could not be decided.`, with
+// no error's text.
 func ToolResultText(tool string, err error) string {
 	if text, ok := refusalText(tool, err); ok {
 		return text
@@ -506,16 +627,17 @@ func ToolResultText(tool string, err error) string {
 
 // GatewayToolResultText is ToolResultText for a gateway, as
 // GatewayErrorResponse is ErrorResponse's: every refusal in the same words,
-// ErrInvalidRequest as `The tool "pay_invoice" was not run: it could not be
-// decided as sent.`, never with err's text, and an error that says no
-// answer came as authorization_unavailable's words.
+// a *CallerError's Message among them, any other ErrInvalidRequest as `The
+// tool "pay_invoice" was not run: it could not be decided as sent.`, never
+// with err's text, and an error that says no answer came as
+// authorization_unavailable's words.
 func GatewayToolResultText(tool string, err error) string {
 	if text, ok := refusalText(tool, err); ok {
 		return text
 	}
 	switch {
 	case errors.Is(err, ErrInvalidRequest):
-		return notRun(tool, invalidRequestWhy)
+		return notRun(tool, invalidRequestWhy(nil))
 	case unanswered(err):
 		return (&UnavailableError{Half: HalfAuthorization, Err: err}).ToolResultText(tool)
 	}
@@ -528,6 +650,7 @@ func refusalText(tool string, err error) (string, bool) {
 	var (
 		scope   *InsufficientScopeError
 		bearer  *resourceserver.BearerError
+		caller  *CallerError
 		appr    *approval.RequiredError
 		authz   *AuthorizationRefusedError
 		ent     *EntitlementRefusedError
@@ -549,6 +672,8 @@ func refusalText(tool string, err error) (string, bool) {
 		return unavail.ToolResultText(tool), true
 	case errors.Is(err, ErrTransactionIDRequired):
 		return notRun(tool, "it has no transaction id ("+codeTransactionIDRequired+"); call again with an "+IdempotencyKeyArgument+" argument"), true
+	case errors.As(err, &caller):
+		return notRun(tool, invalidRequestWhy(caller)), true
 	case errors.Is(err, ErrIdempotencyKeyReused):
 		return notRun(tool, "its idempotency key was already used for a different call ("+management.CodeIdempotencyKeyReused+"); call again with a new key"), true
 	case errors.Is(err, ErrIdempotencyKeyExhausted):

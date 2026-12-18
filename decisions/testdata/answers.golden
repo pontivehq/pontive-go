@@ -329,6 +329,204 @@ Body-Bytes: 79
 === ToolResultText, anything else
 The tool "pay_invoice" was not run: it could not be decided.
 
+=== WriteError, the caller's: a transaction id too long
+HTTP 400
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 118
+
+{"error":{"code":"invalid_request","message":"the call's transaction id is not 1 to 128 printable ASCII characters"}}
+
+=== ToolResultText, the caller's: a transaction id too long
+The tool "pay_invoice" was not run: it could not be decided: the call's transaction id is not 1 to 128 printable ASCII characters.
+
+=== WriteError, the caller's: a transaction id with a control character
+HTTP 400
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 118
+
+{"error":{"code":"invalid_request","message":"the call's transaction id is not 1 to 128 printable ASCII characters"}}
+
+=== ToolResultText, the caller's: a transaction id with a control character
+The tool "pay_invoice" was not run: it could not be decided: the call's transaction id is not 1 to 128 printable ASCII characters.
+
+=== WriteError, the caller's: a transaction id not ASCII
+HTTP 400
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 118
+
+{"error":{"code":"invalid_request","message":"the call's transaction id is not 1 to 128 printable ASCII characters"}}
+
+=== ToolResultText, the caller's: a transaction id not ASCII
+The tool "pay_invoice" was not run: it could not be decided: the call's transaction id is not 1 to 128 printable ASCII characters.
+
+=== WriteError, the caller's: a query that does not decode
+HTTP 400
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 89
+
+{"error":{"code":"invalid_request","message":"the call's query string does not decode"}}
+
+=== ToolResultText, the caller's: a query that does not decode
+The tool "pay_invoice" was not run: it could not be decided: the call's query string does not decode.
+
+=== WriteError, the caller's: a route's query that does not decode
+HTTP 400
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 89
+
+{"error":{"code":"invalid_request","message":"the call's query string does not decode"}}
+
+=== ToolResultText, the caller's: a route's query that does not decode
+The tool "pay_invoice" was not run: it could not be decided: the call's query string does not decode.
+
+=== WriteError, the caller's: an idempotency_key too long
+HTTP 400
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 170
+
+{"error":{"code":"invalid_request","message":"the call's transaction id is invalid; call again with an idempotency_key argument of 1 to 128 printable ASCII characters"}}
+
+=== ToolResultText, the caller's: an idempotency_key too long
+The tool "pay_invoice" was not run: it could not be decided: the call's transaction id is invalid; call again with an idempotency_key argument of 1 to 128 printable ASCII characters.
+
+=== WriteError, the caller's: an idempotency_key not ASCII
+HTTP 400
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 170
+
+{"error":{"code":"invalid_request","message":"the call's transaction id is invalid; call again with an idempotency_key argument of 1 to 128 printable ASCII characters"}}
+
+=== ToolResultText, the caller's: an idempotency_key not ASCII
+The tool "pay_invoice" was not run: it could not be decided: the call's transaction id is invalid; call again with an idempotency_key argument of 1 to 128 printable ASCII characters.
+
+=== WriteError, the caller's: a session's transaction id too long
+HTTP 400
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 170
+
+{"error":{"code":"invalid_request","message":"the call's transaction id is invalid; call again with an idempotency_key argument of 1 to 128 printable ASCII characters"}}
+
+=== ToolResultText, the caller's: a session's transaction id too long
+The tool "pay_invoice" was not run: it could not be decided: the call's transaction id is invalid; call again with an idempotency_key argument of 1 to 128 printable ASCII characters.
+
+=== WriteError, the caller's: idempotency_key named twice
+HTTP 400
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 122
+
+{"error":{"code":"invalid_request","message":"the call's arguments name idempotency_key twice; call again with it once"}}
+
+=== ToolResultText, the caller's: idempotency_key named twice
+The tool "pay_invoice" was not run: it could not be decided: the call's arguments name idempotency_key twice; call again with it once.
+
+=== WriteError, the caller's: arguments that do not decode
+HTTP 400
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 84
+
+{"error":{"code":"invalid_request","message":"the call's arguments do not decode"}}
+
+=== ToolResultText, the caller's: arguments that do not decode
+The tool "pay_invoice" was not run: it could not be decided: the call's arguments do not decode.
+
+=== WriteError, the caller's: arguments as received that do not decode
+HTTP 400
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 84
+
+{"error":{"code":"invalid_request","message":"the call's arguments do not decode"}}
+
+=== ToolResultText, the caller's: arguments as received that do not decode
+The tool "pay_invoice" was not run: it could not be decided: the call's arguments do not decode.
+
+=== WriteError, the caller's: arguments naming a member twice
+HTTP 400
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 171
+
+{"error":{"code":"invalid_request","message":"the call's arguments cannot be canonicalized: a member is named twice, a number is out of range, or a string is not UTF-8"}}
+
+=== ToolResultText, the caller's: arguments naming a member twice
+The tool "pay_invoice" was not run: it could not be decided: the call's arguments cannot be canonicalized: a member is named twice, a number is out of range, or a string is not UTF-8.
+
+=== WriteError, the caller's: arguments with a number out of range
+HTTP 400
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 171
+
+{"error":{"code":"invalid_request","message":"the call's arguments cannot be canonicalized: a member is named twice, a number is out of range, or a string is not UTF-8"}}
+
+=== ToolResultText, the caller's: arguments with a number out of range
+The tool "pay_invoice" was not run: it could not be decided: the call's arguments cannot be canonicalized: a member is named twice, a number is out of range, or a string is not UTF-8.
+
+=== WriteError, the caller's: the decision's arguments naming a member twice
+HTTP 400
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 171
+
+{"error":{"code":"invalid_request","message":"the call's arguments cannot be canonicalized: a member is named twice, a number is out of range, or a string is not UTF-8"}}
+
+=== ToolResultText, the caller's: the decision's arguments naming a member twice
+The tool "pay_invoice" was not run: it could not be decided: the call's arguments cannot be canonicalized: a member is named twice, a number is out of range, or a string is not UTF-8.
+
+=== WriteError, the caller's: approval details naming a member twice
+HTTP 400
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 169
+
+{"error":{"code":"invalid_request","message":"the call's details cannot be canonicalized: a member is named twice, a number is out of range, or a string is not UTF-8"}}
+
+=== ToolResultText, the caller's: approval details naming a member twice
+The tool "pay_invoice" was not run: it could not be decided: the call's details cannot be canonicalized: a member is named twice, a number is out of range, or a string is not UTF-8.
+
+=== WriteError, the caller's: approval details as received that do not decode
+HTTP 400
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 82
+
+{"error":{"code":"invalid_request","message":"the call's details do not decode"}}
+
+=== ToolResultText, the caller's: approval details as received that do not decode
+The tool "pay_invoice" was not run: it could not be decided: the call's details do not decode.
+
+=== WriteError, the caller's: an integrator's caller error
+HTTP 400
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 88
+
+{"error":{"code":"invalid_request","message":"call again with an invoice_id argument"}}
+
+=== ToolResultText, the caller's: an integrator's caller error
+The tool "pay_invoice" was not run: it could not be decided: call again with an invoice_id argument.
+
+=== WriteError, the caller's: an integrator's caller error, wrapped
+HTTP 400
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 88
+
+{"error":{"code":"invalid_request","message":"call again with an invoice_id argument"}}
+
+=== ToolResultText, the caller's: an integrator's caller error, wrapped
+The tool "pay_invoice" was not run: it could not be decided: call again with an invoice_id argument.
+
 === ToolResultText, a bearer error
 The tool "pay_invoice" was not run: no scope of this API lists the tool.
 
@@ -348,6 +546,14 @@ Body-Bytes: 88
 
 {"error":{"code":"invalid_request","message":"The call could not be decided as sent."}}
 
+=== ConsumeMiddleware, the request cannot be built, the caller's to fix
+HTTP 400
+Cache-Control: no-store
+Content-Type: application/json
+Body-Bytes: 88
+
+{"error":{"code":"invalid_request","message":"call again with an invoice_id argument"}}
+
 === ConsumeMiddleware, a route no ServeMux pattern matched and no Call
 HTTP 500
 Cache-Control: no-store
@@ -360,7 +566,7 @@ Body-Bytes: 79
 HTTP 400
 Cache-Control: no-store
 Content-Type: application/json
-Body-Bytes: 88
+Body-Bytes: 89
 
-{"error":{"code":"invalid_request","message":"The call could not be decided as sent."}}
+{"error":{"code":"invalid_request","message":"the call's query string does not decode"}}
 

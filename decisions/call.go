@@ -51,14 +51,18 @@ type Call struct {
 	Arguments any
 }
 
-// Digest is the call's call_digest.
+// Digest is the call's call_digest. Arguments that hold JSON as received,
+// a json.RawMessage, that does not decode, or that RFC 8785 refuses, such
+// as a member named twice, are a *CallerError, the caller's to fix; no Name,
+// or Arguments encoding/json cannot marshal, are ErrInvalidRequest, the
+// server's.
 func (c Call) Digest() (string, error) {
 	if c.Name == "" {
 		return "", fmt.Errorf("%w: Call.Name is required: the tool's name, or the route's method and path template", ErrInvalidRequest)
 	}
-	args, err := json.Marshal(c.Arguments)
+	args, err := marshalReceived("Call.Arguments", c.Arguments, callerArguments)
 	if err != nil {
-		return "", fmt.Errorf("%w: Call.Arguments do not marshal to JSON: %w", ErrInvalidRequest, err)
+		return "", err
 	}
 	if t := bytes.TrimSpace(args); len(t) == 0 || bytes.Equal(t, []byte("null")) {
 		args = []byte("{}")
@@ -73,10 +77,28 @@ func (c Call) Digest() (string, error) {
 	digest, err := approval.DigestJSON(doc)
 	if err != nil {
 		// A member named twice, say: arguments read two ways must not bind
-		// one replay.
-		return "", fmt.Errorf("%w: the call to %s cannot be digested: %w", ErrInvalidRequest, c.Name, err)
+		// one replay. The name is a string encoding/json wrote, so it is
+		// the arguments.
+		return "", &CallerError{Message: callerArgumentsCanonical, Err: fmt.Errorf("the call to %s cannot be digested: %w", c.Name, err)}
 	}
 	return digest, nil
+}
+
+// marshalReceived is v marshaled with encoding/json. JSON as received that
+// does not decode, a json.RawMessage in v that is not JSON, is a
+// *CallerError saying notJSON, the caller's to fix; any other value
+// encoding/json refuses, such as a channel or NaN, is ErrInvalidRequest,
+// the server's.
+func marshalReceived(field string, v any, notJSON string) ([]byte, error) {
+	raw, err := json.Marshal(v)
+	if err == nil {
+		return raw, nil
+	}
+	var syntax *json.SyntaxError
+	if errors.As(err, &syntax) {
+		return nil, &CallerError{Message: notJSON, Err: fmt.Errorf("%s: %w", field, err)}
+	}
+	return nil, fmt.Errorf("%w: %s do not marshal to JSON: %w", ErrInvalidRequest, field, err)
 }
 
 // RouteCall is the call an HTTP request makes, by its route: its Name the
@@ -85,7 +107,7 @@ func (c Call) Digest() (string, error) {
 // [RouteArguments]. The pattern's host is left out, a {name...} wildcard is
 // written {name}, and {$} is dropped, so the template is the one OpenAPI
 // and Pontive Tollgate's map write. A request no pattern matched is
-// ErrNoRoutePattern; a query that does not decode is ErrInvalidRequest.
+// ErrNoRoutePattern; a query that does not decode is a *CallerError.
 // ConsumeMiddleware and HoldMiddleware send it when the build sets no Call.
 func RouteCall(r *http.Request) (Call, error) {
 	return routeCallOf(r, Call{})
@@ -102,10 +124,10 @@ func RouteCall(r *http.Request) (Call, error) {
 // other. rawQuery is the request's query as sent, without the '?', decoded
 // as [RouteArguments] decodes one.
 //
-// A query that does not decode is ErrInvalidRequest, the caller's to fix.
-// No method, a template that does not start with '/', and params that do
-// not name the template's path parameters exactly are the server's, and
-// are not ErrInvalidRequest.
+// A query that does not decode is a *CallerError, the caller's to fix,
+// "the call's query string does not decode". No method, a template that
+// does not start with '/', and params that do not name the template's path
+// parameters exactly are the server's, and are not ErrInvalidRequest.
 func RouteCallFor(method, template string, params map[string]string, rawQuery string) (Call, error) {
 	if method == "" {
 		return Call{}, errors.New("decisions: RouteCallFor needs the request's method")
@@ -138,8 +160,9 @@ func RouteCallFor(method, template string, params map[string]string, rawQuery st
 // {"path": {name: value}, "query": {name: [values]}}, each path parameter
 // of the pattern the request matched decoded, and the query decoded as
 // application/x-www-form-urlencoded, each name's values in the order they
-// came; both members are there, {} when empty. Add what binds the call
-// besides, such as its body, by digesting a Call of your own.
+// came; both members are there, {} when empty. A query that does not
+// decode is a *CallerError. Add what binds the call besides, such as its
+// body, by digesting a Call of your own.
 func RouteArguments(r *http.Request) (map[string]any, error) {
 	_, names, _ := routeTemplate(r.Pattern)
 	path := make(map[string]string, len(names))
@@ -160,7 +183,7 @@ func routeArguments(path map[string]string, rawQuery string) (map[string]any, er
 	if rawQuery != "" {
 		q, err := url.ParseQuery(rawQuery)
 		if err != nil {
-			return nil, fmt.Errorf("%w: the query does not decode: %w", ErrInvalidRequest, err)
+			return nil, &CallerError{Message: callerQuery, Err: fmt.Errorf("the query does not decode: %w", err)}
 		}
 		query = q
 	}
@@ -217,21 +240,38 @@ func pathTemplate(rest string) (template string, names []string) {
 // session id and the JSON-RPC request id, stable across the transport's
 // retries of one call. A stateless server, as MCP 2026-07-28 is served,
 // has no session id, so a call with neither of the first two is
-// ErrTransactionIDRequired, and is not run. Arguments that do not decode,
-// or name the argument twice, are ErrInvalidRequest.
+// ErrTransactionIDRequired, and is not run.
+//
+// The caller's to fix, each a *CallerError, are arguments that do not
+// decode or name the argument twice, and a transaction id read from the
+// argument, or made from the session, that is not 1 to 128 printable ASCII
+// characters, such as one a long JSON-RPC request id makes: "the call's
+// transaction id is invalid; call again with an idempotency_key argument of
+// 1 to 128 printable ASCII characters". mapped is returned as it is: the
+// decision refuses one out of bounds.
 func ToolTransactionID(mapped string, arguments json.RawMessage, sessionID string, requestID json.RawMessage) (string, error) {
 	if mapped != "" {
 		return mapped, nil
 	}
-	key, err := idempotencyKey(arguments)
-	if err != nil || key != "" {
-		return key, err
+	txn, err := idempotencyKey(arguments)
+	if err != nil {
+		return "", err
 	}
-	txn, err := SessionTransactionID(sessionID, requestID)
-	if errors.Is(err, ErrTransactionIDRequired) {
-		return "", fmt.Errorf("%w: the tool's map gives none, the call has no %s argument, and there is no MCP session id and JSON-RPC request id", ErrTransactionIDRequired, IdempotencyKeyArgument)
+	from := "the " + IdempotencyKeyArgument + " argument"
+	if txn == "" {
+		txn, err = SessionTransactionID(sessionID, requestID)
+		if errors.Is(err, ErrTransactionIDRequired) {
+			return "", fmt.Errorf("%w: the tool's map gives none, the call has no %s argument, and there is no MCP session id and JSON-RPC request id", ErrTransactionIDRequired, IdempotencyKeyArgument)
+		}
+		if err != nil {
+			return "", err
+		}
+		from = "the transaction id made from the MCP session id and the JSON-RPC request id"
 	}
-	return txn, err
+	if problem := transactionIDProblem(txn); problem != nil {
+		return "", &CallerError{Message: callerIdempotencyKey, Err: fmt.Errorf("%s: %w", from, problem)}
+	}
+	return txn, nil
 }
 
 // SessionTransactionID is a paid MCP tool call's transaction id when
@@ -245,8 +285,9 @@ func ToolTransactionID(mapped string, arguments json.RawMessage, sessionID strin
 // Pontive SDK and in Tollgate.
 //
 // No session id, as on a stateless server, or no request id, or a null
-// one, is ErrTransactionIDRequired; a string request id that does not
-// decode is ErrInvalidRequest.
+// one, is ErrTransactionIDRequired. A string request id that does not
+// decode is ErrInvalidRequest, the server's: requestID is the id's JSON as
+// a decoded message holds it, which always decodes.
 func SessionTransactionID(sessionID string, requestID json.RawMessage) (string, error) {
 	id := bytes.TrimSpace(requestID)
 	if sessionID == "" {
@@ -269,14 +310,14 @@ func SessionTransactionID(sessionID string, requestID json.RawMessage) (string, 
 
 // idempotencyKey is the arguments' idempotency_key when it is a string
 // that is not empty; "" otherwise. Arguments that do not decode, or name it
-// twice, are ErrInvalidRequest.
+// twice, are a *CallerError.
 func idempotencyKey(arguments json.RawMessage) (string, error) {
 	raw := bytes.TrimSpace(arguments)
 	if len(raw) == 0 || raw[0] != '{' {
 		return "", nil
 	}
 	malformed := func(err error) (string, error) {
-		return "", fmt.Errorf("%w: the arguments do not decode: %w", ErrInvalidRequest, err)
+		return "", &CallerError{Message: callerArguments, Err: fmt.Errorf("the arguments do not decode: %w", err)}
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	if _, err := dec.Token(); err != nil {
@@ -294,7 +335,7 @@ func idempotencyKey(arguments json.RawMessage) (string, error) {
 		}
 		if name, _ := tok.(string); name == IdempotencyKeyArgument {
 			if key != nil {
-				return "", fmt.Errorf("%w: the arguments name %s twice", ErrInvalidRequest, IdempotencyKeyArgument)
+				return "", &CallerError{Message: callerIdempotencyKeyTwice}
 			}
 			key = value
 		}
