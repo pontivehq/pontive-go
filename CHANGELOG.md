@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.23.12](https://github.com/pontivehq/pontive-go/compare/v0.23.11...v0.23.12) (2026-12-18)
+
+
+### Bug Fixes
+
+* **serverauth:** sign in for an API of the app's own, so the session's access token calls it ([ffba541](https://github.com/pontivehq/pontive-go/commit/ffba541ae0f32af9adc7251fb3e91ab332fcaf44))
+
 ## [0.23.11](https://github.com/pontivehq/pontive-go/compare/v0.23.10...v0.23.11) (2026-12-18)
 
 
