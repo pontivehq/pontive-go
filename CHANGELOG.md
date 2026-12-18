@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.23.10](https://github.com/pontivehq/pontive-go/compare/v0.23.9...v0.23.10) (2026-12-18)
+
+
+### Bug Fixes
+
+* **platform:** regenerate from platform-management-api 96d5a47, a workspace has no slug ([f8043ba](https://github.com/pontivehq/pontive-go/commit/f8043badfea5f698f56cb85b5c66df8bac9e3d15))
+
 ## [0.23.9](https://github.com/pontivehq/pontive-go/compare/v0.23.8...v0.23.9) (2026-12-18)
 
 
