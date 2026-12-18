@@ -148,6 +148,9 @@ type AuthParams struct {
 	Prompt         string
 	OrganizationID string
 	LoginHint      string
+	// Resource is the API the sign-in is for (RFC 8707), whose scopes are in
+	// Scopes.
+	Resource string
 }
 
 // AuthorizationURL is the authorization request (code flow, PKCE S256).
@@ -177,6 +180,9 @@ func (p *Provider) AuthorizationURL(ctx context.Context, in AuthParams) (string,
 	}
 	if in.LoginHint != "" {
 		q.Set("login_hint", in.LoginHint)
+	}
+	if in.Resource != "" {
+		q.Set("resource", in.Resource)
 	}
 	u.RawQuery = q.Encode()
 	return u.String(), nil
@@ -289,9 +295,11 @@ func (p *Provider) EndSessionURL(ctx context.Context, clientID, postLogoutRedire
 	return u.String(), nil
 }
 
-// VerifyJWT verifies a JWT the issuer signed for audience: signature, issuer
-// (the discovered one), audience, exp and nbf.
-func (p *Provider) VerifyJWT(ctx context.Context, raw, audience string, leeway time.Duration, now time.Time) (map[string]any, error) {
+// VerifyJWT verifies a JWT the issuer signed for audience, or any of also:
+// signature, issuer (the discovered one), audience, exp and nbf.
+func (p *Provider) VerifyJWT(
+	ctx context.Context, raw, audience string, leeway time.Duration, now time.Time, also ...string,
+) (map[string]any, error) {
 	d, err := p.Discover(ctx)
 	if err != nil {
 		return nil, err
@@ -301,9 +309,10 @@ func (p *Provider) VerifyJWT(ctx context.Context, raw, audience string, leeway t
 		return nil, err
 	}
 	return jwtverify.Verify(ctx, parsed, p.keys, jwtverify.Expect{
-		Issuer:   d.Issuer,
-		Audience: audience,
-		Leeway:   leeway,
+		Issuer:        d.Issuer,
+		Audience:      audience,
+		AlsoAudiences: also,
+		Leeway:        leeway,
 	}, now)
 }
 

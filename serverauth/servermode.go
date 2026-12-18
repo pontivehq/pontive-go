@@ -235,6 +235,7 @@ func (s *serverMode) signIn(w http.ResponseWriter, r *http.Request) {
 		// Pre-fills the sign-in page with the address the user is expected to
 		// sign in with: an accepted invitation sends its invitee here with it.
 		LoginHint: q.Get("login_hint"),
+		Resource:  s.cfg.resource,
 	})
 	if err != nil {
 		s.cfg.logger.Warn("[pontive] sign-in could not start", "error", err)

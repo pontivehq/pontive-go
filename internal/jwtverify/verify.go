@@ -64,6 +64,9 @@ type Expect struct {
 	Issuer string
 	// Audience must equal aud, or be one of its values.
 	Audience string
+	// AlsoAudiences are accepted in Audience's place: the API a web app signs
+	// in for, whose access tokens name it rather than the app.
+	AlsoAudiences []string
 	// Type, when set, must equal the header's typ, compared without case and
 	// with or without an application/ prefix (RFC 7515 §4.1.9).
 	Type string
@@ -236,7 +239,9 @@ func checkClaims(claims map[string]any, expect Expect, now time.Time) error {
 		return ErrIssuer
 	}
 
-	if !hasAudience(claims["aud"], expect.Audience) {
+	if !hasAudience(claims["aud"], expect.Audience) && !slices.ContainsFunc(expect.AlsoAudiences, func(want string) bool {
+		return hasAudience(claims["aud"], want)
+	}) {
 		return ErrAudience
 	}
 

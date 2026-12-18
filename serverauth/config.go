@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 	"time"
+	"unicode"
 
 	pontive "github.com/pontivehq/pontive-go"
 	"github.com/pontivehq/pontive-go/internal/urlx"
@@ -21,7 +22,22 @@ var (
 	ErrSessionSecretTooShort = errors.New("serverauth: SessionSecret must be at least 32 characters")
 	ErrInvalidBaseURL        = errors.New("serverauth: BaseURL is not an absolute http(s) URL")
 	ErrInvalidMode           = errors.New("serverauth: IframeSafe and PreviewCallback take auto, always or never")
+	ErrMissingAPIResource    = errors.New("serverauth: API.Resource is required, the API's identifier (set it, or the variable you read it from)")
+	ErrInvalidAPIScope       = errors.New("serverauth: API.Scopes holds a value that is not a scope")
 )
+
+// API is an API of yours the app calls: a registered API (pontive-spec 44).
+// Sign-in names it as the RFC 8707 resource and asks for its Scopes beside
+// the others, so the session's access token is addressed to it (aud its
+// identifier) and is refreshed for it. Send Session.AccessToken to the API
+// as Authorization: Bearer. One API per sign-in.
+type API struct {
+	// Resource is the API's identifier, exactly as registered, such as
+	// api://acme. Required.
+	Resource string
+	// Scopes are the API's scopes to ask for, such as []string{"read"}.
+	Scopes []string
+}
 
 // Mode is IframeSafe's and PreviewCallback's setting.
 type Mode string
@@ -83,6 +99,9 @@ type Config struct {
 	AuthPath string
 	// Scopes requested at sign-in. Default "openid email profile offline_access".
 	Scopes string
+	// API is the API of yours the app signs in for, if any: its access
+	// tokens are then addressed to it.
+	API *API
 	// BasePath is where the SDK's routes live. Default /api/auth.
 	BasePath string
 	// RedirectURI defaults to {origin}{BasePath}/callback; it must be
@@ -144,6 +163,7 @@ type resolved struct {
 	baseURL         string
 	authPath        string
 	scopes          string
+	resource        string
 	basePath        string
 	redirectURI     string
 	signInPath      string
@@ -200,6 +220,18 @@ func resolve(c Config) (*resolved, error) {
 		logger:          c.Logger,
 		now:             c.now,
 	}
+	if c.API != nil {
+		r.resource = strings.TrimSpace(c.API.Resource)
+		if r.resource == "" {
+			return nil, ErrMissingAPIResource
+		}
+		for _, scope := range c.API.Scopes {
+			if scope == "" || strings.ContainsFunc(scope, unicode.IsSpace) {
+				return nil, fmt.Errorf("%w: %q", ErrInvalidAPIScope, scope)
+			}
+		}
+		r.scopes = withScopes(r.scopes, c.API.Scopes)
+	}
 	if r.clientSecret == "" {
 		r.mode = modeBrowser
 	}
@@ -242,4 +274,18 @@ func resolve(c Config) (*resolved, error) {
 		r.now = time.Now
 	}
 	return r, nil
+}
+
+// withScopes is scopes and then extra, each once, in that order.
+func withScopes(scopes string, extra []string) string {
+	all := append(strings.Fields(scopes), extra...)
+	seen := make(map[string]bool, len(all))
+	out := all[:0]
+	for _, scope := range all {
+		if !seen[scope] {
+			seen[scope] = true
+			out = append(out, scope)
+		}
+	}
+	return strings.Join(out, " ")
 }

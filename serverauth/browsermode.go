@@ -88,7 +88,12 @@ func (b *browserMode) session(ctx context.Context, cookieHeader string) *Session
 	if !ok || token == "" {
 		return nil
 	}
-	claims, err := b.provider.VerifyJWT(ctx, token, b.cfg.clientID, 0, b.cfg.now())
+	// Addressed to the app, or to its API when it signs in for one.
+	var also []string
+	if b.cfg.resource != "" {
+		also = []string{b.cfg.resource}
+	}
+	claims, err := b.provider.VerifyJWT(ctx, token, b.cfg.clientID, 0, b.cfg.now(), also...)
 	if err != nil {
 		// An expired token is the ordinary case, which the handshake renews,
 		// and not worth a warning. Anything else is.

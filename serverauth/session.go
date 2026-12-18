@@ -33,6 +33,8 @@ type Organization struct {
 type Session struct {
 	User User
 	// AccessToken is a valid access token, for calling APIs as this user.
+	// Addressed to the API the app signs in for (Config.API), which accepts
+	// it as Authorization: Bearer; without one, to the app itself.
 	AccessToken string
 	// ExpiresAt is when the access token expires.
 	ExpiresAt time.Time

@@ -347,6 +347,38 @@ func TestLoginPassesOrganizationAndLoginHint(t *testing.T) {
 	}
 }
 
+func TestLoginNamesTheAPIAndAsksForItsScopes(t *testing.T) {
+	f := newFixture(t, func(c *Config) { c.API = &API{Resource: "api://acme", Scopes: []string{"read", "write", "openid"}} })
+	rec := f.b.get("/api/auth/login")
+	q, _ := url.ParseQuery(strings.SplitN(rec.Header().Get("Location"), "?", 2)[1])
+	if q.Get("resource") != "api://acme" || q.Get("scope") != DefaultScopes+" read write" {
+		t.Fatalf("authorize params: %v", q)
+	}
+
+	plain := newFixture(t).b.get("/api/auth/login")
+	if strings.Contains(plain.Header().Get("Location"), "resource=") {
+		t.Fatalf("a sign-in naming no API sent a resource: %s", plain.Header().Get("Location"))
+	}
+}
+
+func TestNewRefusesAnAPIWithNoIdentifierOrABadScope(t *testing.T) {
+	base := Config{Issuer: "https://issuer.example", ClientID: clientID}
+	for _, tc := range []struct {
+		api  API
+		want error
+	}{
+		{API{Resource: " "}, ErrMissingAPIResource},
+		{API{Resource: "api://acme", Scopes: []string{"read write"}}, ErrInvalidAPIScope},
+		{API{Resource: "api://acme", Scopes: []string{""}}, ErrInvalidAPIScope},
+	} {
+		c := base
+		c.API = &tc.api
+		if _, err := New(c); !errors.Is(err, tc.want) {
+			t.Fatalf("New(%+v) = %v, want %v", tc.api, err, tc.want)
+		}
+	}
+}
+
 func expiringFixture(t *testing.T) *fixture {
 	f := newFixture(t)
 	f.ts.set(func(ts *tokenServer) { ts.accessTTL = 30 }) // inside the 60 s refresh skew from the start

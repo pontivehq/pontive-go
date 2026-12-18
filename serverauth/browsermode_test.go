@@ -48,6 +48,26 @@ func TestBrowserModeReadsTheAccessCookie(t *testing.T) {
 	}
 }
 
+func TestBrowserModeAcceptsATokenForItsAPI(t *testing.T) {
+	t.Setenv("PONTIVE_CLIENT_SECRET", "")
+	is := testissuer.New(t)
+	auth, err := New(Config{Issuer: is.URL, ClientID: clientID, API: &API{Resource: "api://acme", Scopes: []string{"read"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session := func(aud string) *Session {
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r.Header.Set("Cookie", AccessCookie+"="+is.AccessToken(aud, nil))
+		return auth.GetSession(r)
+	}
+	if session("api://acme") == nil {
+		t.Fatal("a token for the app's API was refused")
+	}
+	if session("api://other") != nil {
+		t.Fatal("a token for another API read as a session")
+	}
+}
+
 func TestBrowserModeHandshake(t *testing.T) {
 	is, auth, logs := browserFixture(t)
 	expired := is.AccessToken(clientID, testissuer.Claims{"exp": time.Now().Add(-time.Minute).Unix()})
