@@ -346,12 +346,12 @@ func (s *serverMode) signOut(w http.ResponseWriter, r *http.Request) {
 	stored := s.readStored(cookies)
 	setCookies := clearChunked(cookies, s.cfg.cookieName, s.attrs(r, 0))
 
-	location := s.toSignIn(r, "")
+	location := resolveOn(publicOrigin(s.cfg, r), s.cfg.afterSignOut).String()
 	sid := ""
 	if stored != nil {
 		sid = stored.SessionID
 	}
-	end, err := s.provider.EndSessionURL(r.Context(), s.cfg.clientID, s.toSignIn(r, ""), sid)
+	end, err := s.provider.EndSessionURL(r.Context(), s.cfg.clientID, location, sid)
 	if err != nil {
 		// An unreachable issuer must not stop the local sign-out.
 		s.cfg.logger.Warn("[pontive] could not reach the issuer to end its session", "error", err)

@@ -10,7 +10,7 @@
 // `npx pontive@latest init` creates a development instance and writes these to
 // .env.local (load it with `set -a; . ./.env.local; set +a`). Register
 // http://localhost:3000/api/auth/callback as a redirect URI and
-// http://localhost:3000/login as a post-logout redirect URI on the app.
+// http://localhost:3000/ as a post-logout redirect URI on the app.
 package main
 
 import (
@@ -54,7 +54,7 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", render)
-	mux.HandleFunc("GET /login", render) // failed sign-ins and signed-out users land here
+	mux.HandleFunc("GET /login", render) // failed sign-ins land here (SignInPath)
 	mux.Handle("GET /account", auth.RequireSession(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s := serverauth.SessionFrom(r.Context())
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")

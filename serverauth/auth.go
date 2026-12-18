@@ -123,7 +123,7 @@ func (a *Auth) RequireSession(next http.Handler) http.Handler {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusUnauthorized)
-		_ = json.NewEncoder(w).Encode(map[string]string{"error": "unauthorized", "error_description": "sign in first"})
+		_ = json.NewEncoder(w).Encode(map[string]string{"error": "unauthenticated", "message": "Sign in to continue."})
 	})
 }
 

@@ -168,7 +168,7 @@ mux.Handle("GET /dashboard", auth.RequireSession(http.HandlerFunc(func(w http.Re
 http.ListenAndServe(":3000", auth.Middleware(mux))
 ```
 
-Register `https://<your origin>/api/auth/callback` as a redirect URI and `https://<your origin>/login` as a post-logout redirect URI on the app. Link to `auth.LoginPath(returnTo)` and `auth.LogoutPath()`.
+Register `https://<your origin>/api/auth/callback` as a redirect URI and `https://<your origin>/` as a post-logout redirect URI on the app (`AfterSignOutPath`). Link to `auth.LoginPath(returnTo)` and `auth.LogoutPath()`.
 
 - **Refresh.** `Middleware` refreshes the access token shortly before it expires and forwards the refreshed cookie to your handler on the same request. Concurrent requests share one refresh, and a request still holding the old cookie a moment later gets the same result, so refresh-token rotation never signs anyone out. `GetSession` only reads.
 - **Nothing in the page.** Both tokens live in an `HttpOnly` cookie encrypted with your session secret (JWE `dir` + `A256GCM`), the same format `@pontive/server` writes.

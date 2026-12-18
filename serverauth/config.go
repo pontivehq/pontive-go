@@ -40,6 +40,7 @@ const (
 	DefaultAuthPath      = "/__pontive"
 	DefaultSignInPath    = "/login"
 	DefaultAfterSignIn   = "/"
+	DefaultAfterSignOut  = "/"
 	DefaultCookieName    = "pontive_session"
 	DefaultSessionMaxAge = 7 * 24 * time.Hour
 	DefaultRefreshSkew   = 60 * time.Second
@@ -93,6 +94,10 @@ type Config struct {
 	// AfterSignInPath is where a sign-in lands when it did not start from a
 	// page. Default /.
 	AfterSignInPath string
+	// AfterSignOutPath is where a sign-out lands. The issuer sends the
+	// browser back here, so it is registered on the app as a post-logout
+	// redirect URI. Default /.
+	AfterSignOutPath string
 	// Prompt is an OIDC prompt to send, such as login.
 	Prompt string
 	// CookieName names the session cookie. Default pontive_session.
@@ -143,6 +148,7 @@ type resolved struct {
 	redirectURI     string
 	signInPath      string
 	afterSignInPath string
+	afterSignOut    string
 	prompt          string
 	cookieName      string
 	secureCookies   *bool
@@ -182,6 +188,7 @@ func resolve(c Config) (*resolved, error) {
 		redirectURI:     c.RedirectURI,
 		signInPath:      or(c.SignInPath, DefaultSignInPath),
 		afterSignInPath: or(c.AfterSignInPath, DefaultAfterSignIn),
+		afterSignOut:    or(c.AfterSignOutPath, DefaultAfterSignOut),
 		prompt:          c.Prompt,
 		cookieName:      or(c.CookieName, DefaultCookieName),
 		secureCookies:   c.SecureCookies,

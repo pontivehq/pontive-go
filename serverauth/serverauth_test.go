@@ -550,11 +550,22 @@ func TestLogoutEndsTheIssuersSession(t *testing.T) {
 	loc, _ := url.Parse(rec.Header().Get("Location"))
 	q := loc.Query()
 	if !strings.HasPrefix(loc.String(), f.is.URL+"/oauth2/logout") || q.Get("logout_hint") != "sess_1" ||
-		q.Get("post_logout_redirect_uri") != appOrigin+"/login" || q.Get("client_id") != clientID {
+		q.Get("post_logout_redirect_uri") != appOrigin+"/" || q.Get("client_id") != clientID {
+		// The home page by default: an app needs no page of its own for it.
 		t.Fatalf("logout: %s", loc)
 	}
 	if len(f.b.cookies) != 0 {
 		t.Fatalf("cookies left: %v", f.b.cookies)
+	}
+}
+
+func TestLogoutLandsWhereAfterSignOutPathSays(t *testing.T) {
+	f := newFixture(t, func(c *Config) { c.AfterSignOutPath = "/goodbye" })
+	f.signIn(t, "/api/auth/login")
+	rec := f.b.do(f.b.request(http.MethodPost, "/api/auth/logout"))
+	loc, _ := url.Parse(rec.Header().Get("Location"))
+	if got := loc.Query().Get("post_logout_redirect_uri"); got != appOrigin+"/goodbye" {
+		t.Fatalf("post_logout_redirect_uri: %s", got)
 	}
 }
 
@@ -605,8 +616,9 @@ func TestRequireSession(t *testing.T) {
 	if rec.Code != 302 || rec.Header().Get("Location") != "/api/auth/login?returnTo=%2Freports%3Fy%3D2026" {
 		t.Fatalf("navigation: %d %q", rec.Code, rec.Header().Get("Location"))
 	}
-	if rec := b.get("/reports", "Sec-Fetch-Mode", "cors"); rec.Code != 401 {
-		t.Fatalf("fetch: %d", rec.Code)
+	if rec := b.get("/reports", "Sec-Fetch-Mode", "cors"); rec.Code != 401 ||
+		strings.TrimSpace(rec.Body.String()) != `{"error":"unauthenticated","message":"Sign in to continue."}` {
+		t.Fatalf("fetch: %d %s", rec.Code, rec.Body.String())
 	}
 	f.signIn(t, "/api/auth/login")
 	b.cookies = f.b.cookies
