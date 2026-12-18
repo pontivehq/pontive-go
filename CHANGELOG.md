@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.23.9](https://github.com/pontivehq/pontive-go/compare/v0.23.8...v0.23.9) (2026-12-18)
+
+
+### Bug Fixes
+
+* **decisions:** a call its caller can fix says what to change ([a03a141](https://github.com/pontivehq/pontive-go/commit/a03a1419eaf0d124d0c0cfecd323f6303d85d53a))
+* gateway and middleware answers never carry an error's own text ([6487d61](https://github.com/pontivehq/pontive-go/commit/6487d617e48ed6374c13d30cd5361b378d660ada))
+
 ## [0.23.8](https://github.com/pontivehq/pontive-go/compare/v0.23.7...v0.23.8) (2026-12-17)
 
 
