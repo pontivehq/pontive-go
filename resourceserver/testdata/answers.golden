@@ -173,9 +173,9 @@ HTTP 401
 Cache-Control: no-store
 Content-Type: application/json
 Www-Authenticate: Bearer resource_metadata="https://api.acme.com/.well-known/oauth-protected-resource/mcp", error="invalid_token"
-Body-Bytes: 117
+Body-Bytes: 81
 
-{"error":"invalid_token","error_description":"pontive refused the token: authz 400 invalid_token: delegation ended"}
+{"error":"invalid_token","error_description":"Pontive did not accept the token"}
 
 === RequireBearer, the keys out of reach
 HTTP 503
@@ -300,9 +300,9 @@ HTTP 403
 Cache-Control: no-store
 Content-Type: application/json
 Www-Authenticate: Bearer error="insufficient_permission", resource_metadata="https://api.acme.com/.well-known/oauth-protected-resource/mcp"
-Body-Bytes: 180
+Body-Bytes: 130
 
-{"error":"insufficient_permission","error_description":"the arguments of the call to the tool \"write_file\" cannot be digested: approval: canonical JSON: duplicate member \"a\""}
+{"error":"insufficient_permission","error_description":"the arguments of the call to the tool \"write_file\" cannot be digested"}
 
 === RequireToolScopes, a gated tool, no credential
 HTTP 200
@@ -317,9 +317,9 @@ HTTP 401
 Cache-Control: no-store
 Content-Type: application/json
 Www-Authenticate: Bearer resource_metadata="https://api.acme.com/.well-known/oauth-protected-resource/mcp", error="invalid_token"
-Body-Bytes: 117
+Body-Bytes: 81
 
-{"error":"invalid_token","error_description":"pontive refused the token: authz 400 invalid_token: delegation ended"}
+{"error":"invalid_token","error_description":"Pontive did not accept the token"}
 
 === RequireToolScopes, a body too large
 HTTP 413

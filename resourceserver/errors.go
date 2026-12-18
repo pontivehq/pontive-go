@@ -3,6 +3,7 @@ package resourceserver
 import (
 	"errors"
 	"net/http"
+	"strings"
 
 	pontive "github.com/pontivehq/pontive-go"
 	"github.com/pontivehq/pontive-go/approval"
@@ -44,6 +45,29 @@ var (
 	ErrActor = errors.New("the token's actor is not an agent or a service account")
 )
 
+// pontiveRefusedDescription is the error_description of a token this
+// server verified and Pontive refused, when asked about a call made with it.
+const pontiveRefusedDescription = "Pontive did not accept the token"
+
+// invalidTokenCauses are the causes an invalid token's error_description
+// names, each in its own words.
+var invalidTokenCauses = []error{
+	ErrMalformed, ErrAlgorithm, ErrTokenType, ErrIssuer, ErrAudience, ErrExpired, ErrNotYetValid,
+	ErrSignature, ErrNoMatchingKey, ErrMissingClaim, ErrSubject, ErrActor,
+}
+
+// invalidTokenDescription is what an invalid token's error_description
+// says: the words of the cause it matches, never the error's own text,
+// which may wrap a decoder's or Pontive's error the caller cannot act on.
+func invalidTokenDescription(cause error) string {
+	for _, c := range invalidTokenCauses {
+		if errors.Is(cause, c) {
+			return c.Error()
+		}
+	}
+	return "the token is not valid"
+}
+
 // ErrKeysUnavailable means the issuer's keys could not be fetched. It is not a
 // bearer error: the token may be fine. The middleware answers it 503.
 var ErrKeysUnavailable = jwtverify.ErrKeysUnavailable
@@ -65,15 +89,28 @@ type BearerError struct {
 	Code string
 	// WWWAuthenticate is the challenge, for the WWW-Authenticate header.
 	WWWAuthenticate string
-	// Description says what was wrong, for logs and error_description.
+	// Description says what was wrong, in the stable words error_description
+	// carries: never an underlying error's text, which Error and Unwrap
+	// give, for logs.
 	Description string
 
 	cause error
 }
 
-func (e *BearerError) Error() string { return e.Description }
+// Error is Description and, for logs, the cause's own text.
+func (e *BearerError) Error() string {
+	if e.cause == nil {
+		return e.Description
+	}
+	if c := e.cause.Error(); strings.HasPrefix(c, e.Description) {
+		return c
+	}
+	return e.Description + ": " + e.cause.Error()
+}
 
-// Unwrap returns the cause of an invalid token (ErrExpired, ErrAudience, …).
+// Unwrap returns the cause: why a token was invalid (ErrExpired,
+// ErrAudience, …, or Pontive's refusal), or why a tool call's arguments
+// could not be digested.
 func (e *BearerError) Unwrap() error { return e.cause }
 
 // Is matches the sentinel of the refusal's kind.

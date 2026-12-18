@@ -226,6 +226,9 @@ func (rs *ResourceServer) challenge(scopes []string, invalid bool) string {
 	return "Bearer " + strings.Join(params, ", ")
 }
 
+// unauthorized is the 401 of a request with no token, cause nil, or one
+// that failed: its description names the cause in stable words
+// (invalidTokenDescription), and the cause stays for Error and Unwrap.
 func (rs *ResourceServer) unauthorized(scopes []string, cause error) *BearerError {
 	if cause == nil {
 		return &BearerError{
@@ -238,7 +241,7 @@ func (rs *ResourceServer) unauthorized(scopes []string, cause error) *BearerErro
 		Status:          http.StatusUnauthorized,
 		Code:            CodeInvalidToken,
 		WWWAuthenticate: rs.challenge(scopes, true),
-		Description:     cause.Error(),
+		Description:     invalidTokenDescription(cause),
 		cause:           cause,
 	}
 }

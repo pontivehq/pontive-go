@@ -2,34 +2,34 @@
 HTTP 400
 Cache-Control: no-store
 Content-Type: application/json
-Body-Bytes: 100
+Body-Bytes: 88
 
-{"error":{"code":"invalid_request","message":"decisions: invalid request: Permission is required"}}
+{"error":{"code":"invalid_request","message":"The call could not be decided as sent."}}
 
 === GatewayToolResultText, an invalid request
-The tool "pay_invoice" was not run: it could not be decided: decisions: invalid request: Permission is required.
+The tool "pay_invoice" was not run: it could not be decided as sent.
 
 === GatewayErrorResponse, a transaction id too long
 HTTP 400
 Cache-Control: no-store
 Content-Type: application/json
-Body-Bytes: 114
+Body-Bytes: 88
 
-{"error":{"code":"invalid_request","message":"decisions: invalid request: TransactionID is 1 to 128 characters"}}
+{"error":{"code":"invalid_request","message":"The call could not be decided as sent."}}
 
 === GatewayToolResultText, a transaction id too long
-The tool "pay_invoice" was not run: it could not be decided: decisions: invalid request: TransactionID is 1 to 128 characters.
+The tool "pay_invoice" was not run: it could not be decided as sent.
 
 === GatewayErrorResponse, a query that does not decode
 HTTP 400
 Cache-Control: no-store
 Content-Type: application/json
-Body-Bytes: 131
+Body-Bytes: 88
 
-{"error":{"code":"invalid_request","message":"decisions: invalid request: the query does not decode: invalid URL escape \"%zz\""}}
+{"error":{"code":"invalid_request","message":"The call could not be decided as sent."}}
 
 === GatewayToolResultText, a query that does not decode
-The tool "pay_invoice" was not run: it could not be decided: decisions: invalid request: the query does not decode: invalid URL escape "%zz".
+The tool "pay_invoice" was not run: it could not be decided as sent.
 
 === GatewayErrorResponse, Pontive unreachable
 HTTP 503

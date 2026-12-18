@@ -1,7 +1,9 @@
 package decisions
 
 import (
+	"bytes"
 	"errors"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -71,6 +73,31 @@ func TestConsumeMiddleware(t *testing.T) {
 	behindBearer(alice, mw(handler)).ServeHTTP(w, r)
 	if w.Code != http.StatusPaymentRequired || ran != 1 || !strings.Contains(w.Body.String(), `"code":"balance_exhausted"`) {
 		t.Fatalf("an entitlement refusal: %d %s, ran %d", w.Code, w.Body, ran)
+	}
+}
+
+// A request that cannot be decided as sent is answered in the same words
+// whatever made it so: what did is logged, never in the answer.
+func TestMiddlewareLogsWhyARequestCannotBeDecided(t *testing.T) {
+	c := newTestClient(t, newFakeAPI(), nil)
+	var logged bytes.Buffer
+	c.logger = slog.New(slog.NewTextHandler(&logged, nil))
+	handler := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { t.Error("the handler ran") })
+	consume := c.ConsumeMiddleware(func(*http.Request) (ConsumeRequest, error) {
+		return ConsumeRequest{}, errors.New("no invoice id in row 7 of the ledger")
+	})
+	hold := c.HoldMiddleware(func(*http.Request) (HoldRequest, error) {
+		return HoldRequest{}, errors.New("no invoice id in row 7 of the ledger")
+	})
+	for name, mw := range map[string]func(http.Handler) http.Handler{"consume": consume, "hold": hold} {
+		logged.Reset()
+		w := serve(behindBearer(alice, mw(handler)))
+		if w.Code != http.StatusBadRequest || w.Body.String() != `{"error":{"code":"invalid_request","message":"The call could not be decided as sent."}}`+"\n" {
+			t.Errorf("%s: %d %s", name, w.Code, w.Body)
+		}
+		if !strings.Contains(logged.String(), "no invoice id in row 7 of the ledger") {
+			t.Errorf("%s: the error is not logged: %s", name, logged.String())
+		}
 	}
 }
 

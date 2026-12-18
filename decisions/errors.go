@@ -370,11 +370,13 @@ func ErrorResponse(err error) *pontive.Response {
 // Pontive Tollgate. Every refusal is answered as ErrorResponse answers it,
 // byte for byte. Two errors ErrorResponse answers 500 are answered for
 // whose they are instead:
-//   - ErrInvalidRequest is 400 invalid_request, naming what is wrong: the
-//     gateway built the decision from the call, so a call the API would
-//     refuse, such as a transaction id too long or arguments that name a
-//     member twice, is the caller's to fix, as the middleware answers a
-//     request it cannot build;
+//   - ErrInvalidRequest is 400 invalid_request, "The call could not be
+//     decided as sent.": the gateway built the decision from the call, so a
+//     call the API would refuse, such as a transaction id too long or
+//     arguments that name a member twice, is the caller's to fix, as the
+//     middleware answers a request it cannot build. The answer never
+//     carries err's text, which names the SDK's packages and what the
+//     caller cannot act on: log err to say what was wrong;
 //   - an error that says no answer came is 503 authorization_unavailable,
 //     as an *UnavailableError of the authorization half: the network
 //     failed or the context ended before Pontive answered, or the API
@@ -391,7 +393,7 @@ func GatewayErrorResponse(err error) *pontive.Response {
 	}
 	switch {
 	case errors.Is(err, ErrInvalidRequest):
-		return invalidRequest(err)
+		return invalidRequest()
 	case unanswered(err):
 		return (&UnavailableError{Half: HalfAuthorization, Err: err}).Response()
 	}
@@ -420,10 +422,19 @@ func internalError() *pontive.Response {
 	return respond.JSON(http.StatusInternalServerError, map[string]any{"error": map[string]any{"code": "internal_error", "message": "The call could not be decided."}})
 }
 
-// invalidRequest is the 400 of a call that cannot be decided as sent.
-func invalidRequest(err error) *pontive.Response {
-	return respond.JSON(http.StatusBadRequest, map[string]any{"error": map[string]any{"code": "invalid_request", "message": err.Error()}})
+// invalidRequest is the 400 of a call that cannot be decided as sent, in
+// the same words whatever made it so: the error's own text is for the
+// server's log, never the caller.
+func invalidRequest() *pontive.Response {
+	return respond.JSON(http.StatusBadRequest, map[string]any{"error": map[string]any{"code": "invalid_request", "message": invalidRequestMessage}})
 }
+
+// invalidRequestMessage is invalid_request's message, and
+// invalidRequestWhy the tool error's words for it.
+const (
+	invalidRequestMessage = "The call could not be decided as sent."
+	invalidRequestWhy     = "it could not be decided as sent"
+)
 
 // refusalResponse is ErrorResponse's answer to each error it names; nil for
 // any other.
@@ -495,16 +506,16 @@ func ToolResultText(tool string, err error) string {
 
 // GatewayToolResultText is ToolResultText for a gateway, as
 // GatewayErrorResponse is ErrorResponse's: every refusal in the same words,
-// ErrInvalidRequest naming what is wrong with the call, `The tool
-// "pay_invoice" was not run: it could not be decided: …`, and an error that
-// says no answer came as authorization_unavailable's words.
+// ErrInvalidRequest as `The tool "pay_invoice" was not run: it could not be
+// decided as sent.`, never with err's text, and an error that says no
+// answer came as authorization_unavailable's words.
 func GatewayToolResultText(tool string, err error) string {
 	if text, ok := refusalText(tool, err); ok {
 		return text
 	}
 	switch {
 	case errors.Is(err, ErrInvalidRequest):
-		return notRun(tool, "it could not be decided: "+err.Error())
+		return notRun(tool, invalidRequestWhy)
 	case unanswered(err):
 		return (&UnavailableError{Half: HalfAuthorization, Err: err}).ToolResultText(tool)
 	}

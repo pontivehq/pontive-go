@@ -63,6 +63,14 @@ func wantInvalid(t *testing.T, err, cause error) {
 	if !errors.As(err, &be) || be.Status != http.StatusUnauthorized || be.Code != CodeInvalidToken {
 		t.Fatalf("want a 401 invalid_token BearerError, got %#v", err)
 	}
+	// error_description is the cause's own words, never what it wraps,
+	// which Error keeps for logs.
+	if cause != nil && be.Description != cause.Error() {
+		t.Fatalf("error_description %q, want the cause's words %q", be.Description, cause.Error())
+	}
+	if cause != nil && !strings.HasPrefix(be.Error(), cause.Error()) {
+		t.Fatalf("Error %q does not lead with the cause %q", be.Error(), cause.Error())
+	}
 }
 
 func TestVerifyBuildsThePrincipal(t *testing.T) {

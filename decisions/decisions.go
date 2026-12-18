@@ -88,8 +88,10 @@ type Config struct {
 	// call let through while billing did not answer. It is called from the goroutine
 	// that sent, so it must not block for long. Default: logged.
 	OnError func(error)
-	// Logger receives background failures when OnError is nil. slog.Default()
-	// when nil.
+	// Logger receives background failures when OnError is nil, and the
+	// middleware's errors that no answer carries: why a call could not be
+	// decided as sent, or could not be decided at all. slog.Default() when
+	// nil.
 	Logger *slog.Logger
 }
 

@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/pontivehq/pontive-go/internal/golden"
@@ -79,11 +80,21 @@ func TestGatewayAnswersRefusalsAsErrorResponse(t *testing.T) {
 func TestGatewayAnswers(t *testing.T) {
 	invalid := checkTransactionID("tx\n1")
 	if r := GatewayErrorResponse(invalid); r.Status != http.StatusBadRequest ||
-		string(r.Body) != `{"error":{"code":"invalid_request","message":"decisions: invalid request: TransactionID is printable ASCII only"}}`+"\n" {
+		string(r.Body) != `{"error":{"code":"invalid_request","message":"The call could not be decided as sent."}}`+"\n" {
 		t.Fatalf("invalid: %d %s", r.Status, r.Body)
 	}
-	if text := GatewayToolResultText("pay_invoice", invalid); text != `The tool "pay_invoice" was not run: it could not be decided: decisions: invalid request: TransactionID is printable ASCII only.` {
+	if text := GatewayToolResultText("pay_invoice", invalid); text != `The tool "pay_invoice" was not run: it could not be decided as sent.` {
 		t.Fatalf("invalid: %s", text)
+	}
+	// The same words whatever the error says: its text is never the
+	// caller's.
+	worded := fmt.Errorf("%w: secret detail from inside the gateway", ErrInvalidRequest)
+	if r := GatewayErrorResponse(worded); string(r.Body) != string(GatewayErrorResponse(invalid).Body) ||
+		strings.Contains(string(r.Body), "secret detail") {
+		t.Fatalf("invalid, worded: %s", r.Body)
+	}
+	if text := GatewayToolResultText("pay_invoice", worded); text != GatewayToolResultText("pay_invoice", invalid) {
+		t.Fatalf("invalid, worded: %s", text)
 	}
 	// No transaction id keeps its own code.
 	if r := GatewayErrorResponse(ErrTransactionIDRequired); r.Status != http.StatusBadRequest || ErrorResponse(ErrTransactionIDRequired).Status != r.Status ||

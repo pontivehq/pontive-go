@@ -127,7 +127,9 @@ func (rs *ResourceServer) actionCheck(ctx context.Context, p *Principal, action,
 		case authzen.Canceled:
 			return false, err
 		case authzen.InvalidToken:
-			return false, rs.unauthorized(nil, fmt.Errorf("pontive refused the token: %w", err))
+			be := rs.unauthorized(nil, err)
+			be.Description = pontiveRefusedDescription
+			return false, be
 		case authzen.Refused:
 			return false, nil
 		}
@@ -235,7 +237,9 @@ func (rs *ResourceServer) gateTool(ctx context.Context, p *Principal, name strin
 		if err != nil {
 			// Duplicate member names, say: details read two ways must not
 			// bind one approval.
-			return false, rs.insufficientPermission(fmt.Sprintf("the arguments of the call to the tool %q cannot be digested: %v", name, err))
+			be := rs.insufficientPermission(fmt.Sprintf("the arguments of the call to the tool %q cannot be digested", name))
+			be.cause = err
+			return false, be
 		}
 		details.DetailsDigest = digest
 	}

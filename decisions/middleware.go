@@ -50,8 +50,10 @@ func HoldFrom(ctx context.Context) *Hold {
 // with the decision in its context (DecisionFrom). A refusal is answered as
 // WriteError does: 403 for authorization and approval, 402 for the
 // entitlement, 422 for a transaction id that cannot be replayed, 429 for
-// consume_busy after its retries. An error from build is 400, and a request
-// without a verified principal 500: mount RequireBearer first.
+// consume_busy after its retries. An error from build is 400
+// invalid_request, "The call could not be decided as sent.", the error
+// logged and never in the answer, and a request without a verified
+// principal 500: mount RequireBearer first.
 //
 // The call is the route's ([RouteCall]): a Call whose Name build leaves
 // empty is named by the request's method and the path template of the
@@ -81,7 +83,7 @@ func (c *Client) ConsumeMiddleware(build func(*http.Request) (ConsumeRequest, er
 			}
 			req, err := build(r)
 			if err != nil {
-				badRequest(w, err)
+				c.writeInvalid(w, r, err)
 				return
 			}
 			if req.Call, err = routeCallOf(r, req.Call); err != nil {
@@ -116,7 +118,7 @@ func (c *Client) HoldMiddleware(build func(*http.Request) (HoldRequest, error)) 
 			}
 			req, err := build(r)
 			if err != nil {
-				badRequest(w, err)
+				c.writeInvalid(w, r, err)
 				return
 			}
 			if req.Call, err = routeCallOf(r, req.Call); err != nil {
@@ -183,10 +185,10 @@ func routeCallOf(r *http.Request, given Call) (Call, error) {
 
 // writeCallError answers a request whose call cannot be named: a query
 // that does not decode is the caller's, 400; a route with no pattern the
-// server's, 500, logged.
+// server's, 500. Each is logged.
 func (c *Client) writeCallError(w http.ResponseWriter, r *http.Request, err error) {
 	if errors.Is(err, ErrInvalidRequest) {
-		badRequest(w, err)
+		c.writeInvalid(w, r, err)
 		return
 	}
 	c.logger.ErrorContext(r.Context(), warnPrefix+"a paid call could not be named", "error", err)
@@ -216,8 +218,12 @@ func principal(w http.ResponseWriter, r *http.Request) (*resourceserver.Principa
 	return p, true
 }
 
-func badRequest(w http.ResponseWriter, err error) {
-	invalidRequest(err).Write(w)
+// writeInvalid answers a request that cannot be decided as sent, 400
+// invalid_request in the same words whatever err says, and logs err: what
+// build returned, or what the call's naming found wrong.
+func (c *Client) writeInvalid(w http.ResponseWriter, r *http.Request, err error) {
+	c.logger.WarnContext(r.Context(), warnPrefix+"a paid call could not be decided as sent; it is refused invalid_request", "error", err)
+	invalidRequest().Write(w)
 }
 
 // statusRecorder notes the status a handler answers with.

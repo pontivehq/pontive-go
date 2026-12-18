@@ -136,6 +136,10 @@ func newPaidFixture(t *testing.T, stateless, withTransactionID, scoped bool) *pa
 		}
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "paid"}}}, nil, nil
 	})
+	mcp.AddTool(server, &mcp.Tool{Name: "broken"}, func(context.Context, *mcp.CallToolRequest, map[string]any) (*mcp.CallToolResult, any, error) {
+		f.record("broken")
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "broken ran"}}}, nil, nil
+	})
 	mcp.AddTool(server, &mcp.Tool{Name: "summarize"}, func(ctx context.Context, req *mcp.CallToolRequest, args map[string]any) (*mcp.CallToolResult, any, error) {
 		f.record("summarize")
 		h := decisions.HoldFrom(ctx)
@@ -170,6 +174,9 @@ func newPaidFixture(t *testing.T, stateless, withTransactionID, scoped bool) *pa
 				Permission: "invoice_pay", Resource: decisions.Resource{Type: "invoice", ID: "res_inv42"},
 				Feature: "ai_credits", Quantity: "1", TransactionID: key(call),
 			}, nil
+		}},
+		"broken": {Consume: func(*mcp.CallToolRequest) (decisions.ConsumeRequest, error) {
+			return decisions.ConsumeRequest{}, errorText("the ledger at 10.0.0.7 is locked")
 		}},
 		"summarize": {Hold: func(call *mcp.CallToolRequest) (decisions.HoldRequest, error) {
 			return decisions.HoldRequest{
@@ -289,6 +296,17 @@ func TestToolDecisionsConsumeBeforeTheToolRuns(t *testing.T) {
 	}
 	if text, isError := callTool(t, s, "pay", nil); !isError || !strings.Contains(text, approvalURL) || f.runs() != 2 {
 		t.Fatalf("an approval: %v %q, ran %d", isError, text, f.runs())
+	}
+}
+
+// A call its builder cannot make a decision of is a tool error in the same
+// words whatever the builder said, which is logged, never sent.
+func TestToolDecisionsKeepTheBuildersErrorFromTheClient(t *testing.T) {
+	f := newPaidFixture(t, false, false, false)
+	s := f.connect(t, false)
+	text, isError := callTool(t, s, "broken", nil)
+	if !isError || text != `The tool "broken" was not run: it could not be decided as sent.` || f.runs() != 0 || len(f.host.sent()) != 0 {
+		t.Fatalf("a builder's error: %v %q, ran %d, %d decisions", isError, text, f.runs(), len(f.host.sent()))
 	}
 }
 

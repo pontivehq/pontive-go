@@ -43,6 +43,10 @@ const (
 // replay of the transaction id with other arguments is refused. Its
 // Approval may be left nil: an approver then sees "Call {tool}", bound to
 // the arguments.
+//
+// An error from Consume or Hold is the tool error `The tool "pay_invoice"
+// was not run: it could not be decided as sent.`, whatever it says: the
+// error is logged with slog, never sent to the client.
 type ToolDecision struct {
 	Consume func(call *mcp.CallToolRequest) (decisions.ConsumeRequest, error)
 	Hold    func(call *mcp.CallToolRequest) (decisions.HoldRequest, error)
@@ -119,7 +123,7 @@ func decideConsume(ctx context.Context, d *decisions.Client, call *mcp.CallToolR
 	}
 	req, err := build(call)
 	if err != nil {
-		return undecided(call.Params.Name, err), nil
+		return undecided(ctx, call.Params.Name, err), nil
 	}
 	if req.Call, req.TransactionID, err = callOf(call, req.Call, req.TransactionID); err != nil {
 		return refusedDecision(ctx, call.Params.Name, err)
@@ -139,7 +143,7 @@ func decideHold(ctx context.Context, d *decisions.Client, call *mcp.CallToolRequ
 	}
 	req, err := build(call)
 	if err != nil {
-		return undecided(call.Params.Name, err), nil
+		return undecided(ctx, call.Params.Name, err), nil
 	}
 	if req.Call, req.TransactionID, err = callOf(call, req.Call, req.TransactionID); err != nil {
 		return refusedDecision(ctx, call.Params.Name, err)
@@ -303,6 +307,10 @@ func unverified(name string) *mcp.CallToolResult {
 	return toolError(fmt.Sprintf("The tool %q was not run: it needs a verified Pontive access token, which this server did not get.", name))
 }
 
-func undecided(name string, err error) *mcp.CallToolResult {
-	return toolError(fmt.Sprintf("The tool %q was not run: it could not be decided: %v.", name, err))
+// undecided is the tool error of a call its builder could not make a
+// decision of, in the same words whatever the builder said: err is logged,
+// never sent to the client.
+func undecided(ctx context.Context, name string, err error) *mcp.CallToolResult {
+	slog.WarnContext(ctx, "pontive: a tool call could not be decided as sent; it was not run", "tool", name, "error", err)
+	return toolError(fmt.Sprintf("The tool %q was not run: it could not be decided as sent.", name))
 }
