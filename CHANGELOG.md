@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.23.11](https://github.com/pontivehq/pontive-go/compare/v0.23.10...v0.23.11) (2026-12-18)
+
+
+### Bug Fixes
+
+* **serverauth:** sign-out lands on the home page; one signed-out 401 ([bb32330](https://github.com/pontivehq/pontive-go/commit/bb32330bf8a78d517d311e9da4be02930db4078a))
+
 ## [0.23.10](https://github.com/pontivehq/pontive-go/compare/v0.23.9...v0.23.10) (2026-12-18)
 
 
