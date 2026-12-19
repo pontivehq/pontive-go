@@ -51,7 +51,7 @@ const (
 
 // Defaults for the Config fields left empty.
 const (
-	DefaultScopes        = "openid email profile offline_access"
+	DefaultScopes        = "openid email profile pontive:me:read pontive:me:manage"
 	DefaultBasePath      = "/api/auth"
 	DefaultAuthPath      = "/__pontive"
 	DefaultSignInPath    = "/login"
@@ -97,7 +97,9 @@ type Config struct {
 	// AuthPath is, without a ClientSecret, where the auth proxy serves the auth
 	// server on this app's origin. Default /__pontive.
 	AuthPath string
-	// Scopes requested at sign-in. Default "openid email profile offline_access".
+	// Scopes requested at sign-in. Default "openid email profile pontive:me:read pontive:me:manage":
+	// what a new app allows. offline_access only if the app allows it; without
+	// it the session bounds the refresh token.
 	Scopes string
 	// API is the API of yours the app signs in for, if any: its access
 	// tokens are then addressed to it.
