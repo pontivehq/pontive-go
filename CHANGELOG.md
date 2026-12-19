@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.23.20](https://github.com/pontivehq/pontive-go/compare/v0.23.19...v0.23.20) (2026-12-19)
+
+
+### Bug Fixes
+
+* **management:** regenerate from management-api 585a479, an app's connections and a user's connected accounts ([fc9b1a9](https://github.com/pontivehq/pontive-go/commit/fc9b1a910b06edd0db671675dd30298998e01e46))
+* **management:** regenerate from management-api b36f5f5, the default app is a setting and actor totals are a search ([9a0f806](https://github.com/pontivehq/pontive-go/commit/9a0f8067e7678f926c7e9cbc5bd974efa00c0c8a))
+* **serverauth:** the login route forwards invite_token to /authorize ([90c5844](https://github.com/pontivehq/pontive-go/commit/90c58444efc6885d5f935b0638b10614b4b422a0))
+
 ## [0.23.19](https://github.com/pontivehq/pontive-go/compare/v0.23.18...v0.23.19) (2026-12-19)
 
 
