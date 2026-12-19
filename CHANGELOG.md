@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.23.21](https://github.com/pontivehq/pontive-go/compare/v0.23.20...v0.23.21) (2026-12-19)
+
+
+### Features
+
+* **mcpsdk:** ToolScopes elicits the link a tool's provider token needs the user to open ([56c0db3](https://github.com/pontivehq/pontive-go/commit/56c0db31646c411b833945046117a1822a6ead50))
+* **providertoken:** a user's provider token for an agent or an API's backend, and the connection approval action ([5b06c81](https://github.com/pontivehq/pontive-go/commit/5b06c81a9c6f8083a18dd38ede3ed04227a695e7))
+
 ## [0.23.20](https://github.com/pontivehq/pontive-go/compare/v0.23.19...v0.23.20) (2026-12-19)
 
 
