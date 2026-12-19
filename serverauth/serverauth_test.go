@@ -301,17 +301,19 @@ func TestSignInRefusals(t *testing.T) {
 	authorize, _ := url.Parse(rec.Header().Get("Location"))
 	state := authorize.Query().Get("state")
 
+	// No sign-in page of its own: refusals land on the SDK's error page, back
+	// where the sign-in began (here the evil returnTo, made safe: /).
 	rec = f.b.get("/api/auth/callback?code=c&state=wrong")
-	if rec.Header().Get("Location") != appOrigin+"/login?error=invalid_state" {
+	if rec.Header().Get("Location") != appOrigin+"/api/auth/error?error=invalid_state&returnTo=%2F" {
 		t.Fatalf("wrong state: %q", rec.Header().Get("Location"))
 	}
 	// The transaction is single use: the right state no longer works either.
 	rec = f.b.get("/api/auth/callback?code=c&state=" + state)
-	if rec.Header().Get("Location") != appOrigin+"/login?error=invalid_state" {
+	if rec.Header().Get("Location") != appOrigin+"/api/auth/error?error=invalid_state" {
 		t.Fatalf("reused transaction: %q", rec.Header().Get("Location"))
 	}
 	rec = f.b.get("/api/auth/callback?error=access_denied")
-	if rec.Header().Get("Location") != appOrigin+"/login?error=access_denied" {
+	if rec.Header().Get("Location") != appOrigin+"/api/auth/error?error=access_denied" {
 		t.Fatalf("issuer error: %q", rec.Header().Get("Location"))
 	}
 
@@ -333,7 +335,7 @@ func TestSignInRefusals(t *testing.T) {
 	authorize, _ = url.Parse(rec.Header().Get("Location"))
 	k.ts.set(func(ts *tokenServer) { ts.challenges["code_1"] = "not-the-challenge" })
 	rec = k.b.get("/api/auth/callback?code=code_1&state=" + authorize.Query().Get("state"))
-	if rec.Header().Get("Location") != appOrigin+"/login?error=exchange_failed" {
+	if rec.Header().Get("Location") != appOrigin+"/api/auth/error?error=exchange_failed&returnTo=%2F" {
 		t.Fatalf("refused code: %q", rec.Header().Get("Location"))
 	}
 }
@@ -638,6 +640,72 @@ func TestSwitchOrganization(t *testing.T) {
 	}
 }
 
+func TestSignInErrorPage(t *testing.T) {
+	f := newFixture(t)
+	rec := f.b.get("/api/auth/login?returnTo=/projects")
+	authorize, _ := url.Parse(rec.Header().Get("Location"))
+	state := authorize.Query().Get("state")
+
+	description := "scope not allowed: offline_access <b>x</b>"
+	rec = f.b.get("/api/auth/callback?error=invalid_scope&error_description=" + url.QueryEscape(description) + "&state=" + state)
+	if rec.Header().Get("Location") != appOrigin+"/api/auth/error?error=invalid_scope&returnTo=%2Fprojects" {
+		t.Fatalf("issuer error: %q", rec.Header().Get("Location"))
+	}
+	if !strings.Contains(f.logs.String(), "offline_access") {
+		t.Fatalf("the description is not logged: %s", f.logs.String())
+	}
+
+	page := f.b.get("/api/auth/error?error=invalid_scope&returnTo=%2Fprojects")
+	body := page.Body.String()
+	if page.Code != http.StatusBadRequest || page.Header().Get("Content-Type") != "text/html; charset=utf-8" ||
+		!strings.Contains(page.Header().Get("Content-Security-Policy"), "default-src 'none'") {
+		t.Fatalf("page: %d %v", page.Code, page.Header())
+	}
+	for _, want := range []string{
+		"This app can't sign you in right now. Contact support.",
+		"Error code: invalid_scope",
+		`href="` + appOrigin + `/api/auth/login?returnTo=%2Fprojects"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("page lacks %q: %s", want, body)
+		}
+	}
+	if strings.Contains(body, "offline_access") {
+		t.Fatalf("page echoes the description: %s", body)
+	}
+
+	text := func(query string) string { return f.b.get("/api/auth/error?" + query).Body.String() }
+	for query, want := range map[string]string{
+		"error=access_denied":           "Access wasn't granted.",
+		"error=invalid_state":           "The sign-in expired or was started in another tab. Try again.",
+		"error=temporarily_unavailable": "Try again in a few minutes.",
+	} {
+		if !strings.Contains(text(query), want) {
+			t.Fatalf("%s: lacks %q", query, want)
+		}
+	}
+	forged := text("error=" + url.QueryEscape("<script>alert(1)</script>") + "&returnTo=" + url.QueryEscape("//evil.example"))
+	if !strings.Contains(forged, "Error code: unknown") || strings.Contains(forged, "<script>") || strings.Contains(forged, "evil.example") {
+		t.Fatalf("forged: %s", forged)
+	}
+
+	// An app that names its sign-in page gets its failures there.
+	own := newFixture(t, func(c *Config) { c.SignInPath = "/sign-in" })
+	rec = own.b.get("/api/auth/callback?error=access_denied")
+	if rec.Header().Get("Location") != appOrigin+"/sign-in?error=access_denied" {
+		t.Fatalf("own page: %q", rec.Header().Get("Location"))
+	}
+	// Switching organization signed out: the sign-in route here, the page there.
+	rec = f.b.get("/api/auth/switch-organization?organization_id=org_1&returnTo=/projects")
+	if rec.Header().Get("Location") != appOrigin+"/api/auth/login?returnTo=%2Fprojects" {
+		t.Fatalf("switch, no page: %q", rec.Header().Get("Location"))
+	}
+	rec = own.b.get("/api/auth/switch-organization?organization_id=org_1")
+	if rec.Header().Get("Location") != appOrigin+"/sign-in" {
+		t.Fatalf("switch, own page: %q", rec.Header().Get("Location"))
+	}
+}
+
 func TestRequireSession(t *testing.T) {
 	f := newFixture(t)
 	h := f.auth.Middleware(f.auth.RequireSession(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -720,7 +788,7 @@ func TestPreviewCallback(t *testing.T) {
 
 	// A forwarded response naming another issuer is refused.
 	bad := f.b.get("/api/auth/callback?code=code_1&iss=https://evil.example&state=" + url.QueryEscape(q.Get("state")))
-	if bad.Header().Get("Location") != origin+"/login?error=invalid_issuer" {
+	if bad.Header().Get("Location") != origin+"/api/auth/error?error=invalid_issuer&returnTo=%2Fx" {
 		t.Fatalf("other issuer: %q", bad.Header().Get("Location"))
 	}
 

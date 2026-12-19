@@ -124,6 +124,38 @@ func (s *serverMode) toSignIn(r *http.Request, errorCode string) string {
 	return u.String()
 }
 
+func (s *serverMode) loginURL(r *http.Request, returnTo string) string {
+	u := resolveOn(publicOrigin(s.cfg, r), s.cfg.basePath+"/login")
+	if returnTo != "" {
+		q := u.Query()
+		q.Set("returnTo", returnTo)
+		u.RawQuery = q.Encode()
+	}
+	return u.String()
+}
+
+// failedSignIn is where a failed sign-in lands: the app's sign-in page when it
+// set one, else the SDK's error page, since an app that signs in on the hosted
+// page has no /login.
+func (s *serverMode) failedSignIn(r *http.Request, errorCode string, tx *transaction) string {
+	if s.cfg.ownSignInPage {
+		return s.toSignIn(r, errorCode)
+	}
+	u := resolveOn(publicOrigin(s.cfg, r), s.cfg.basePath+"/"+SignInErrorRoute)
+	q := url.Values{}
+	q.Set("error", signInErrorCode(errorCode))
+	if tx != nil && tx.ReturnTo != "" {
+		q.Set("returnTo", tx.ReturnTo)
+	}
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
+func (s *serverMode) signInError(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	writeSignInErrorPage(w, q.Get("error"), s.loginURL(r, safePath(q.Get("returnTo"), s.cfg.afterSignInPath)))
+}
+
 func (s *serverMode) readStored(j *jar) *storedSession {
 	raw, ok := readChunked(j, s.cfg.cookieName)
 	if !ok {
@@ -183,6 +215,8 @@ func (s *serverMode) route(r *http.Request) http.HandlerFunc {
 		return s.signOut
 	case route == SwitchOrganizationRoute && getOrPost:
 		return s.switchOrganization
+	case route == SignInErrorRoute && get:
+		return s.signInError
 	}
 	return nil
 }
@@ -277,17 +311,21 @@ func (s *serverMode) callback(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if issuerError := q.Get("error"); issuerError != "" {
-		finish(s.toSignIn(r, issuerError))
+		s.cfg.logger.Warn("[pontive] sign-in failed: the authorization server answered an error",
+			"error", issuerError, "error_description", q.Get("error_description"))
+		finish(s.failedSignIn(r, issuerError, tx))
 		return
 	}
 	if tx == nil || code == "" || q.Get("state") != tx.State {
-		finish(s.toSignIn(r, "invalid_state"))
+		s.cfg.logger.Warn("[pontive] sign-in failed: the callback matched no sign-in in progress here " +
+			"(it expired, was used, or began in another browser)")
+		finish(s.failedSignIn(r, "invalid_state", tx))
 		return
 	}
 	// A response the page forwarded from the hosted preview callback names its
 	// issuer (RFC 9207); one naming another is not this sign-in's.
 	if tx.PreviewCallback && q.Has("iss") && q.Get("iss") != s.cfg.issuer {
-		finish(s.toSignIn(r, "invalid_issuer"))
+		finish(s.failedSignIn(r, "invalid_issuer", tx))
 		return
 	}
 
@@ -299,7 +337,7 @@ func (s *serverMode) callback(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		s.cfg.logger.Warn("[pontive] sign-in failed", "error", err)
-		finish(s.toSignIn(r, "exchange_failed"))
+		finish(s.failedSignIn(r, "exchange_failed", tx))
 		return
 	}
 	finish(resolveOn(publicOrigin(s.cfg, r), tx.ReturnTo).String())
@@ -404,7 +442,11 @@ func (s *serverMode) switchOrganization(w http.ResponseWriter, r *http.Request) 
 
 	stored := s.readStored(cookies)
 	if stored == nil || stored.RefreshToken == "" {
-		redirect(w, s.toSignIn(r, ""))
+		if s.cfg.ownSignInPage {
+			redirect(w, s.toSignIn(r, ""))
+		} else {
+			redirect(w, s.loginURL(r, returnTo))
+		}
 		return
 	}
 	if organizationID == "" {

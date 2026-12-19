@@ -37,7 +37,8 @@ var page = template.Must(template.New("page").Parse(`<!doctype html>
 
 func main() {
 	auth, err := serverauth.New(serverauth.Config{
-		BaseURL: "http://localhost:3000", // the rest from PONTIVE_*
+		BaseURL:    "http://localhost:3000", // the rest from PONTIVE_*
+		SignInPath: "/login",                // this app's own page: failed sign-ins land there with ?error=
 	})
 	if err != nil {
 		log.Fatal(err)
@@ -54,7 +55,7 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", render)
-	mux.HandleFunc("GET /login", render) // failed sign-ins land here (SignInPath)
+	mux.HandleFunc("GET /login", render) // SignInPath
 	mux.Handle("GET /account", auth.RequireSession(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s := serverauth.SessionFrom(r.Context())
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")

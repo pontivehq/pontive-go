@@ -109,8 +109,10 @@ type Config struct {
 	// RedirectURI defaults to {origin}{BasePath}/callback; it must be
 	// registered on the app verbatim.
 	RedirectURI string
-	// SignInPath is the app's own sign-in page: failed sign-ins and signed-out
-	// users land here. Default /login.
+	// SignInPath is the app's own sign-in page. Set, a failed sign-in lands
+	// there with ?error=; unset (an app that signs in on the hosted page), it
+	// lands on the SDK's error page (BasePath + "/" + SignInErrorRoute). In
+	// browser mode, signed-out page loads land here too. Default /login.
 	SignInPath string
 	// AfterSignInPath is where a sign-in lands when it did not start from a
 	// page. Default /.
@@ -157,18 +159,21 @@ const (
 )
 
 type resolved struct {
-	mode            mode
-	issuer          string
-	clientID        string
-	clientSecret    string
-	sessionSecret   string
-	baseURL         string
-	authPath        string
-	scopes          string
-	resource        string
-	basePath        string
-	redirectURI     string
-	signInPath      string
+	mode          mode
+	issuer        string
+	clientID      string
+	clientSecret  string
+	sessionSecret string
+	baseURL       string
+	authPath      string
+	scopes        string
+	resource      string
+	basePath      string
+	redirectURI   string
+	signInPath    string
+	// ownSignInPage is whether the app set SignInPath: its failed sign-ins
+	// land there rather than on the SDK's error page.
+	ownSignInPage   bool
 	afterSignInPath string
 	afterSignOut    string
 	prompt          string
@@ -209,6 +214,7 @@ func resolve(c Config) (*resolved, error) {
 		basePath:        urlx.TrimSlash(or(c.BasePath, DefaultBasePath)),
 		redirectURI:     c.RedirectURI,
 		signInPath:      or(c.SignInPath, DefaultSignInPath),
+		ownSignInPage:   c.SignInPath != "",
 		afterSignInPath: or(c.AfterSignInPath, DefaultAfterSignIn),
 		afterSignOut:    or(c.AfterSignOutPath, DefaultAfterSignOut),
 		prompt:          c.Prompt,
