@@ -19,12 +19,13 @@ Go 1.25 or later. One dependency, [`go-jose`](https://github.com/go-jose/go-jose
 | Package | For |
 | --- | --- |
 | [`resourceserver`](https://pkg.go.dev/github.com/pontivehq/pontive-go/resourceserver) | APIs and MCP servers that accept Pontive access tokens: `net/http` middleware, the verified `Principal`, scope/role/permission requirements, protected resource metadata (RFC 9728), per-tool MCP scopes. |
-| [`resourceserver/mcpsdk`](https://pkg.go.dev/github.com/pontivehq/pontive-go/resourceserver/mcpsdk) | MCP servers on the official MCP Go SDK: the bearer middleware with the principal in the tool's request, every `tools/call` held to its scopes and approval gate, the approval page sent by URL-mode elicitation, and paid tools decided from a per-tool map. |
+| [`resourceserver/mcpsdk`](https://pkg.go.dev/github.com/pontivehq/pontive-go/resourceserver/mcpsdk) | MCP servers on the official MCP Go SDK: the bearer middleware with the principal in the tool's request, every `tools/call` held to its scopes and approval gate, the approval page and a provider token's `/connect` page sent by URL-mode elicitation, and paid tools decided from a per-tool map. |
 | [`serverauth`](https://pkg.go.dev/github.com/pontivehq/pontive-go/serverauth) | Web apps: sign-in, callback, sign-out and organization switching routes, an encrypted session cookie, safe token refresh. |
 | [`authz`](https://pkg.go.dev/github.com/pontivehq/pontive-go/authz) | Permission checks and listings for a verified principal, delegated agents included (AuthZEN). |
 | [`resourcefilter`](https://pkg.go.dev/github.com/pontivehq/pontive-go/resourcefilter) | Your own tables filtered by access: which rows of a type a user, an agent or a service account may see, asked once and rendered as SQL for Postgres, MySQL and SQLite, with why a row is shown. |
 | [`resourcefilter/gormfilter`](https://pkg.go.dev/github.com/pontivehq/pontive-go/resourcefilter/gormfilter) | A resource filter as GORM scopes, `Where` and `Select` with the action columns, for GORM on Postgres, MySQL and SQLite, importing no GORM. |
 | [`approval`](https://pkg.go.dev/github.com/pontivehq/pontive-go/approval) | Agent approvals: the "approval required" error, the details digest, and CIBA for agents that ask a person in advance. |
+| [`providertoken`](https://pkg.go.dev/github.com/pontivehq/pontive-go/providertoken) | A user's provider token (Google, Slack, …) from their connected account, for an agent acting for them or a registered API's backend, with the link to send the user to when they must connect the account or have the release approved. |
 | [`billing`](https://pkg.go.dev/github.com/pontivehq/pontive-go/billing) | Usage billed to a verified caller's organization and attributed to who used, the user, the agent acting for them or the third-party client they came through: batched usage events, entitlement checks and consumes. |
 | [`billing/ai`](https://pkg.go.dev/github.com/pontivehq/pontive-go/billing/ai) | LLM calls made with the OpenAI and Anthropic Go SDKs metered for the verified caller: an `http.RoundTripper` that holds the worst case before the provider is called, counts tokens near a limit, and settles the tokens used, streamed or not, off the response path. |
 | [`transactions`](https://pkg.go.dev/github.com/pontivehq/pontive-go/transactions) | A paid call authorized in one request: whether the verified caller may do it, its approval, and the consume or the hold of what it costs, with typed refusals, `net/http` middleware and holds settled off the response path. |
@@ -299,6 +300,8 @@ if errors.As(err, &ar) {
 - **In the server** (`mcpsdk.ToolScopes`, with `RequireToolScopes` in its `ToolApprovalsHandler` layer, as [above](#mcp-servers)): while the person must approve, a client that declared URL-mode elicitation is asked to open the approval page, and once it answers the check is made once more, pinned to the approval request (`ToolCallOptions.RequestID`); the tool runs if the person approved by then. A client on MCP 2025-11-25 or earlier is sent `elicitation/create` (`mode: "url"`) during the call; one on 2026-07-28 gets an input-required result carrying it, and its retry carries the answer. Otherwise, or when the retry still waits, the call's result is a tool error naming the approval URL, and the agent's next identical call goes through once approved.
 - **Before the transport** (`RequireToolScopes` in its default layer): the agent gets a tool error result naming the approval URL, with no elicitation; a call let through there is not asked about again by `ToolScopes`.
 
+A tool that needs a user's provider token and gets an `*providertoken.InteractionRequiredError` returns it, and `ToolScopes` elicits its link the same way ([Provider tokens](#provider-tokens)).
+
 A call is gated once, however many rounds its tool takes. On MCP 2026-07-28 a tool that asks the client for input answers input required, and the client calls again with the answers and the result's `requestState`, a new request each round. Once the gate let the call through, `ToolScopes` seals the tool's `requestState` in a continuation: an HMAC binding the API, the principal, the tool and the digest of its arguments, good for five minutes (`resourceserver.ContinuationTTL`) and one round. The next round echoes it and is let through in either layer with no second check, so a one-call approval is spent once; the tool gets its own state back. A continuation that is stale, replayed, altered, or echoed on another call (other arguments, tool or principal) is checked as a new call. Behind other MCP libraries, seal it yourself with `rs.ContinueToolCall` and hand the tool `resourceserver.ToolCallState(requestState)`.
 
 The continuation key is derived from the approvals credential (the secret key, or client credentials), so replicas sharing it open each other's continuations; with a `pontive.TokenFunc` the key is the process's own, and a round another replica takes is checked again. Each continuation is marked used in the process's memory: behind a load balancer, set `Approvals.Continuations` to a store the replicas share, so a replay to another replica within the five minutes is caught too.
@@ -333,6 +336,38 @@ token, err := ciba.RequestApproval(ctx, approval.BackchannelRequest{
 ```
 
 `RequestApproval` is `Start` (`/oauth2/bc-authorize`) then `Poll` (the token endpoint's CIBA grant, honouring `authorization_pending` and `slow_down`); a denial matches `approval.ErrDenied`, a timeout `approval.ErrExpired`, and a caller that gives up cancels its request. The approval is spent by the resource server's check, not by holding the token.
+
+The release of a user's provider token is an action too: `approval.ConnectionAction("app_…", "google")`, with no `Resource` and no `DetailsDigest`. That approval is spent by the release ([Provider tokens](#provider-tokens)), not by the token CIBA issues. An agent with no registered API asks by calling `providertoken`'s `Get`, which makes the request, and waits by calling it again.
+
+## Provider tokens
+
+A user who connected their Google account to your app lets the app call Google for them. `providertoken` hands that token to your AI agent acting for the user, or to your MCP server's backend acting for the user whose token it received (pontive-spec 62): a token exchange at the instance auth domain, within the admin's ceiling for the caller on the connection, the user's grant to the agent, and any approval a rule asks for. Every release is audited, with the agent as the actor.
+
+```go
+tokens, _ := providertoken.New(providertoken.Config{
+	Issuer:       "https://acme.auth.us.pontive.app",
+	ClientID:     "agt_…", // or the API backend's service account, sa_…
+	ClientSecret: secret,  // or ClientAssertion
+})
+token, err := tokens.Get(ctx, providertoken.Request{
+	SubjectToken: delegatedToken, // the agent's own delegated token, the user's token, or DelegationID: "dlg_…"
+	AppID:        "app_…",
+	Connection:   "google",
+	Scopes:       []string{"https://www.googleapis.com/auth/calendar.readonly"},
+	Purpose:      "Read Ann's calendar to prepare tomorrow's meeting",
+})
+var ie *providertoken.InteractionRequiredError
+if errors.As(err, &ie) {
+	// account_not_connected, reconnect_required, insufficient_granted_scopes or approval_required:
+	// send the user to ie.InteractionURI (/connect or /approve), then call Get again.
+}
+```
+
+- **The answer.** `token.AccessToken` for the provider's API, `ExpiresAt` (zero when the provider set no expiry), `Scopes`, every scope the user granted, which may be more than the call asked for, and `ConnectedAccountID`. Never a refresh token. `Token`'s `String`, `GoString` and `LogValue` never show the token, and no error carries it.
+- **Refusals.** `*providertoken.InteractionRequiredError` when the user must act, with `Reason`, `InteractionURI` (empty when no link can serve: a connection that declares no connect scopes is connected by signing in to the app with it), `MissingScopes` and `ApprovalRequestID`. A denied or expired approval is an `*providertoken.OAuthError` matching `approval.ErrDenied` or `approval.ErrExpired`; a limit carries its `ApprovalReason`. Any other refusal is an `*OAuthError` with its `Code`: `invalid_grant` (no live delegation), `unauthorized_client` (no ceiling, or the app or connection unknown), `invalid_scope`, `temporarily_unavailable` (the provider could not refresh the token).
+- **Kept for a while.** A release is kept in the client's memory until 60 seconds before it expires and at most 5 minutes, per user and organization (read from the subject token), app, connection and scopes; a token with no expiry 5 minutes. Concurrent `Get`s for one key share one request. Keep one client per credential: each release is an audit entry and a quarter of an M2M token.
+- **It cannot be recalled.** Revoking the delegation stops the next release, not a token already released: it works at the provider until it expires, and one that never expires until the user disconnects the account.
+- **MCP.** In a tool behind `mcpsdk.ToolScopes`, return the `*InteractionRequiredError` as the tool's error (wrapped or not): a client that declared URL-mode elicitation is asked to open the link and the tool runs once more after it accepts; otherwise the call's result is the tool error `ie.ToolResultText()` words, such as `The user has not connected their google account. Ask them to open https://… to connect it, then call the tool again.`
 
 ## Bill usage to the caller
 

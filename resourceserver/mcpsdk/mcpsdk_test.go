@@ -73,6 +73,22 @@ type fixture struct {
 
 	mu    sync.Mutex
 	calls []*mcp.CallToolParamsRaw
+	// interactions are what the calendar tools return, one per run, in
+	// order: an error, or nil to answer; nil once they run out.
+	interactions []error
+}
+
+// nextInteraction records a calendar tool's run and is what it returns.
+func (f *fixture) nextInteraction(params *mcp.CallToolParamsRaw) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, params)
+	if len(f.interactions) == 0 {
+		return nil
+	}
+	err := f.interactions[0]
+	f.interactions = f.interactions[1:]
+	return err
 }
 
 // newFixture serves an MCP server gated by ToolScopes behind chain, to
@@ -87,8 +103,8 @@ func newFixture(t *testing.T, version string, withCredential bool, chain func(*r
 		Issuers:  []string{f.is.URL},
 		Resource: resource,
 		Scopes: []resourceserver.Scope{
-			{Key: "files:read", Tools: []resourceserver.Tool{{Name: "read_file"}}},
-			{Key: "files:write", Tools: []resourceserver.Tool{{Name: "write_file", Title: "Write a file"}, {Name: "deploy"}}},
+			{Key: "files:read", Tools: []resourceserver.Tool{{Name: "read_file"}, {Name: "read_calendar"}, {Name: "raw_calendar"}}},
+			{Key: "files:write", Tools: []resourceserver.Tool{{Name: "write_file", Title: "Write a file"}, {Name: "deploy"}, {Name: "book_meeting"}}},
 		},
 	}
 	if withCredential {
@@ -134,6 +150,23 @@ func newFixture(t *testing.T, version string, withCredential bool, chain func(*r
 		}
 		return nil, nil, fmt.Errorf("deploy: unknown state %q", req.Params.RequestState)
 	})
+	// The calendar tools need the user's Google token; they return the
+	// fixture's interactions in turn.
+	calendar := func(_ context.Context, req *mcp.CallToolRequest, _ map[string]any) (*mcp.CallToolResult, any, error) {
+		if err := f.nextInteraction(req.Params); err != nil {
+			return nil, nil, err
+		}
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "calendar for " + mcpsdk.PrincipalFrom(req).Sub}}}, nil, nil
+	}
+	mcp.AddTool(server, &mcp.Tool{Name: "read_calendar", Description: "Read the calendar"}, calendar)
+	mcp.AddTool(server, &mcp.Tool{Name: "book_meeting", Description: "Book a meeting"}, calendar)
+	server.AddTool(&mcp.Tool{Name: "raw_calendar", Description: "Read the calendar", InputSchema: map[string]any{"type": "object"}},
+		func(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			if err := f.nextInteraction(req.Params); err != nil {
+				return nil, fmt.Errorf("raw_calendar: %w", err)
+			}
+			return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "calendar"}}}, nil
+		})
 	server.AddReceivingMiddleware(mcpsdk.ToolScopes(rs))
 
 	transport := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return server }, &mcp.StreamableHTTPOptions{Stateless: version == ""})
