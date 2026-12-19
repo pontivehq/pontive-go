@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.23.17](https://github.com/pontivehq/pontive-go/compare/v0.23.16...v0.23.17) (2026-12-19)
+
+
+### Bug Fixes
+
+* **management:** regenerate from management-api ef116f5 and platform-management-api v1.69.9, a third-party client is a connected app ([e2a0d3b](https://github.com/pontivehq/pontive-go/commit/e2a0d3bc004c5d5a44cb3fecf72699bb468b4eae))
+* **serverauth:** a failed hosted sign-in lands on the SDK's error page, not a /login the app doesn't have ([d4a179a](https://github.com/pontivehq/pontive-go/commit/d4a179a44428d6f63010d545ccdd7de0a86c5473))
+
 ## [0.23.16](https://github.com/pontivehq/pontive-go/compare/v0.23.15...v0.23.16) (2026-12-19)
 
 
