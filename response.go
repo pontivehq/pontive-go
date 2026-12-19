@@ -8,8 +8,8 @@ import "net/http"
 // Envoy external authorization server, sends the same three values its own
 // way, so it answers in the SDK's words byte for byte.
 //
-// The resourceserver, approval and decisions packages build them:
-// resourceserver.ErrorResponse and decisions.ErrorResponse for any error
+// The resourceserver, approval and transactions packages build them:
+// resourceserver.ErrorResponse and transactions.ErrorResponse for any error
 // their calls return, a refusal's own Response method, and
 // resourceserver.ToolErrorResponse for an MCP tool error.
 type Response struct {

@@ -1,8 +1,8 @@
-// Package decisions decides a paid call in one request (pontive-spec 56):
+// Package transactions authorizes a paid call in one request (pontive-spec 56):
 // whether the verified caller may do it, and the consume, or the hold, of
-// what it costs, on POST /v1/decisions on the authz host.
+// what it costs, on POST /v1/transactions/authorize on the authz host.
 //
-//	d, err := decisions.New(decisions.Config{}) // PONTIVE_SECRET_KEY: a secret key with the decision role
+//	d, err := transactions.New(transactions.Config{}) // PONTIVE_SECRET_KEY: a secret key with the decision role
 //	if err != nil {
 //		log.Fatal(err)
 //	}
@@ -10,17 +10,17 @@
 //
 //	// In a handler behind resourceserver's RequireBearer:
 //	p := resourceserver.PrincipalFrom(r.Context())
-//	dec, err := d.RequireAndConsume(ctx, p, decisions.ConsumeRequest{
+//	dec, err := d.RequireAndConsume(ctx, p, transactions.ConsumeRequest{
 //		Permission:    "invoice_pay",
-//		Resource:      decisions.Resource{Type: "invoice", ID: id},
+//		Resource:      transactions.Resource{Type: "invoice", ID: id},
 //		Feature:       "ai_credits",
 //		Quantity:      "12",
 //		TransactionID: r.Header.Get("Idempotency-Key"),
-//		Call:          decisions.Call{Name: "POST /v1/invoices/{id}/pay", Arguments: body},
-//		Approval:      &decisions.Approval{Summary: "Pay invoice " + id, Details: body},
+//		Call:          transactions.Call{Name: "POST /v1/invoices/{id}/pay", Arguments: body},
+//		Approval:      &transactions.Approval{Summary: "Pay invoice " + id, Details: body},
 //	})
 //	if err != nil {
-//		decisions.WriteError(w, err) // 403, 402, 422, 429 or 503, never the explanation
+//		transactions.WriteError(w, err) // 403, 402, 422, 429 or 503, never the explanation
 //		return
 //	}
 //	// dec.Allowed is true: act.
@@ -109,13 +109,13 @@
 // its worst case first with [Client.RequireAndHold], then settles what it
 // used, or releases the hold when it did not run:
 //
-//	h, err := d.RequireAndHold(ctx, p, decisions.HoldRequest{
-//		Permission: "report_generate", Resource: decisions.Resource{Type: "report", ID: id},
-//		Lines:         []decisions.Line{{Feature: "ai_credits", Quantity: "500"}},
+//	h, err := d.RequireAndHold(ctx, p, transactions.HoldRequest{
+//		Permission: "report_generate", Resource: transactions.Resource{Type: "report", ID: id},
+//		Lines:         []transactions.Line{{Feature: "ai_credits", Quantity: "500"}},
 //		TransactionID: requestID,
 //	})
 //	// … run the call, then:
-//	_ = h.Settle(decisions.SettleLine{Feature: "ai_credits", Quantity: "212"})
+//	_ = h.Settle(transactions.SettleLine{Feature: "ai_credits", Quantity: "212"})
 //
 // Settle and Release return at once: they are sent in the background, off
 // the response path, retried by the hold's id until billing answers, the
@@ -151,7 +151,7 @@
 // the call by the http.ServeMux pattern the request matched when the
 // request build makes sets none; a server that matched the route itself,
 // such as a gateway, names it with [RouteCallFor]. The MCP adapter is resourceserver/mcpsdk's
-// ToolDecisions, a per-tool map: its call is the tool's name and arguments,
+// ToolTransactions, a per-tool map: its call is the tool's name and arguments,
 // and its transaction id the map's, else the call's idempotency_key
 // argument ([IdempotencyKeyArgument], [ToolTransactionID]), else
 // [SessionTransactionID]: "{h}:{id}", h the first 32 lowercase hex
@@ -164,4 +164,4 @@
 // sys:billing:check, sys:meter:ingest and instance:read (pontive-spec 56
 // D3), the same key the billing package sends usage with. Explain needs
 // sys:authz:explain besides.
-package decisions
+package transactions

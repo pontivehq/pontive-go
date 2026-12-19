@@ -1,4 +1,4 @@
-package decisions
+package transactions
 
 import (
 	"context"
@@ -48,12 +48,12 @@ const warnPrefix = "[pontive] "
 
 var (
 	// ErrInvalidConfig is wrapped by every configuration error New returns.
-	ErrInvalidConfig = errors.New("decisions: invalid configuration")
+	ErrInvalidConfig = errors.New("transactions: invalid configuration")
 	// ErrInvalidRequest is wrapped by the refusal of a decision, a settle or
 	// a release that lacks what the API requires; nothing was sent. One the
 	// caller can fix is a *CallerError, which says what to change; any
 	// other is the server's own to fix.
-	ErrInvalidRequest = errors.New("decisions: invalid request")
+	ErrInvalidRequest = errors.New("transactions: invalid request")
 	// ErrTransactionIDRequired is a decision without a TransactionID, which
 	// the SDK never makes up: nothing was asked. It wraps ErrInvalidRequest,
 	// and WriteError answers it 400 transaction_id_required.
@@ -66,9 +66,9 @@ var (
 	ErrCustomerUnresolved = billing.ErrCustomerUnresolved
 	// ErrHoldClosed is a settle or a release of a hold this handle already
 	// settled or released.
-	ErrHoldClosed = errors.New("decisions: the hold is already settled or released")
+	ErrHoldClosed = errors.New("transactions: the hold is already settled or released")
 	// ErrClosed is a settle or a release after Close.
-	ErrClosed = errors.New("decisions: the client is closed")
+	ErrClosed = errors.New("transactions: the client is closed")
 )
 
 // Config configures a [Client]. Every field is optional.
@@ -161,7 +161,7 @@ func (c *Client) PendingLateWrites() int {
 // a settle or a release answers ErrClosed.
 func (c *Client) Close(ctx context.Context) error {
 	if err := c.queue.Close(ctx); err != nil {
-		return fmt.Errorf("decisions: closed before every settle and release was sent: %w", err)
+		return fmt.Errorf("transactions: closed before every settle and release was sent: %w", err)
 	}
 	return nil
 }
@@ -224,7 +224,7 @@ type ConsumeRequest struct {
 	// replay of TransactionID for another call is refused
 	// idempotency_key_reused. Required; ConsumeMiddleware sets RouteCall's
 	// when the build leaves it empty, and resourceserver/mcpsdk's
-	// ToolDecisions the tool call's.
+	// ToolTransactions the tool call's.
 	Call Call
 	// EventType is the usage event's type; required when the feature's meter
 	// has several.
@@ -288,7 +288,7 @@ type HoldRequest struct {
 	TransactionID string
 	// Call is the call the decision pays for, as ConsumeRequest's; the
 	// hold keeps its digest. Required; HoldMiddleware sets RouteCall's when
-	// the build leaves it empty, and ToolDecisions the tool call's.
+	// the build leaves it empty, and ToolTransactions the tool call's.
 	Call Call
 	// Approval is what an approver sees, where a rule applies.
 	Approval *Approval
@@ -369,7 +369,7 @@ func (c *Client) RequireAndConsume(ctx context.Context, p *resourceserver.Princi
 			if refused != nil {
 				return nil, refused
 			}
-			c.consumeLater(p, req, payer, *body.CallDigest)
+			c.consumeLater(p, req, payer, body.CallDigest)
 			return &Decision{Decision: fallback, Unavailable: true}, nil
 		}
 		return nil, c.failure(err, payer)
@@ -435,7 +435,7 @@ func (c *Client) RequireAndHold(ctx context.Context, p *resourceserver.Principal
 			if refused != nil {
 				return nil, refused
 			}
-			return c.offlineHold(p, req, payer, *body.CallDigest, &Decision{Decision: fallback, Unavailable: true}), nil
+			return c.offlineHold(p, req, payer, body.CallDigest, &Decision{Decision: fallback, Unavailable: true}), nil
 		}
 		return nil, c.failure(err, payer)
 	}
@@ -448,7 +448,7 @@ func (c *Client) RequireAndHold(ctx context.Context, p *resourceserver.Principal
 		}
 		return nil, err
 	}
-	return c.newHold(p, req, payer, *body.CallDigest, &Decision{Decision: d})
+	return c.newHold(p, req, payer, body.CallDigest, &Decision{Decision: d})
 }
 
 // common are what a decision of either mode takes.
@@ -492,7 +492,7 @@ func (c *Client) request(p *resourceserver.Principal, o common) (*management.Dec
 		Permission:    management.Ptr(o.permission),
 		Resource:      &management.DecisionResource{Type: management.Ptr(o.resource.Type), ID: management.Ptr(o.resource.ID)},
 		TransactionID: management.Ptr(o.transactionID),
-		CallDigest:    management.Ptr(callDigest),
+		CallDigest:    callDigest,
 		CustomerID:    optional(o.customerID),
 	}
 	if o.explain {
@@ -520,7 +520,7 @@ func (c *Client) decide(ctx context.Context, body *management.DecisionRequest) (
 		deadline = time.Now().Add(c.busyTimeout)
 	}
 	for attempt := 0; ; attempt++ {
-		d, err := c.api.Decisions.Decide(ctx, body, management.WithMaxRetries(0))
+		d, err := c.api.Transactions.Authorize(ctx, body, management.WithMaxRetries(0))
 		var apiErr *management.APIError
 		if err == nil || !errors.As(err, &apiErr) || apiErr.StatusCode != http.StatusTooManyRequests || apiErr.Code != codeConsumeBusy {
 			return d, err

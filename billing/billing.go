@@ -63,7 +63,7 @@ type Config struct {
 	// Management sends the usage, the checks and the consumes, and looks up
 	// who pays. Its credential is a secret key with the decision role
 	// (sys:meter:ingest, sys:billing:check, sys:authz:check and
-	// instance:read), the key the decisions package calls with too; one with
+	// instance:read), the key the transactions package calls with too; one with
 	// usage_ingest can only Usage.Track with an explicit CustomerID. Default:
 	// management.New(management.Config{}), PONTIVE_SECRET_KEY.
 	Management *management.Client

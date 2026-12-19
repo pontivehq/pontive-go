@@ -364,7 +364,7 @@ func decodeHeaderValue(v string) (string, bool) {
 // RequireToolScopes answers a call waiting for a person's approval with it.
 // An MCP client hands it to its model as the tool's answer, where an HTTP
 // refusal would be a failed request. text is the refusal's words:
-// approval.RequiredError.ToolResultText, or decisions.ToolResultText for a
+// approval.RequiredError.ToolResultText, or transactions.ToolResultText for a
 // decision's. An id that is not JSON is sent as null.
 func ToolErrorResponse(id json.RawMessage, text string) *pontive.Response {
 	result := map[string]any{

@@ -17,11 +17,11 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	pontive "github.com/pontivehq/pontive-go"
-	"github.com/pontivehq/pontive-go/decisions"
 	"github.com/pontivehq/pontive-go/internal/testissuer"
 	"github.com/pontivehq/pontive-go/management"
 	"github.com/pontivehq/pontive-go/resourceserver"
 	"github.com/pontivehq/pontive-go/resourceserver/mcpsdk"
+	"github.com/pontivehq/pontive-go/transactions"
 )
 
 const (
@@ -53,7 +53,7 @@ func (h *decisionsHost) RoundTrip(r *http.Request) (*http.Response, error) {
 	answer := `{"error":{"code":"route_not_found","message":"no"}}`
 	status := http.StatusNotFound
 	switch {
-	case r.URL.Path == "/v1/decisions":
+	case r.URL.Path == "/v1/transactions/authorize":
 		var d map[string]any
 		_ = json.Unmarshal(body, &d)
 		h.decisions = append(h.decisions, d)
@@ -87,14 +87,14 @@ func (h *decisionsHost) sent() []map[string]any {
 type paidFixture struct {
 	is   *testissuer.Issuer
 	host *decisionsHost
-	d    *decisions.Client
+	d    *transactions.Client
 	url  string
 	ran  []string
 	mu   sync.Mutex
 }
 
 // newPaidFixture serves an MCP server whose tools pay and summarize are
-// decided by ToolDecisions: pay consumes, summarize holds, and settles
+// decided by ToolTransactions: pay consumes, summarize holds, and settles
 // what its arguments name. withTransactionID maps each call's txn
 // argument as its transaction id.
 func newPaidFixture(t *testing.T, stateless, withTransactionID, scoped bool) *paidFixture {
@@ -119,7 +119,7 @@ func newPaidFixture(t *testing.T, stateless, withTransactionID, scoped bool) *pa
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.d, err = decisions.New(decisions.Config{Management: mc, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	f.d, err = transactions.New(transactions.Config{Management: mc, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +128,7 @@ func newPaidFixture(t *testing.T, stateless, withTransactionID, scoped bool) *pa
 	server := mcp.NewServer(&mcp.Implementation{Name: "acme-reports", Version: "1.0.0"}, nil)
 	mcp.AddTool(server, &mcp.Tool{Name: "pay"}, func(ctx context.Context, req *mcp.CallToolRequest, _ map[string]any) (*mcp.CallToolResult, any, error) {
 		f.record("pay")
-		if decisions.DecisionFrom(ctx) == nil {
+		if transactions.DecisionFrom(ctx) == nil {
 			return nil, nil, errorText("pay ran without its decision")
 		}
 		if req.Params.RequestState != "" || req.Params.InputResponses != nil {
@@ -146,13 +146,13 @@ func newPaidFixture(t *testing.T, stateless, withTransactionID, scoped bool) *pa
 	})
 	mcp.AddTool(server, &mcp.Tool{Name: "summarize"}, func(ctx context.Context, req *mcp.CallToolRequest, args map[string]any) (*mcp.CallToolResult, any, error) {
 		f.record("summarize")
-		h := decisions.HoldFrom(ctx)
+		h := transactions.HoldFrom(ctx)
 		if h == nil {
 			return nil, nil, errorText("summarize ran without its hold")
 		}
 		switch args["outcome"] {
 		case "settle":
-			if err := h.Settle(decisions.SettleLine{Feature: "ai_credits", Quantity: "17"}); err != nil {
+			if err := h.Settle(transactions.SettleLine{Feature: "ai_credits", Quantity: "17"}); err != nil {
 				return nil, nil, err
 			}
 		case "fail":
@@ -172,23 +172,23 @@ func newPaidFixture(t *testing.T, stateless, withTransactionID, scoped bool) *pa
 	if scoped {
 		server.AddReceivingMiddleware(mcpsdk.ToolScopes(rs))
 	}
-	server.AddReceivingMiddleware(mcpsdk.ToolDecisions(f.d, map[string]mcpsdk.ToolDecision{
-		"pay": {Consume: func(call *mcp.CallToolRequest) (decisions.ConsumeRequest, error) {
-			return decisions.ConsumeRequest{
-				Permission: "invoice_pay", Resource: decisions.Resource{Type: "invoice", ID: "res_inv42"},
+	server.AddReceivingMiddleware(mcpsdk.ToolTransactions(f.d, map[string]mcpsdk.ToolTransaction{
+		"pay": {Consume: func(call *mcp.CallToolRequest) (transactions.ConsumeRequest, error) {
+			return transactions.ConsumeRequest{
+				Permission: "invoice_pay", Resource: transactions.Resource{Type: "invoice", ID: "res_inv42"},
 				Feature: "ai_credits", Quantity: "1", TransactionID: key(call),
 			}, nil
 		}},
-		"broken": {Consume: func(*mcp.CallToolRequest) (decisions.ConsumeRequest, error) {
-			return decisions.ConsumeRequest{}, errorText("the ledger at 10.0.0.7 is locked")
+		"broken": {Consume: func(*mcp.CallToolRequest) (transactions.ConsumeRequest, error) {
+			return transactions.ConsumeRequest{}, errorText("the ledger at 10.0.0.7 is locked")
 		}},
-		"fixable": {Consume: func(*mcp.CallToolRequest) (decisions.ConsumeRequest, error) {
-			return decisions.ConsumeRequest{}, &decisions.CallerError{Message: "call again with an invoice_id argument", Err: errorText("the ledger at 10.0.0.7 has no row")}
+		"fixable": {Consume: func(*mcp.CallToolRequest) (transactions.ConsumeRequest, error) {
+			return transactions.ConsumeRequest{}, &transactions.CallerError{Message: "call again with an invoice_id argument", Err: errorText("the ledger at 10.0.0.7 has no row")}
 		}},
-		"summarize": {Hold: func(call *mcp.CallToolRequest) (decisions.HoldRequest, error) {
-			return decisions.HoldRequest{
-				Permission: "document_read", Resource: decisions.Resource{Type: "document", ID: "res_doc1"},
-				Lines: []decisions.Line{{Feature: "ai_credits", Quantity: "50", EventType: "tool_call"}}, TransactionID: key(call),
+		"summarize": {Hold: func(call *mcp.CallToolRequest) (transactions.HoldRequest, error) {
+			return transactions.HoldRequest{
+				Permission: "document_read", Resource: transactions.Resource{Type: "document", ID: "res_doc1"},
+				Lines: []transactions.Line{{Feature: "ai_credits", Quantity: "50", EventType: "tool_call"}}, TransactionID: key(call),
 			}, nil
 		}},
 	}))
@@ -260,7 +260,7 @@ func callTool(t *testing.T, s *mcp.ClientSession, name string, args map[string]a
 	return res.Content[0].(*mcp.TextContent).Text, res.IsError
 }
 
-func TestToolDecisionsConsumeBeforeTheToolRuns(t *testing.T) {
+func TestToolTransactionsConsumeBeforeTheToolRuns(t *testing.T) {
 	f := newPaidFixture(t, false, false, false)
 	s := f.connect(t, false)
 	if text, isError := callTool(t, s, "pay", nil); isError || text != "paid" {
@@ -308,7 +308,7 @@ func TestToolDecisionsConsumeBeforeTheToolRuns(t *testing.T) {
 
 // A call its builder cannot make a decision of is a tool error in the same
 // words whatever the builder said, which is logged, never sent.
-func TestToolDecisionsKeepTheBuildersErrorFromTheClient(t *testing.T) {
+func TestToolTransactionsKeepTheBuildersErrorFromTheClient(t *testing.T) {
 	f := newPaidFixture(t, false, false, false)
 	s := f.connect(t, false)
 	text, isError := callTool(t, s, "broken", nil)
@@ -319,7 +319,7 @@ func TestToolDecisionsKeepTheBuildersErrorFromTheClient(t *testing.T) {
 
 // A call its builder or the SDK finds the client can fix is a tool error
 // saying what to change, never with an error's text.
-func TestToolDecisionsSayWhatTheClientCanFix(t *testing.T) {
+func TestToolTransactionsSayWhatTheClientCanFix(t *testing.T) {
 	f := newPaidFixture(t, true, false, false)
 	s := f.connect(t, true)
 	for _, c := range []struct {
@@ -344,7 +344,7 @@ func TestToolDecisionsSayWhatTheClientCanFix(t *testing.T) {
 	}
 }
 
-func TestToolDecisionsOnAStatelessServerNeedATransactionID(t *testing.T) {
+func TestToolTransactionsOnAStatelessServerNeedATransactionID(t *testing.T) {
 	f := newPaidFixture(t, true, false, false)
 	s := f.connect(t, true)
 	const refused = `The tool "pay" was not run: it has no transaction id (transaction_id_required); call again with an idempotency_key argument.`
@@ -377,7 +377,7 @@ func TestToolDecisionsOnAStatelessServerNeedATransactionID(t *testing.T) {
 	}
 }
 
-func TestToolDecisionsReadTheIdempotencyKeyBeforeTheSession(t *testing.T) {
+func TestToolTransactionsReadTheIdempotencyKeyBeforeTheSession(t *testing.T) {
 	f := newPaidFixture(t, false, false, false)
 	f.host.answers = []string{held}
 	s := f.connect(t, false)
@@ -394,7 +394,7 @@ func TestToolDecisionsReadTheIdempotencyKeyBeforeTheSession(t *testing.T) {
 
 // pontive-spec 58 §12 finding 1: a key billing will not replay is a tool
 // error saying the call was not run and needs a new key.
-func TestToolDecisionsAnswerTheReplayRefusals(t *testing.T) {
+func TestToolTransactionsAnswerTheReplayRefusals(t *testing.T) {
 	f := newPaidFixture(t, false, false, false)
 	f.host.answers = []string{
 		`422 {"error":{"type":"validation_error","code":"idempotency_key_reused","message":"the call_digest differs"}}`,
@@ -414,14 +414,14 @@ func TestToolDecisionsAnswerTheReplayRefusals(t *testing.T) {
 // digest is a tool call's call_digest.
 func digest(t *testing.T, name string, args map[string]any) string {
 	t.Helper()
-	d, err := decisions.Call{Name: name, Arguments: args}.Digest()
+	d, err := transactions.Call{Name: name, Arguments: args}.Digest()
 	if err != nil {
 		t.Fatal(err)
 	}
 	return d
 }
 
-func TestToolDecisionsCloseTheHoldTheToolLeftOpen(t *testing.T) {
+func TestToolTransactionsCloseTheHoldTheToolLeftOpen(t *testing.T) {
 	f := newPaidFixture(t, false, false, false)
 	f.host.answers = []string{held, held, held}
 	s := f.connect(t, false)
@@ -447,7 +447,7 @@ func TestToolDecisionsCloseTheHoldTheToolLeftOpen(t *testing.T) {
 // elicitation, as ToolScopes asks for its gate's, then decided again with
 // the same transaction id. MCP 2025-11-25 elicits during the call; 2026-07-28
 // answers input required, and the client's retry carries the answer.
-func TestToolDecisionsElicitTheApprovalThenDecideAgain(t *testing.T) {
+func TestToolTransactionsElicitTheApprovalThenDecideAgain(t *testing.T) {
 	for _, c := range []struct{ stateless, scoped bool }{{false, false}, {true, false}, {false, true}, {true, true}} {
 		stateless := c.stateless
 		f := newPaidFixture(t, stateless, stateless, c.scoped)
@@ -468,7 +468,7 @@ func TestToolDecisionsElicitTheApprovalThenDecideAgain(t *testing.T) {
 	}
 }
 
-func TestToolDecisionsFallBackToTheToolErrorWhenTheApprovalWaits(t *testing.T) {
+func TestToolTransactionsFallBackToTheToolErrorWhenTheApprovalWaits(t *testing.T) {
 	for _, stateless := range []bool{false, true} {
 		// The person has not approved by the time the client answers: the
 		// retry is not elicited again, and its tool error names the page.

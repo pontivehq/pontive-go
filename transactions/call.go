@@ -1,4 +1,4 @@
-package decisions
+package transactions
 
 import (
 	"bytes"
@@ -24,7 +24,7 @@ const IdempotencyKeyArgument = "idempotency_key"
 // ErrNoRoutePattern is a request [RouteCall] cannot name the call of: it
 // was not routed by an http.ServeMux pattern, so the route's path template
 // is unknown. Set the request's Call in the middleware's build instead.
-var ErrNoRoutePattern = errors.New("decisions: the request matched no http.ServeMux pattern, so its route's path template is unknown; set Call")
+var ErrNoRoutePattern = errors.New("transactions: the request matched no http.ServeMux pattern, so its route's path template is unknown; set Call")
 
 // Call is the call a decision pays for, whose digest every decision sends
 // as call_digest (pontive-spec 56 §5.1): a replay of a transaction id must
@@ -130,23 +130,23 @@ func RouteCall(r *http.Request) (Call, error) {
 // parameters exactly are the server's, and are not ErrInvalidRequest.
 func RouteCallFor(method, template string, params map[string]string, rawQuery string) (Call, error) {
 	if method == "" {
-		return Call{}, errors.New("decisions: RouteCallFor needs the request's method")
+		return Call{}, errors.New("transactions: RouteCallFor needs the request's method")
 	}
 	if !strings.HasPrefix(template, "/") {
-		return Call{}, fmt.Errorf("decisions: the route template %q does not start with /", template)
+		return Call{}, fmt.Errorf("transactions: the route template %q does not start with /", template)
 	}
 	template, names := pathTemplate(template)
 	path := make(map[string]string, len(names))
 	for _, n := range names {
 		v, ok := params[n]
 		if !ok {
-			return Call{}, fmt.Errorf("decisions: the route template's path parameter {%s} has no value", n)
+			return Call{}, fmt.Errorf("transactions: the route template's path parameter {%s} has no value", n)
 		}
 		path[n] = v
 	}
 	for n := range params {
 		if _, ok := path[n]; !ok {
-			return Call{}, fmt.Errorf("decisions: the path parameter %q is not one of the route template's", n)
+			return Call{}, fmt.Errorf("transactions: the path parameter %q is not one of the route template's", n)
 		}
 	}
 	args, err := routeArguments(path, rawQuery)

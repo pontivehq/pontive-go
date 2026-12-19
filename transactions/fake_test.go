@@ -1,4 +1,4 @@
-package decisions
+package transactions
 
 import (
 	"bytes"
@@ -20,7 +20,7 @@ import (
 
 // The routes the client calls, by method, host and path.
 const (
-	routeDecide         = "POST authz.us.pontive.com/v1/decisions"
+	routeDecide         = "POST authz.us.pontive.com/v1/transactions/authorize"
 	routeSettlePrefix   = "POST authz.us.pontive.com/v1/entitlements/holds/hold_"
 	routeReleaseByTxn   = "POST authz.us.pontive.com/v1/entitlements/holds/release"
 	routeConsume        = "POST authz.us.pontive.com/v1/entitlements/consume"

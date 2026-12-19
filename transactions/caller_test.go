@@ -1,4 +1,4 @@
-package decisions
+package transactions
 
 import (
 	"bytes"
@@ -205,7 +205,7 @@ var hostile = []string{
 // answer may carry either.
 var tells = []string{
 	"invalid URL escape", "invalid character", "unexpected end of JSON input", "duplicate member", "canonical JSON",
-	"is not an IEEE 754 double", "decisions:", "approval:", "json:", "Call.Arguments", "Approval.Details", "TransactionID:",
+	"is not an IEEE 754 double", "transactions:", "approval:", "json:", "Call.Arguments", "Approval.Details", "TransactionID:",
 	"bytes, more than", "is not printable ASCII", "JSON-RPC id",
 }
 

@@ -1,4 +1,4 @@
-package decisions
+package transactions
 
 import (
 	"context"
@@ -29,11 +29,11 @@ var (
 	// ErrAuthorizationUnavailable matches an *UnavailableError of the
 	// authorization half: identity did not answer, and billing was not
 	// asked. It fails closed.
-	ErrAuthorizationUnavailable = errors.New("decisions: " + codeAuthorizationUnavailable)
+	ErrAuthorizationUnavailable = errors.New("transactions: " + codeAuthorizationUnavailable)
 	// ErrEntitlementUnavailable matches an *UnavailableError of the
 	// entitlement half: billing did not answer after authorization did, and
 	// the feature's on_unavailable did not let the call through.
-	ErrEntitlementUnavailable = errors.New("decisions: " + codeEntitlementUnavailable)
+	ErrEntitlementUnavailable = errors.New("transactions: " + codeEntitlementUnavailable)
 	// ErrIdempotencyKeyReused matches a decision whose transaction id was
 	// first decided for another call, by its call_digest, or for another
 	// Customer or attribution (422 idempotency_key_reused, pontive-spec 56
@@ -67,7 +67,7 @@ type AuthorizationRefusedError struct {
 }
 
 func (e *AuthorizationRefusedError) Error() string {
-	msg := fmt.Sprintf("decisions: %s on %s %s was refused by authorization: %s", e.Permission, e.Resource.Type, e.Resource.ID, e.Reason)
+	msg := fmt.Sprintf("transactions: %s on %s %s was refused by authorization: %s", e.Permission, e.Resource.Type, e.Resource.ID, e.Reason)
 	if e.RefusedSide != "" {
 		msg += ", by the " + e.RefusedSide + " side"
 	}
@@ -156,7 +156,7 @@ type EntitlementRefusedError struct {
 }
 
 func (e *EntitlementRefusedError) Error() string {
-	return fmt.Sprintf("decisions: %s was refused by the entitlement: %s", e.Feature, e.Reason)
+	return fmt.Sprintf("transactions: %s was refused by the entitlement: %s", e.Feature, e.Reason)
 }
 
 // ActorLimitReached is the actor limit that refused, on
@@ -265,7 +265,7 @@ type UnavailableError struct {
 
 func (e *UnavailableError) Error() string {
 	if e.Half == HalfAuthorization {
-		return fmt.Sprintf("decisions: authorization did not answer: %v", e.Err)
+		return fmt.Sprintf("transactions: authorization did not answer: %v", e.Err)
 	}
 	why := "billing did not answer"
 	switch {
@@ -276,7 +276,7 @@ func (e *UnavailableError) Error() string {
 	case e.Feature != "":
 		why += fmt.Sprintf(", and %s's on_unavailable was never seen", e.Feature)
 	}
-	return fmt.Sprintf("decisions: %s: %v", why, e.Err)
+	return fmt.Sprintf("transactions: %s: %v", why, e.Err)
 }
 
 func (e *UnavailableError) Unwrap() error { return e.Err }
@@ -329,15 +329,15 @@ func (e *UnavailableError) why() string {
 // 8785 cannot canonicalize. Any other ErrInvalidRequest, such as a request
 // without a Permission or a Call without a Name, is the server's own to
 // fix. A build function of ConsumeMiddleware, HoldMiddleware or
-// resourceserver/mcpsdk's ToolDecisions, or a gateway building its own
+// resourceserver/mcpsdk's ToolTransactions, or a gateway building its own
 // decisions, returns one to tell its caller what to change:
 //
-//	return decisions.ConsumeRequest{}, &decisions.CallerError{Message: "call again with an invoice_id argument"}
+//	return transactions.ConsumeRequest{}, &transactions.CallerError{Message: "call again with an invoice_id argument"}
 //
 // Every writer answers it alike, as its Message says: ErrorResponse,
 // GatewayErrorResponse and the middleware 400 invalid_request with Message
 // as the message, and ToolResultText, GatewayToolResultText and
-// ToolDecisions `The tool "pay_invoice" was not run: it could not be
+// ToolTransactions `The tool "pay_invoice" was not run: it could not be
 // decided: {Message}.`. No answer carries Err's text, nor any other
 // error's, which may quote what the caller sent or name the server's code.
 type CallerError struct {

@@ -1,4 +1,4 @@
-package decisions
+package transactions
 
 import (
 	"context"
@@ -28,7 +28,7 @@ func gatewayCases() []struct {
 	}{
 		{"an invalid request", fmt.Errorf("%w: Permission is required", ErrInvalidRequest)},
 		{"Pontive unreachable", &management.ConnectionError{Err: &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")}}},
-		{"a transport's own error", &url.Error{Op: "Post", URL: "https://authz.us.pontive.com/v1/decisions", Err: &net.DNSError{Err: "no such host", IsNotFound: true}}},
+		{"a transport's own error", &url.Error{Op: "Post", URL: "https://authz.us.pontive.com/v1/transactions/authorize", Err: &net.DNSError{Err: "no such host", IsNotFound: true}}},
 		{"the deadline", fmt.Errorf("pontive: %w", context.DeadlineExceeded)},
 		{"canceled", context.Canceled},
 		{"a 500", &management.APIError{StatusCode: 500, Code: "internal", Message: "boom"}},

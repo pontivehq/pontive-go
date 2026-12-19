@@ -1,4 +1,4 @@
-package decisions_test
+package transactions_test
 
 import (
 	"context"
@@ -7,15 +7,15 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/pontivehq/pontive-go/decisions"
 	"github.com/pontivehq/pontive-go/resourceserver"
+	"github.com/pontivehq/pontive-go/transactions"
 )
 
 // Decide a paid call: may the verified caller pay the invoice, has a person
 // approved it where a rule asks for that, and is there credit to spend, in
 // one request.
 func ExampleClient_RequireAndConsume() {
-	d, err := decisions.New(decisions.Config{}) // PONTIVE_SECRET_KEY: a secret key with the decision role
+	d, err := transactions.New(transactions.Config{}) // PONTIVE_SECRET_KEY: a secret key with the decision role
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -27,24 +27,24 @@ func ExampleClient_RequireAndConsume() {
 
 	handler := func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
-		_, err := d.RequireAndConsume(r.Context(), resourceserver.PrincipalFrom(r.Context()), decisions.ConsumeRequest{
+		_, err := d.RequireAndConsume(r.Context(), resourceserver.PrincipalFrom(r.Context()), transactions.ConsumeRequest{
 			Permission:    "invoice_pay",
-			Resource:      decisions.Resource{Type: "invoice", ID: id},
+			Resource:      transactions.Resource{Type: "invoice", ID: id},
 			Feature:       "ai_credits",
 			Quantity:      "12",
 			TransactionID: r.Header.Get("Idempotency-Key"),
-			Approval: &decisions.Approval{
+			Approval: &transactions.Approval{
 				Summary: "Pay invoice " + id,
 				Details: map[string]any{"invoice": id, "amount": 2500, "currency": "AUD"},
 			},
 			Scopes: []string{"invoices:pay"},
 		})
-		var limit *decisions.EntitlementRefusedError
+		var limit *transactions.EntitlementRefusedError
 		if errors.As(err, &limit) && limit.ActorLimitReached() != nil {
 			log.Printf("an actor limit refused: %s", limit.ActorLimitReached().ActorLimitID)
 		}
 		if err != nil {
-			decisions.WriteError(w, err) // 403, 402, 422, 429 or 503
+			transactions.WriteError(w, err) // 403, 402, 422, 429 or 503
 			return
 		}
 		w.WriteHeader(http.StatusNoContent) // allowed and paid: act
@@ -54,23 +54,23 @@ func ExampleClient_RequireAndConsume() {
 
 // Hold a model call's worst case before it runs, then settle what it used.
 func ExampleClient_RequireAndHold() {
-	d, err := decisions.New(decisions.Config{})
+	d, err := transactions.New(transactions.Config{})
 	if err != nil {
 		log.Fatal(err)
 	}
 
 	handler := func(w http.ResponseWriter, r *http.Request) {
-		h, err := d.RequireAndHold(r.Context(), resourceserver.PrincipalFrom(r.Context()), decisions.HoldRequest{
+		h, err := d.RequireAndHold(r.Context(), resourceserver.PrincipalFrom(r.Context()), transactions.HoldRequest{
 			Permission: "report_generate",
-			Resource:   decisions.Resource{Type: "report", ID: r.PathValue("id")},
-			Lines: []decisions.Line{
+			Resource:   transactions.Resource{Type: "report", ID: r.PathValue("id")},
+			Lines: []transactions.Line{
 				{Feature: "llm_input_tokens", Quantity: "2000", EventType: "llm_call"},
 				{Feature: "llm_output_tokens", Quantity: "4000", EventType: "llm_call", Estimated: true},
 			},
 			TransactionID: r.Header.Get("X-Request-ID"),
 		})
 		if err != nil {
-			decisions.WriteError(w, err)
+			transactions.WriteError(w, err)
 			return
 		}
 		output, err := generate(r.Context())
@@ -80,8 +80,8 @@ func ExampleClient_RequireAndHold() {
 			return
 		}
 		_ = h.Settle(
-			decisions.SettleLine{Feature: "llm_input_tokens", Quantity: "1830"},
-			decisions.SettleLine{Feature: "llm_output_tokens", Quantity: "412"},
+			transactions.SettleLine{Feature: "llm_input_tokens", Quantity: "1830"},
+			transactions.SettleLine{Feature: "llm_output_tokens", Quantity: "412"},
 		)
 		_, _ = w.Write(output)
 	}
@@ -97,29 +97,29 @@ func ExampleClient_ConsumeMiddleware() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	d, err := decisions.New(decisions.Config{})
+	d, err := transactions.New(transactions.Config{})
 	if err != nil {
 		log.Fatal(err)
 	}
 
-	pay := d.ConsumeMiddleware(func(r *http.Request) (decisions.ConsumeRequest, error) {
+	pay := d.ConsumeMiddleware(func(r *http.Request) (transactions.ConsumeRequest, error) {
 		key := r.Header.Get("Idempotency-Key")
 		if key == "" {
 			// The caller's to fix: 400 invalid_request, saying what to send.
-			return decisions.ConsumeRequest{}, &decisions.CallerError{Message: "send the call again with an Idempotency-Key header"}
+			return transactions.ConsumeRequest{}, &transactions.CallerError{Message: "send the call again with an Idempotency-Key header"}
 		}
-		return decisions.ConsumeRequest{
+		return transactions.ConsumeRequest{
 			Permission:    "invoice_pay",
-			Resource:      decisions.Resource{Type: "invoice", ID: r.PathValue("id")},
+			Resource:      transactions.Resource{Type: "invoice", ID: r.PathValue("id")},
 			Feature:       "ai_credits",
 			Quantity:      "12",
 			TransactionID: key,
-			Approval:      &decisions.Approval{Summary: "Pay invoice " + r.PathValue("id")},
+			Approval:      &transactions.Approval{Summary: "Pay invoice " + r.PathValue("id")},
 		}, nil
 	})
 	mux := http.NewServeMux()
 	mux.Handle("POST /invoices/{id}/pay", rs.RequireBearer()(pay(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_ = decisions.DecisionFrom(r.Context()) // allowed and paid
+		_ = transactions.DecisionFrom(r.Context()) // allowed and paid
 		w.WriteHeader(http.StatusNoContent)
 	}))))
 }

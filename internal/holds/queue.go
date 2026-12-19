@@ -1,4 +1,4 @@
-// Package holds is the hold-and-settle core the decisions package and the
+// Package holds is the hold-and-settle core the transactions package and the
 // billing package share (pontive-spec 57 §7.3, 56 §6.1): the queue that
 // sends settles and releases off the response path, the memory of each
 // feature's on_unavailable, who pays, and the late write of a call let

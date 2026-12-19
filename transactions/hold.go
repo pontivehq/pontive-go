@@ -1,4 +1,4 @@
-package decisions
+package transactions
 
 import (
 	"context"
@@ -58,7 +58,7 @@ func (e *BackgroundError) Error() string {
 	case e.TransactionID != "":
 		what += " of the transaction " + e.TransactionID
 	}
-	return fmt.Sprintf("decisions: the %s failed: %v", what, e.Err)
+	return fmt.Sprintf("transactions: the %s failed: %v", what, e.Err)
 }
 
 func (e *BackgroundError) Unwrap() error { return e.Err }
@@ -119,7 +119,7 @@ type Hold struct {
 func (c *Client) newHold(p *resourceserver.Principal, req HoldRequest, payer holds.Payer, callDigest string, d *Decision) (*Hold, error) {
 	res := d.EntitlementHold()
 	if res == nil || res.Hold == nil || res.Hold.HoldID == "" {
-		return nil, fmt.Errorf("decisions: the allowed decision %s names no hold", req.TransactionID)
+		return nil, fmt.Errorf("transactions: the allowed decision %s names no hold", req.TransactionID)
 	}
 	h := &Hold{
 		Decision: d, ID: res.Hold.HoldID, TransactionID: req.TransactionID, Status: res.Hold.Status,

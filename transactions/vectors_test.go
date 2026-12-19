@@ -1,4 +1,4 @@
-package decisions
+package transactions
 
 import (
 	"bytes"
@@ -394,7 +394,7 @@ func checkReturns(t *testing.T, v vector, d *Decision, err error) {
 	if string(v.Returns) == `"answer"` {
 		var last vectorExchange
 		for _, x := range v.Exchanges {
-			if x.Request.Path == "/v1/decisions" && x.Response.Status == http.StatusOK {
+			if x.Request.Path == "/v1/transactions/authorize" && x.Response.Status == http.StatusOK {
 				last = x
 			}
 		}

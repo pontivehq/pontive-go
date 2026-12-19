@@ -115,7 +115,7 @@
 // FromToken sends usage, checks and consumes, and looks up who pays, so its
 // secret key holds the decision role: sys:meter:ingest, sys:billing:check,
 // sys:authz:check and instance:read (pontive-spec 42), the same key that
-// decides a paid call in one request with the decisions package. A key with
+// decides a paid call in one request with the transactions package. A key with
 // usage_ingest can [Usage.Track] with an explicit CustomerID and nothing
 // more.
 package billing

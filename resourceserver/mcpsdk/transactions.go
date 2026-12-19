@@ -11,8 +11,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/pontivehq/pontive-go/approval"
-	"github.com/pontivehq/pontive-go/decisions"
 	"github.com/pontivehq/pontive-go/resourceserver"
+	"github.com/pontivehq/pontive-go/transactions"
 )
 
 // The input request a 2026-07-28 client is asked to fulfill for a
@@ -23,16 +23,16 @@ const (
 	decisionStatePrefix = "pontive_decision_approval:"
 )
 
-// ToolDecision is how a paid tool's calls are decided (pontive-spec 56):
+// ToolTransaction is how a paid tool's calls are decided (pontive-spec 56):
 // set Consume for a call whose price is known before it runs, or Hold for
 // one priced after it runs, from the call.
 //
 // The request's TransactionID may be left empty. It is then, in this order
 // (56 §6.2, 58 D7), the call's idempotency_key argument when it is a string
-// that is not empty (decisions.IdempotencyKeyArgument), then "{h}:{id}", h
+// that is not empty (transactions.IdempotencyKeyArgument), then "{h}:{id}", h
 // the first 32 hex characters of the SHA-256 of the session's id, which MCP
 // sets no length for, and id the call's JSON-RPC id
-// (decisions.SessionTransactionID, decisions.ToolTransactionID).
+// (transactions.SessionTransactionID, transactions.ToolTransactionID).
 // A stateless server, as MCP 2026-07-28 is served, has no session id, so
 // there a call with neither is not run: declare idempotency_key, a string,
 // in a paid tool's input schema, so a client can repeat a call it lost the
@@ -46,23 +46,23 @@ const (
 //
 // An error from Consume or Hold is the tool error `The tool "pay_invoice"
 // was not run: it could not be decided as sent.`, whatever it says, unless
-// it holds a *decisions.CallerError: then `The tool "pay_invoice" was not
+// it holds a *transactions.CallerError: then `The tool "pay_invoice" was not
 // run: it could not be decided: {Message}.`, so return one to tell the
 // client what to change, such as an argument the call lacks. The error is
 // logged with slog, and its text never sent to the client. A call the SDK
 // finds the client can fix is answered so too: an idempotency_key argument
 // named twice, or that is not 1 to 128 printable ASCII characters, or
 // arguments that cannot be canonicalized.
-type ToolDecision struct {
-	Consume func(call *mcp.CallToolRequest) (decisions.ConsumeRequest, error)
-	Hold    func(call *mcp.CallToolRequest) (decisions.HoldRequest, error)
+type ToolTransaction struct {
+	Consume func(call *mcp.CallToolRequest) (transactions.ConsumeRequest, error)
+	Hold    func(call *mcp.CallToolRequest) (transactions.HoldRequest, error)
 }
 
-// ToolDecisions is receiving middleware for an mcp.Server that decides each
-// tools/call of a tool in tools with the decisions client before the tool
+// ToolTransactions is receiving middleware for an mcp.Server that decides each
+// tools/call of a tool in tools with the transactions client before the tool
 // runs, for the principal TokenVerifier verified. The tool runs only when
 // the decision allowed it, with the decision in its context
-// (decisions.DecisionFrom), or the hold (decisions.HoldFrom), which the
+// (transactions.DecisionFrom), or the hold (transactions.HoldFrom), which the
 // tool settles with what the call used. A refusal is the call's tool error
 // result naming the reason; a transaction id the decision cannot replay,
 // idempotency_key_reused or idempotency_key_exhausted, is one saying the
@@ -87,11 +87,11 @@ type ToolDecision struct {
 //
 // Mount it after ToolScopes, which holds every call to its scopes first:
 //
-//	server.AddReceivingMiddleware(mcpsdk.ToolScopes(rs), mcpsdk.ToolDecisions(d, map[string]mcpsdk.ToolDecision{
-//		"summarize": {Hold: func(call *mcp.CallToolRequest) (decisions.HoldRequest, error) {
-//			return decisions.HoldRequest{
-//				Permission: "document_read", Resource: decisions.Resource{Type: "document", ID: docID(call)},
-//				Lines: []decisions.Line{{Feature: "ai_credits", Quantity: "50"}},
+//	server.AddReceivingMiddleware(mcpsdk.ToolScopes(rs), mcpsdk.ToolTransactions(d, map[string]mcpsdk.ToolTransaction{
+//		"summarize": {Hold: func(call *mcp.CallToolRequest) (transactions.HoldRequest, error) {
+//			return transactions.HoldRequest{
+//				Permission: "document_read", Resource: transactions.Resource{Type: "document", ID: docID(call)},
+//				Lines: []transactions.Line{{Feature: "ai_credits", Quantity: "50"}},
 //			}, nil
 //		}},
 //	}))
@@ -99,7 +99,7 @@ type ToolDecision struct {
 // ToolScopes' approval gate is the tool's, and the decision's is the
 // permission's: a tool whose approval the decision asks for needs no
 // approval rule of its own besides.
-func ToolDecisions(d *decisions.Client, tools map[string]ToolDecision) mcp.Middleware {
+func ToolTransactions(d *transactions.Client, tools map[string]ToolTransaction) mcp.Middleware {
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 			call, ok := req.(*mcp.CallToolRequest)
@@ -122,7 +122,7 @@ func ToolDecisions(d *decisions.Client, tools map[string]ToolDecision) mcp.Middl
 	}
 }
 
-func decideConsume(ctx context.Context, d *decisions.Client, call *mcp.CallToolRequest, answered bool, build func(*mcp.CallToolRequest) (decisions.ConsumeRequest, error), run func(context.Context) (mcp.Result, error)) (mcp.Result, error) {
+func decideConsume(ctx context.Context, d *transactions.Client, call *mcp.CallToolRequest, answered bool, build func(*mcp.CallToolRequest) (transactions.ConsumeRequest, error), run func(context.Context) (mcp.Result, error)) (mcp.Result, error) {
 	p := PrincipalFrom(call)
 	if p == nil {
 		return unverified(call.Params.Name), nil
@@ -135,14 +135,14 @@ func decideConsume(ctx context.Context, d *decisions.Client, call *mcp.CallToolR
 		return refusedDecision(ctx, call.Params.Name, err)
 	}
 	req.Approval = approvalOf(call, req.Approval)
-	dec, answer, err := withApproval(ctx, call, answered, func() (*decisions.Decision, error) { return d.RequireAndConsume(ctx, p, req) })
+	dec, answer, err := withApproval(ctx, call, answered, func() (*transactions.Decision, error) { return d.RequireAndConsume(ctx, p, req) })
 	if answer != nil || err != nil {
 		return answer, err
 	}
-	return run(decisions.WithDecision(ctx, dec))
+	return run(transactions.WithDecision(ctx, dec))
 }
 
-func decideHold(ctx context.Context, d *decisions.Client, call *mcp.CallToolRequest, answered bool, build func(*mcp.CallToolRequest) (decisions.HoldRequest, error), run func(context.Context) (mcp.Result, error)) (res mcp.Result, err error) {
+func decideHold(ctx context.Context, d *transactions.Client, call *mcp.CallToolRequest, answered bool, build func(*mcp.CallToolRequest) (transactions.HoldRequest, error), run func(context.Context) (mcp.Result, error)) (res mcp.Result, err error) {
 	p := PrincipalFrom(call)
 	if p == nil {
 		return unverified(call.Params.Name), nil
@@ -155,7 +155,7 @@ func decideHold(ctx context.Context, d *decisions.Client, call *mcp.CallToolRequ
 		return refusedDecision(ctx, call.Params.Name, err)
 	}
 	req.Approval = approvalOf(call, req.Approval)
-	h, answer, err := withApproval(ctx, call, answered, func() (*decisions.Hold, error) { return d.RequireAndHold(ctx, p, req) })
+	h, answer, err := withApproval(ctx, call, answered, func() (*transactions.Hold, error) { return d.RequireAndHold(ctx, p, req) })
 	if answer != nil || err != nil {
 		return answer, err
 	}
@@ -170,7 +170,7 @@ func decideHold(ctx context.Context, d *decisions.Client, call *mcp.CallToolRequ
 		}
 		finishHold(ctx, h, err != nil || r == nil || r.IsError)
 	}()
-	return run(decisions.WithHold(ctx, h))
+	return run(transactions.WithHold(ctx, h))
 }
 
 // withApproval decides the call, and when a person must approve it first
@@ -248,7 +248,7 @@ func decisionAnswer(call *mcp.CallToolRequest) (bool, *mcp.CallToolRequest) {
 
 // finishHold closes a hold its tool left open: released when the call
 // failed, settled at its held lines otherwise.
-func finishHold(ctx context.Context, h *decisions.Hold, failed bool) {
+func finishHold(ctx context.Context, h *transactions.Hold, failed bool) {
 	if h.Closed() {
 		return
 	}
@@ -268,7 +268,7 @@ func finishHold(ctx context.Context, h *decisions.Hold, failed bool) {
 // Arguments the tool's, and its transaction id: the builder's, else the
 // idempotency_key argument, else the session id's hash and the call's
 // JSON-RPC id, the same on a transport's retry of the call.
-func callOf(call *mcp.CallToolRequest, given decisions.Call, mapped string) (decisions.Call, string, error) {
+func callOf(call *mcp.CallToolRequest, given transactions.Call, mapped string) (transactions.Call, string, error) {
 	if given.Name == "" {
 		given.Name = call.Params.Name
 	}
@@ -283,17 +283,17 @@ func callOf(call *mcp.CallToolRequest, given decisions.Call, mapped string) (dec
 	if call.ID.IsValid() {
 		id, _ = json.Marshal(call.ID.Raw())
 	}
-	txn, err := decisions.ToolTransactionID(mapped, call.Params.Arguments, session, id)
+	txn, err := transactions.ToolTransactionID(mapped, call.Params.Arguments, session, id)
 	return given, txn, err
 }
 
 // approvalOf is the builder's approval, or "Call {tool}" bound to the
 // call's arguments.
-func approvalOf(call *mcp.CallToolRequest, given *decisions.Approval) *decisions.Approval {
+func approvalOf(call *mcp.CallToolRequest, given *transactions.Approval) *transactions.Approval {
 	if given != nil {
 		return given
 	}
-	a := &decisions.Approval{Summary: "Call " + call.Params.Name}
+	a := &transactions.Approval{Summary: "Call " + call.Params.Name}
 	if digest, err := resourceserver.ArgumentsDigest(call.Params.Arguments); err == nil {
 		a.DetailsDigest = digest
 	}
@@ -306,7 +306,7 @@ func refusedDecision(ctx context.Context, tool string, err error) (mcp.Result, e
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	return toolError(decisions.ToolResultText(tool, err)), nil
+	return toolError(transactions.ToolResultText(tool, err)), nil
 }
 
 func unverified(name string) *mcp.CallToolResult {
@@ -314,14 +314,14 @@ func unverified(name string) *mcp.CallToolResult {
 }
 
 // undecided is the tool error of a call its builder could not make a
-// decision of: a *decisions.CallerError's Message, or the same words
+// decision of: a *transactions.CallerError's Message, or the same words
 // whatever else the builder said. err is logged, and its text never sent to
 // the client.
 func undecided(ctx context.Context, name string, err error) *mcp.CallToolResult {
 	slog.WarnContext(ctx, "pontive: a tool call could not be decided as sent; it was not run", "tool", name, "error", err)
-	var caller *decisions.CallerError
+	var caller *transactions.CallerError
 	if errors.As(err, &caller) {
-		return toolError(decisions.ToolResultText(name, caller))
+		return toolError(transactions.ToolResultText(name, caller))
 	}
 	return toolError(fmt.Sprintf("The tool %q was not run: it could not be decided as sent.", name))
 }

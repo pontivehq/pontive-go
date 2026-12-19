@@ -1,4 +1,4 @@
-package decisions
+package transactions
 
 import (
 	"context"
@@ -67,14 +67,14 @@ func HoldFrom(ctx context.Context) *Hold {
 // request no pattern matched, served by another router, needs the Name from
 // build, or is answered 500.
 //
-//	pay := d.ConsumeMiddleware(func(r *http.Request) (decisions.ConsumeRequest, error) {
-//		return decisions.ConsumeRequest{
+//	pay := d.ConsumeMiddleware(func(r *http.Request) (transactions.ConsumeRequest, error) {
+//		return transactions.ConsumeRequest{
 //			Permission:    "invoice_pay",
-//			Resource:      decisions.Resource{Type: "invoice", ID: r.PathValue("id")},
+//			Resource:      transactions.Resource{Type: "invoice", ID: r.PathValue("id")},
 //			Feature:       "ai_credits",
 //			Quantity:      "12",
 //			TransactionID: r.Header.Get("Idempotency-Key"),
-//			Approval:      &decisions.Approval{Summary: "Pay invoice " + r.PathValue("id")},
+//			Approval:      &transactions.Approval{Summary: "Pay invoice " + r.PathValue("id")},
 //		}, nil
 //	})
 //	mux.Handle("POST /invoices/{id}/pay", rs.RequireBearer()(pay(handler)))

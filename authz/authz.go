@@ -202,8 +202,8 @@ type CheckOptions struct {
 }
 
 // Evaluation is a check's answer in full: Check's bool, and why a denied
-// check was denied, so a refusal can be worded as the decisions package
-// words one (decisions.AuthorizationRefusedError).
+// check was denied, so a refusal can be worded as the transactions package
+// words one (transactions.AuthorizationRefusedError).
 type Evaluation struct {
 	// Allowed is Check's answer.
 	Allowed bool
