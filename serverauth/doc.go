@@ -24,6 +24,12 @@
 // Register https://<your origin>/api/auth/callback as a redirect URI and
 // https://<your origin>/login as a post-logout redirect URI on the app.
 //
+// /api/auth/login passes organization_id, login_hint and invite_token from its
+// query on to the authorization request. It can be the app's Sign-in URL
+// (initiate_login_uri): an invitation's link lands the invitee there with
+// invite_token, and the sign-in page's flow accepts the invitation as they
+// sign in or sign up.
+//
 // # Modes
 //
 // With a ClientSecret (a confidential app, web), the SDK signs users in with

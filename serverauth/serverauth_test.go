@@ -349,6 +349,26 @@ func TestLoginPassesOrganizationAndLoginHint(t *testing.T) {
 	}
 }
 
+// Where an invitation's link lands when the app's initiate_login_uri is its
+// login route: the issuer carries the token to the sign-in page, whose flow
+// accepts it (pontive-spec 06 D4).
+func TestLoginPassesInviteToken(t *testing.T) {
+	f := newFixture(t)
+	rec := f.b.get("/api/auth/login?invite_token=abc")
+	q, _ := url.ParseQuery(strings.SplitN(rec.Header().Get("Location"), "?", 2)[1])
+	if q.Get("invite_token") != "abc" {
+		t.Fatalf("authorize params: %v", q)
+	}
+
+	for _, path := range []string{"/api/auth/login", "/api/auth/login?invite_token="} {
+		rec := f.b.get(path)
+		q, _ := url.ParseQuery(strings.SplitN(rec.Header().Get("Location"), "?", 2)[1])
+		if q.Has("invite_token") {
+			t.Fatalf("%s: authorize params carry invite_token: %v", path, q)
+		}
+	}
+}
+
 func TestLoginNamesTheAPIAndAsksForItsScopes(t *testing.T) {
 	f := newFixture(t, func(c *Config) { c.API = &API{Resource: "api://acme", Scopes: []string{"read", "write", "openid"}} })
 	rec := f.b.get("/api/auth/login")

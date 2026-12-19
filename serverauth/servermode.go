@@ -270,6 +270,10 @@ func (s *serverMode) signIn(w http.ResponseWriter, r *http.Request) {
 		// sign in with: an accepted invitation sends its invitee here with it.
 		LoginHint: q.Get("login_hint"),
 		Resource:  s.cfg.resource,
+		// The invitation this sign-in accepts: an invitation's link lands on
+		// the app's initiate_login_uri with it, and the issuer carries it on
+		// to the sign-in page, whose flow accepts it (pontive-spec 06 D4).
+		InviteToken: q.Get("invite_token"),
 	})
 	if err != nil {
 		s.cfg.logger.Warn("[pontive] sign-in could not start", "error", err)

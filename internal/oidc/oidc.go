@@ -151,6 +151,9 @@ type AuthParams struct {
 	// Resource is the API the sign-in is for (RFC 8707), whose scopes are in
 	// Scopes.
 	Resource string
+	// InviteToken is the invitation the sign-in accepts: the issuer carries it
+	// to the sign-in page, whose flow accepts the invitation.
+	InviteToken string
 }
 
 // AuthorizationURL is the authorization request (code flow, PKCE S256).
@@ -183,6 +186,9 @@ func (p *Provider) AuthorizationURL(ctx context.Context, in AuthParams) (string,
 	}
 	if in.Resource != "" {
 		q.Set("resource", in.Resource)
+	}
+	if in.InviteToken != "" {
+		q.Set("invite_token", in.InviteToken)
 	}
 	u.RawQuery = q.Encode()
 	return u.String(), nil
