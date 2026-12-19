@@ -26,15 +26,15 @@
 //
 // # Modes
 //
-// With a ClientSecret (a confidential oauth app), the SDK signs users in with
+// With a ClientSecret (a confidential app, web), the SDK signs users in with
 // the authorization code flow and PKCE, keeps both tokens in an HttpOnly
 // cookie encrypted with SessionSecret (JWE dir+A256GCM, @pontive/server's
 // format), and refreshes in middleware: concurrent requests share one refresh,
 // and a request still holding the old cookie a moment later gets the same
 // result rather than spending the old token again.
 //
-// Without one (a regular app, or a public oauth app on the browser SDK), the
-// browser signs in and refreshes; the server reads the access token cookie the
+// Without one (a public app, spa or native, on the browser SDK), the browser
+// signs in and refreshes; the server reads the access token cookie the
 // auth server keeps current through the auth proxy, and sends a lapsed page
 // navigation through the auth server's session handshake.
 //
