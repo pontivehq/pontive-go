@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.23.23](https://github.com/pontivehq/pontive-go/compare/v0.23.22...v0.23.23) (2026-12-19)
+
+
+### Features
+
+* **serverauth:** embedded sign-in in server mode, as @pontive/server does it ([0517be2](https://github.com/pontivehq/pontive-go/commit/0517be2b7b43a64f4354be19c6fdd6d6bbc7538c))
+
 ## [0.23.22](https://github.com/pontivehq/pontive-go/compare/v0.23.21...v0.23.22) (2026-12-19)
 
 
