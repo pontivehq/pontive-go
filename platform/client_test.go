@@ -87,7 +87,7 @@ func TestProjectUpgrade(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
-		case r.Method == http.MethodGet && r.URL.Path == "/v1/projects/proj_1/upgrade":
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/projects/proj_1/upgrade/preview":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"object": "project_upgrade_preview", "project_id": "proj_1", "plan": "pro", "irreversible": true,
 				"charges": map[string]any{

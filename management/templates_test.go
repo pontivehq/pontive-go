@@ -28,7 +28,7 @@ func TestCatalogTemplatesAreListedRenderedAndImported(t *testing.T) {
 		switch r.URL.Path {
 		case "/v1/billing/catalog/templates":
 			writeJSON(w, http.StatusOK, map[string]any{"object": "list", "data": []any{starterTemplate}, "pagination": map[string]any{"page": 1, "total_pages": 1}})
-		case "/v1/billing/catalog/templates/ai_credits_starter/render":
+		case "/v1/billing/catalog/templates/ai_credits_starter/preview":
 			writeJSON(w, http.StatusOK, map[string]any{"document": document})
 		case "/v1/billing/catalog/import":
 			writeJSON(w, http.StatusOK, map[string]any{"object": "catalog_import_plan", "dry_run": true, "created": []any{}, "changed": []any{}, "unchanged": []any{}, "absent": []any{}, "conflicts": []any{}})
@@ -60,7 +60,7 @@ func TestCatalogTemplatesAreListedRenderedAndImported(t *testing.T) {
 		t.Fatal("an unknown parameter is not nil")
 	}
 
-	rendered, err := c.Billing.Catalog.Templates.Render(ctx, TemplateAICreditsStarter, &RenderCatalogTemplateRequest{
+	rendered, err := c.Billing.Catalog.Templates.Preview(ctx, TemplateAICreditsStarter, &RenderCatalogTemplateRequest{
 		Version:    Ptr("2026-12"),
 		Parameters: map[string]any{"currency": "EUR", "markup": "0.25", "providers": []string{"anthropic"}},
 	})
@@ -111,18 +111,18 @@ func TestARenderWithNoBodyAndItsRefusals(t *testing.T) {
 	})
 	c := newTestClient(t, f, Config{})
 	ctx := context.Background()
-	if _, err := c.Billing.Catalog.Templates.Render(ctx, TemplateAICreditsStarter, nil); err != nil {
+	if _, err := c.Billing.Catalog.Templates.Preview(ctx, TemplateAICreditsStarter, nil); err != nil {
 		t.Fatal(err)
 	}
 	if body := f.Calls()[0].Body; body != "" {
 		t.Errorf("a render with no request sent %q", body)
 	}
 
-	_, err := c.Billing.Catalog.Templates.Render(ctx, "nope", nil)
+	_, err := c.Billing.Catalog.Templates.Preview(ctx, "nope", nil)
 	if !errors.Is(err, ErrTemplateNotFound) || !errors.Is(err, ErrNotFound) || errors.Is(err, ErrTemplateParametersInvalid) {
 		t.Errorf("an unknown template: %v", err)
 	}
-	_, err = c.Billing.Catalog.Templates.Render(ctx, TemplateAICreditsStarter, &RenderCatalogTemplateRequest{Parameters: map[string]any{"markup": "-1"}})
+	_, err = c.Billing.Catalog.Templates.Preview(ctx, TemplateAICreditsStarter, &RenderCatalogTemplateRequest{Parameters: map[string]any{"markup": "-1"}})
 	var apiErr *APIError
 	if !errors.Is(err, ErrTemplateParametersInvalid) || !errors.Is(err, ErrUnprocessable) || !errors.As(err, &apiErr) ||
 		len(apiErr.Details) != 1 || apiErr.Details[0].Field != "parameters.markup" {

@@ -71,14 +71,14 @@ func ExampleOnResponse() {
 	}
 }
 
-// Render the AI credits starter and import it with mode create_only, which
+// Preview the AI credits starter and import it with mode create_only, which
 // adds what the catalog lacks and never changes what it has: a dry run
 // first, then the plan applied.
-func ExampleBillingCatalogTemplatesService_Render() {
+func ExampleBillingCatalogTemplatesService_Preview() {
 	ctx := context.Background()
 	client, _ := management.New(management.Config{})
 
-	rendered, err := client.Billing.Catalog.Templates.Render(ctx, management.TemplateAICreditsStarter, &management.RenderCatalogTemplateRequest{
+	rendered, err := client.Billing.Catalog.Templates.Preview(ctx, management.TemplateAICreditsStarter, &management.RenderCatalogTemplateRequest{
 		Parameters: map[string]any{"currency": "EUR", "key_prefix": "ai", "markup": "0.25"},
 	})
 	var apiErr *management.APIError

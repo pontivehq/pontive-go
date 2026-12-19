@@ -490,7 +490,7 @@ _, err = client.Billing.Catalog.Import(ctx, req)
 - **Parameters.** A decimal is given as a string, a list as `[]string`, and one left out takes its default. An unknown template or version matches `management.ErrTemplateNotFound`; a parameter out of range `management.ErrTemplateParametersInvalid`, with one `Details` entry per parameter, its `Field` `template.parameters.<key>`.
 - **`EffectiveAt`** is when changed rates start, now when unset. One that would leave a rate series unpriced, for a template any before the first of its version's month on a rate card priced earlier, matches `management.ErrEffectiveAtBeforeRates`, a 422, on a dry run too. A future one schedules the change: until then a model new in the version is priced at the rate card's default rate.
 - **The record.** `Templates.ListImports` and `AllImports` answer each applied import, newest first: its `Version`, `Parameters`, `KeyPrefix`, `Mode`, `Source`, `EffectiveAt`, `CreatedAt` and `Actor`. A dry run is never recorded.
-- **Render.** `Templates.Render` still answers the document, headed by the template's key, version and parameters, to read or edit; `rendered.ImportRequest()` imports it `create_only` as a document. It has no catalog rules, which stay yours.
+- **Preview.** `Templates.Preview` still answers the document, headed by the template's key, version and parameters, to read or edit; `rendered.ImportRequest()` imports it `create_only` as a document. It has no catalog rules, which stay yours.
 - **The key.** Listing, reading and rendering need `sys:billing:read` and write nothing; the import needs `sys:billing:manage`. [`examples/templates`](examples/templates) does it from the command line, `-update` included.
 
 ### Agents pricing and installed-agent limits

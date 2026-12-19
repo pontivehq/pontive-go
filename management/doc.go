@@ -63,7 +63,7 @@
 // consume still busy after the retries matches [ErrConsumeBusy], and
 // [APIError.RetryAfter] says when to try again. An install past an
 // organization's installed-agent limit matches
-// [ErrInstalledAgentLimitReached], a catalog template's render or import
+// [ErrInstalledAgentLimitReached], a catalog template's preview or import
 // [ErrTemplateNotFound] or [ErrTemplateParametersInvalid], and a catalog
 // import whose effective_at would leave a rate series unpriced
 // [ErrEffectiveAtBeforeRates].
@@ -123,7 +123,7 @@
 //	_, err = client.Billing.Catalog.Import(ctx, req)
 //
 // An update to a newer version is mode [ImportModeApply] with the
-// parameters of the newest import under its key prefix. Render renders a
+// parameters of the newest import under its key prefix. Preview renders a
 // template into an ordinary catalog document instead, and
 // [RenderCatalogTemplateResponse.ImportRequest] imports that document.
 //

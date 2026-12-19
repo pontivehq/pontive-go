@@ -149,10 +149,10 @@ var (
 	// ErrTemplateNotFound, a 404: no catalog template, or no version of it,
 	// by the key or version given.
 	ErrTemplateNotFound = errors.New("pontive: template_not_found")
-	// ErrTemplateParametersInvalid, a 422: a render's or an import's
+	// ErrTemplateParametersInvalid, a 422: a preview's or an import's
 	// parameter is unknown or out of range, or a required one is missing.
 	// Details hold one entry per parameter, its Field parameters.<key> on a
-	// render and template.parameters.<key> on an import by reference.
+	// preview and template.parameters.<key> on an import by reference.
 	ErrTemplateParametersInvalid = errors.New("pontive: template_parameters_invalid")
 	// ErrEffectiveAtBeforeRates, a 422: a catalog import's effective_at would
 	// end a rate series on a rate card the instance has while the document's

@@ -1,7 +1,7 @@
 package management
 
 // The catalog templates billing renders (pontive-spec 57 §7.1, §7.2), the
-// template of Billing.Catalog.Templates.Render and of [TemplateImportRequest].
+// template of Billing.Catalog.Templates.Preview and of [TemplateImportRequest].
 const (
 	// TemplateAICreditsStarter is prepaid AI credits over token meters,
 	// priced per model from the providers' list prices, with a free plan, a
@@ -57,7 +57,7 @@ func (r *RenderCatalogTemplateResponse) ImportRequest() *ImportCatalogRequest {
 
 // TemplateImportRequest is the request that imports the catalog template key
 // by reference, rendered with parameters: billing renders it as
-// Billing.Catalog.Templates.Render does and imports what it rendered, so the
+// Billing.Catalog.Templates.Preview does and imports what it rendered, so the
 // document never passes through the caller. A parameter left out takes its
 // default.
 //
