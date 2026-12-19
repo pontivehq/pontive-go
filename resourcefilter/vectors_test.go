@@ -8,6 +8,9 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"regexp"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -15,18 +18,17 @@ import (
 // original is pontive-conformance's test/testdata/resource-filter-vectors.json,
 // which runs every render on Postgres 16 and MySQL 8.4; this copy must stay
 // byte-identical, and the pin fails if it changes without this test
-// changing. internal/sqlitetest runs each case's SQLite render on its rows.
-const corpusPin = "f3ca8c573b1bb0eda37f2f15405450496756019d4b430a0c3744747e928647bc"
+// changing. internal/sqlitetest runs each case's SQLite render on its rows,
+// and internal/gormtest each case through gormfilter on SQLite, Postgres
+// and MySQL.
+const corpusPin = "dcdaa0003635b07eec9c095330fe8cc1e736fe790b0d9dc605a579c72c03ba80"
 
-type corpusRow struct {
-	ID           string   `json:"id"`
-	Organization *string  `json:"organization"`
-	Ancestors    []string `json:"ancestors"`
-}
-
-func (r corpusRow) explainRow() ExplainRow {
-	return ExplainRow(r)
-}
+// The corpus's size, so a copy that lost a case fails here too.
+const (
+	corpusCases    = 19
+	corpusRenders  = 65
+	corpusRefusals = 26
+)
 
 type corpusOptions struct {
 	Columns   map[string]string `json:"columns"`
@@ -54,8 +56,10 @@ type corpusCase struct {
 	Name    string          `json:"name"`
 	Answer  json.RawMessage `json:"answer"`
 	Options corpusOptions   `json:"options"`
-	Rows    []corpusRow     `json:"rows"`
-	Renders []corpusRender  `json:"renders"`
+	// Rows are read as ExplainRow reads JSON: a null ancestors column is
+	// none.
+	Rows    []ExplainRow   `json:"rows"`
+	Renders []corpusRender `json:"renders"`
 	Expect  struct {
 		Explain        map[string]json.RawMessage            `json:"explain"`
 		ExplainActions map[string]map[string]json.RawMessage `json:"explain_actions"`
@@ -157,10 +161,40 @@ func explanationJSON(t *testing.T, raw json.RawMessage) any {
 }
 
 func TestCorpusIsThePinnedCopy(t *testing.T) {
-	raw, _, _ := readCorpus(t)
+	raw, cases, refusals := readCorpus(t)
 	sum := sha256.Sum256(raw)
 	if got := hex.EncodeToString(sum[:]); got != corpusPin {
 		t.Fatalf("testdata/resource-filter-vectors.json is %s, want %s: copy it from pontive-conformance byte for byte", got, corpusPin)
+	}
+	renders := 0
+	for _, c := range cases {
+		renders += len(c.Renders)
+	}
+	if len(cases) != corpusCases || renders != corpusRenders || len(refusals) != corpusRefusals {
+		t.Fatalf("%d cases, %d renders, %d refusals; want %d, %d, %d", len(cases), renders, len(refusals), corpusCases, corpusRenders, corpusRefusals)
+	}
+}
+
+// dollars are Postgres's numbered placeholders.
+var dollars = regexp.MustCompile(`\$[0-9]+`)
+
+// placeholders counts q's placeholders, $n or ?.
+func placeholders(q string) int {
+	return len(dollars.FindAllString(q, -1)) + strings.Count(q, "?")
+}
+
+// checkParams checks that Params are SelectParams then WhereParams, and
+// that each list has a value per placeholder of its fragment.
+func checkParams(t *testing.T, label string, got SQL) {
+	t.Helper()
+	if joined := append(slices.Clone(got.SelectParams), got.WhereParams...); !reflect.DeepEqual(joined, got.Params) {
+		t.Errorf("%s: SelectParams %v then WhereParams %v are not Params %v", label, got.SelectParams, got.WhereParams, got.Params)
+	}
+	if n := placeholders(got.Select); n != len(got.SelectParams) {
+		t.Errorf("%s: select has %d placeholders and %d SelectParams", label, n, len(got.SelectParams))
+	}
+	if n := placeholders(got.Where); n != len(got.WhereParams) {
+		t.Errorf("%s: where has %d placeholders and %d WhereParams", label, n, len(got.WhereParams))
 	}
 }
 
@@ -194,8 +228,31 @@ func TestCorpusRenders(t *testing.T) {
 				if got.Where != r.Where {
 					t.Errorf("%s: where\n got %s\nwant %s", name, got.Where, r.Where)
 				}
+				// A TextArray is a list of strings in JSON, as the corpus
+				// writes Postgres's lists.
 				if g, w := asJSON(t, got.Params), asJSON(t, r.Params); !reflect.DeepEqual(g, w) {
 					t.Errorf("%s: params\n got %#v\nwant %#v", name, g, w)
+				}
+				checkParams(t, name, got)
+
+				// Question placeholders are the same SQL with ? for each $n,
+				// and the same values.
+				if r.Dialect == string(Postgres) && r.ParamStart == 0 {
+					opts.Placeholders = Question
+					q, err := f.SQL(opts)
+					if err != nil {
+						t.Fatalf("%s with ?: %v", name, err)
+					}
+					if want := dollars.ReplaceAllString(r.Select, "?"); q.Select != want {
+						t.Errorf("%s with ?: select\n got %s\nwant %s", name, q.Select, want)
+					}
+					if want := dollars.ReplaceAllString(r.Where, "?"); q.Where != want {
+						t.Errorf("%s with ?: where\n got %s\nwant %s", name, q.Where, want)
+					}
+					if !reflect.DeepEqual(q.Params, got.Params) {
+						t.Errorf("%s with ?: params %v, want %v", name, q.Params, got.Params)
+					}
+					checkParams(t, name+" with ?", q)
 				}
 			}
 		})
@@ -225,12 +282,12 @@ func TestCorpusExplains(t *testing.T) {
 				}
 			}
 			for _, row := range c.Rows {
-				got, err := f.Explain(row.explainRow())
+				got, err := f.Explain(row)
 				check(row.ID, got, err, c.Expect.Explain[row.ID])
 			}
 			for action, rows := range c.Expect.ExplainActions {
 				for _, row := range c.Rows {
-					got, err := f.Explain(row.explainRow(), action)
+					got, err := f.Explain(row, action)
 					check(action+" "+row.ID, got, err, rows[row.ID])
 				}
 			}

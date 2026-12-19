@@ -2,9 +2,13 @@ name: ci
 
 # Format, vet, lint, the tests with the race detector and govulncheck, on the
 # two latest Go releases, for the module and examples/; and the resource
-# filter corpus run on SQLite, in resourcefilter/internal/sqlitetest, a
-# test-only module so the module gains no SQLite dependency. One job, so the
-# required status check is exactly `check`.
+# filter corpus run on real databases in two test-only modules, so the
+# module gains no SQLite, GORM or driver dependency:
+# resourcefilter/internal/sqlitetest runs the SQL helper on SQLite, and
+# resourcefilter/internal/gormtest runs the gormfilter scopes on SQLite and,
+# with the job's service containers, Postgres 16 and MySQL 8.4, and the SQL
+# helper's Postgres SQL through pgx and lib/pq. One job, so the required
+# status check is exactly `check`.
 
 on:
   push:
@@ -23,6 +27,27 @@ env:
 jobs:
   check:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine@sha256:57c72fd2a128e416c7fcc499958864df5301e940bca0a56f58fddf30ffc07777
+        env:
+          POSTGRES_PASSWORD: rf
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -U postgres" --health-interval 2s --health-timeout 5s --health-retries 30
+      mysql:
+        image: mysql:8.4@sha256:2eefa37102820b382a2655dd5f0d3c237dc9e7101881cf8606f0552b134676ac
+        env:
+          MYSQL_ROOT_PASSWORD: rf
+          MYSQL_DATABASE: rf
+        ports: ["3306:3306"]
+        # Over TCP, so the server MySQL runs while it first starts, which
+        # listens on its socket only, is not taken for the real one.
+        options: --health-cmd "mysqladmin ping -h 127.0.0.1 -prf --silent" --health-interval 2s --health-timeout 5s --health-retries 60
+    env:
+      # resourcefilter/internal/gormtest's Postgres and MySQL runs.
+      RESOURCE_FILTERS: "1"
+      POSTGRES_URL: postgres://postgres:rf@127.0.0.1:5432/postgres?sslmode=disable
+      MYSQL_URL: mysql://root:rf@127.0.0.1:3306/rf
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -36,6 +61,7 @@ jobs:
             go.sum
             examples/go.sum
             resourcefilter/internal/sqlitetest/go.sum
+            resourcefilter/internal/gormtest/go.sum
 
       - name: Tests on the previous release
         run: |
@@ -43,6 +69,7 @@ jobs:
           go test -race ./...
           (cd examples && go test -race ./...)
           (cd resourcefilter/internal/sqlitetest && go test -race ./...)
+          (cd resourcefilter/internal/gormtest && go test -race ./...)
 
       - name: Go (latest release)
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -52,6 +79,7 @@ jobs:
             go.sum
             examples/go.sum
             resourcefilter/internal/sqlitetest/go.sum
+            resourcefilter/internal/gormtest/go.sum
 
       - name: Format
         run: |
@@ -66,12 +94,14 @@ jobs:
           go mod tidy -diff
           (cd examples && go mod tidy -diff)
           (cd resourcefilter/internal/sqlitetest && go mod tidy -diff)
+          (cd resourcefilter/internal/gormtest && go mod tidy -diff)
 
       - name: Vet
         run: |
           go vet ./...
           (cd examples && go vet ./...)
           (cd resourcefilter/internal/sqlitetest && go vet ./...)
+          (cd resourcefilter/internal/gormtest && go vet ./...)
 
       - name: Lint
         run: |
@@ -79,6 +109,7 @@ jobs:
           golangci-lint run ./...
           (cd examples && golangci-lint run --config ../.golangci.yml ./...)
           (cd resourcefilter/internal/sqlitetest && golangci-lint run --config ../../../.golangci.yml ./...)
+          (cd resourcefilter/internal/gormtest && golangci-lint run --config ../../../.golangci.yml ./...)
 
       - name: Tests on the latest release
         run: |
@@ -86,6 +117,7 @@ jobs:
           go test -race ./...
           (cd examples && go test -race ./...)
           (cd resourcefilter/internal/sqlitetest && go test -race ./...)
+          (cd resourcefilter/internal/gormtest && go test -race ./...)
 
       - name: Vulnerabilities
         run: |

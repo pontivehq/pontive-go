@@ -72,7 +72,8 @@ func (c *corpusCase) sqlOptions(t *testing.T) resourcefilter.SQLOptions {
 
 // TestCorpusAdmitsTheExpectedRows runs each case's SQLite render on its rows,
 // SELECT d.id[, select] FROM docs d WHERE where, and checks the rows it
-// admits and, for each action column, the admitted rows it is true for.
+// admits and, for each action column, the admitted rows it is true for,
+// each flag true or false, never NULL.
 func TestCorpusAdmitsTheExpectedRows(t *testing.T) {
 	raw, err := os.ReadFile(corpusPath)
 	if err != nil {
@@ -100,11 +101,16 @@ func TestCorpusAdmitsTheExpectedRows(t *testing.T) {
 
 			db := open(t)
 			for _, r := range c.Rows {
-				ancestors, err := json.Marshal(r.Ancestors)
-				if err != nil {
-					t.Fatal(err)
+				// A null ancestors column is SQL NULL, not JSON null.
+				var ancestors any
+				if r.Ancestors != nil {
+					raw, err := json.Marshal(r.Ancestors)
+					if err != nil {
+						t.Fatal(err)
+					}
+					ancestors = string(raw)
 				}
-				exec(t, db, "INSERT INTO docs VALUES (?, ?, ?, ?)", r.ID, r.Organization, string(ancestors), r.Parent)
+				exec(t, db, "INSERT INTO docs VALUES (?, ?, ?, ?)", r.ID, r.Organization, ancestors, r.Parent)
 			}
 			for _, folder := range c.Folders {
 				exec(t, db, "INSERT INTO folders VALUES (?, ?)", folder.ID, folder.Parent)
@@ -139,7 +145,11 @@ func TestCorpusAdmitsTheExpectedRows(t *testing.T) {
 				}
 				admitted = append(admitted, id)
 				for i, alias := range aliases {
-					if flags[i].Valid && flags[i].Int64 == 1 {
+					// A flag is true or false, never NULL.
+					if !flags[i].Valid || (flags[i].Int64 != 0 && flags[i].Int64 != 1) {
+						t.Errorf("%s's %s is %v, not true or false", id, alias, flags[i])
+					}
+					if flags[i].Int64 == 1 {
 						flagged[alias] = append(flagged[alias], id)
 					}
 				}

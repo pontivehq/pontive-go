@@ -1,6 +1,7 @@
 package resourcefilter
 
 import (
+	"database/sql/driver"
 	"fmt"
 	"slices"
 	"strconv"
@@ -11,8 +12,8 @@ import (
 type Dialect string
 
 const (
-	// Postgres numbers its placeholders ($1, $2) and binds each list as one
-	// text[] parameter.
+	// Postgres numbers its placeholders ($1, $2), or writes ? with
+	// [Question], and binds each list as one [TextArray] parameter.
 	Postgres Dialect = "postgres"
 	// MySQL uses ? placeholders, one per value, and JSON_OVERLAPS for
 	// ancestors (MySQL 8.0.17 and later).
@@ -21,6 +22,56 @@ const (
 	// ancestors.
 	SQLite Dialect = "sqlite"
 )
+
+// Placeholders are how a Postgres [SQL] writes its placeholders. The zero
+// value is the dialect's own: Dollar in Postgres, Question in MySQL and
+// SQLite.
+type Placeholders string
+
+const (
+	// Dollar numbers Postgres's placeholders, $1, $2, from
+	// [SQLOptions].ParamStart: for a query the caller writes whole, with
+	// pgx or lib/pq. It is Postgres's default, and Postgres's only.
+	Dollar Placeholders = "dollar"
+	// Question writes ? for each value, in every dialect: for a builder
+	// that numbers the placeholders itself as it puts the query together,
+	// as GORM, squirrel, Bun and goqu do on Postgres. MySQL and SQLite use
+	// it anyway.
+	Question Placeholders = "question"
+)
+
+// TextArray is a list bound as one Postgres text[] parameter: a
+// driver.Valuer, whose value is Postgres's array literal with every element
+// quoted, such as {"folder:fin","doc \"4\""}. pgx, lib/pq and GORM all
+// bind it as one parameter, where GORM would expand a []string into
+// ($1,$2) and lib/pq would refuse one. A nil or empty TextArray is {}, the
+// empty array.
+type TextArray []string
+
+// Value is the array as Postgres's array literal: each element in double
+// quotes, its " and \ escaped with a \, so a comma, a brace, a space, an
+// empty string or the word NULL stays the string it is.
+func (a TextArray) Value() (driver.Value, error) {
+	var sb strings.Builder
+	sb.WriteByte('{')
+	for i, v := range a {
+		if i > 0 {
+			sb.WriteByte(',')
+		}
+		sb.WriteByte('"')
+		// Byte by byte: " and \ never occur inside a multi-byte UTF-8
+		// character, and every other byte is kept as it is.
+		for j := 0; j < len(v); j++ {
+			if v[j] == '"' || v[j] == '\\' {
+				sb.WriteByte('\\')
+			}
+			sb.WriteByte(v[j])
+		}
+		sb.WriteByte('"')
+	}
+	sb.WriteByte('}')
+	return sb.String(), nil
+}
 
 // Columns are where the copy keeps what a filter matches, each a column
 // expression such as d.org_id. "" is not given: a condition that needs a
@@ -77,22 +128,35 @@ type SQLOptions struct {
 	// Actions are the more_actions wanted as boolean columns of Select, in
 	// order.
 	Actions []ActionColumn
-	// ParamStart is, in Postgres, the first placeholder's number, after the
-	// caller's own; 0 is 1.
+	// Placeholders are, in Postgres, Dollar ($1, $2; the default) or
+	// Question (?), for a builder that numbers them itself. MySQL and SQLite
+	// always write ?: Question is accepted there, Dollar refused.
+	Placeholders Placeholders
+	// ParamStart is, in Postgres with Dollar placeholders, the first
+	// placeholder's number, after the caller's own; 0 is 1.
 	ParamStart int
 	// ExpandLists is, in Postgres, one placeholder per value instead of one
-	// array per list, for drivers that bind no arrays.
+	// [TextArray] per list; its ancestors are ARRAY[…]::text[], so the
+	// ancestors column must be text[] (the bound TextArray takes the
+	// column's type, varchar[] too).
 	ExpandLists bool
 }
 
 // SQL is a filter as SQL: Where, a boolean expression for the rows the
 // asked action admits; Select, one boolean column per [SQLOptions].Actions,
-// "" without; and Params, their values in the order a
-// SELECT …, {Select} FROM … WHERE {Where} query uses them.
+// each true or false, never NULL, "" without; and their values.
 type SQL struct {
 	Select string
 	Where  string
+	// Params are SelectParams then WhereParams, in the order a
+	// SELECT …, {Select} FROM … WHERE {Where} query uses them.
 	Params []any
+	// SelectParams are Select's values alone, and WhereParams Where's, for
+	// a builder that adds the select and the where apart (GORM's Select and
+	// Where, squirrel's Column and Where), each with its own values: with ?
+	// placeholders, one list bound in the wrong place gives another query.
+	SelectParams []any
+	WhereParams  []any
 }
 
 // SQL renders the filter for Postgres, MySQL or SQLite. Every value from
@@ -102,8 +166,9 @@ type SQL struct {
 // unmapped_type, an action not among more_actions with unknown_action, and
 // a malformed option with invalid_option, before anything is rendered.
 //
-// In Postgres each list is one []string parameter, which pgx binds as
-// text[]; with lib/pq, set ExpandLists or wrap each with pq.Array.
+// In Postgres each list is one [TextArray] parameter, which pgx, lib/pq
+// and GORM bind as one text[]. An action column is (…) IS TRUE, so a NULL
+// organization or ancestors column makes it false, not NULL.
 func (f *ResourceFilter) SQL(opts SQLOptions) (SQL, error) {
 	if err := checkOptions(opts); err != nil {
 		return SQL{}, err
@@ -130,13 +195,33 @@ func (f *ResourceFilter) SQL(opts SQLOptions) (SQL, error) {
 		return SQL{}, err
 	}
 
-	b := &builder{o: opts, next: max(opts.ParamStart, 1), arrays: opts.Dialect == Postgres && !opts.ExpandLists, params: []any{}}
+	b := &builder{
+		o:        opts,
+		next:     max(opts.ParamStart, 1),
+		arrays:   opts.Dialect == Postgres && !opts.ExpandLists,
+		question: opts.Dialect != Postgres || opts.Placeholders == Question,
+		params:   []any{},
+	}
 	selects := make([]string, len(actions))
 	for i, af := range actions {
-		selects[i] = b.expression(af) + " AS " + opts.Actions[i].Alias
+		e := b.expression(af)
+		// A flag is true or false, never NULL: a NULL organization or
+		// ancestors column makes a condition NULL, which a WHERE reads as
+		// false but a column would carry as NULL.
+		if e != "(1=0)" && e != "(1=1)" {
+			e += " IS TRUE"
+		}
+		selects[i] = e + " AS " + opts.Actions[i].Alias
 	}
+	n := len(b.params)
 	where := b.expression(&f.ActionFilter)
-	return SQL{Select: strings.Join(selects, ", "), Where: where, Params: b.params}, nil
+	return SQL{
+		Select:       strings.Join(selects, ", "),
+		Where:        where,
+		Params:       b.params,
+		SelectParams: slices.Clone(b.params[:n]),
+		WhereParams:  slices.Clone(b.params[n:]),
+	}, nil
 }
 
 func checkOptions(o SQLOptions) error {
@@ -162,9 +247,21 @@ func checkOptions(o SQLOptions) error {
 		return invalidOption("Hierarchy", "Columns.Parent needs the Hierarchy table it walks")
 	}
 
+	switch o.Placeholders {
+	case "", Question:
+	case Dollar:
+		if o.Dialect != Postgres {
+			return invalidOption("Placeholders", "Dollar placeholders are Postgres's; MySQL and SQLite write ?")
+		}
+	default:
+		return invalidOption("Placeholders", "Placeholders is Dollar or Question")
+	}
 	if o.ParamStart != 0 {
 		if o.Dialect != Postgres {
 			return invalidOption("ParamStart", "ParamStart numbers Postgres placeholders only")
+		}
+		if o.Placeholders == Question {
+			return invalidOption("ParamStart", "ParamStart numbers Dollar placeholders; with Question the builder numbers them")
 		}
 		if o.ParamStart < 1 {
 			return invalidOption("ParamStart", "ParamStart is a whole number from 1")
@@ -227,10 +324,11 @@ func checkColumns(f *ActionFilter, o SQLOptions) error {
 // and the WHERE's parameters are numbered and ordered as one query uses
 // them.
 type builder struct {
-	o      SQLOptions
-	next   int
-	arrays bool // Postgres, one array per list
-	params []any
+	o        SQLOptions
+	next     int
+	arrays   bool // Postgres, one TextArray per list
+	question bool // ? placeholders
+	params   []any
 }
 
 func (b *builder) expression(f *ActionFilter) string {
@@ -291,7 +389,7 @@ func (b *builder) expression(f *ActionFilter) string {
 
 func (b *builder) placeholder(value any) string {
 	b.params = append(b.params, value)
-	if b.o.Dialect != Postgres {
+	if b.question {
 		return "?"
 	}
 	p := "$" + strconv.Itoa(b.next)
@@ -309,14 +407,14 @@ func (b *builder) each(values []string) string {
 
 func (b *builder) in(col string, values []string) string {
 	if b.arrays {
-		return col + " = ANY(" + b.placeholder(slices.Clone(values)) + ")"
+		return col + " = ANY(" + b.placeholder(TextArray(slices.Clone(values))) + ")"
 	}
 	return col + " IN (" + b.each(values) + ")"
 }
 
 func (b *builder) notIn(col string, values []string) string {
 	if b.arrays {
-		return "NOT (" + col + " = ANY(" + b.placeholder(slices.Clone(values)) + "))"
+		return "NOT (" + col + " = ANY(" + b.placeholder(TextArray(slices.Clone(values))) + "))"
 	}
 	return col + " NOT IN (" + b.each(values) + ")"
 }
@@ -325,11 +423,15 @@ func (b *builder) overlap(col string, values []string) string {
 	switch b.o.Dialect {
 	case Postgres:
 		if b.arrays {
-			return col + " && " + b.placeholder(slices.Clone(values)) + "::text[]"
+			// One array parameter, typed by the column, so a varchar[]
+			// column works as a text[] one does.
+			return col + " && " + b.placeholder(TextArray(slices.Clone(values)))
 		}
+		// Spelled out, the array is text[], so the column must be text[].
 		return col + " && ARRAY[" + b.each(values) + "]::text[]"
 	case MySQL:
-		return "JSON_OVERLAPS(" + col + ", CAST(" + b.placeholder(jsonArray(values)) + " AS JSON))"
+		// A string argument is read as JSON; MariaDB refuses CAST(? AS JSON).
+		return "JSON_OVERLAPS(" + col + ", " + b.placeholder(jsonArray(values)) + ")"
 	default: // SQLite
 		return "EXISTS (SELECT 1 FROM json_each(" + col + ") WHERE value IN (" + b.each(values) + "))"
 	}

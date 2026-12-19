@@ -37,10 +37,14 @@
 //
 // Every value is a parameter, Params in the order of Select then Where; a
 // Postgres query with its own parameters first starts ours at ParamStart.
-// In Postgres each list is one []string parameter, which pgx binds as
-// text[]; with lib/pq, set ExpandLists, or wrap each with pq.Array. The
-// answer is all, none, or conditions on organizations, subtrees and
-// resources, and the helper renders each:
+// In Postgres each list is one [TextArray] parameter, which pgx, lib/pq and
+// GORM bind as one text[]. A query builder that numbers ? itself and adds
+// the select and the where apart (GORM, squirrel, Bun, goqu) takes
+// Placeholders: [Question] and binds SelectParams with Select and
+// WhereParams with Where; for GORM, the gormfilter package does it. Each
+// action column is true or false, never NULL. The answer is all, none, or
+// conditions on organizations, subtrees and resources, and the helper
+// renders each:
 //
 //   - The columns it needs. ID, the row's Pontive id or external_id;
 //     Organization, its organization's; Ancestors, the ids of the resources
@@ -52,7 +56,11 @@
 //     that keeps only a parent column gives Parent and a [Hierarchy] (Table,
 //     ID, Parent, Type) instead, and the helper walks it with a recursive
 //     query. A condition whose column you did not give is refused: the
-//     helper never admits more than the answer does.
+//     helper never admits more than the answer does. Ids are compared as
+//     stored: in MySQL, give the id, organization and parent columns a
+//     binary collation (utf8mb4_bin or utf8mb4_0900_bin), as MySQL's
+//     default ignores case and accents and would admit ACCT-7's rows for
+//     acct-7.
 //   - Suspended organizations are excluded for you. When the answer is
 //     everything, it names the suspended organizations and the SQL leaves
 //     them out. If you keep each organization's status yourself, ask with
