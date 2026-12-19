@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.23.14](https://github.com/pontivehq/pontive-go/compare/v0.23.13...v0.23.14) (2026-12-19)
+
+
+### Bug Fixes
+
+* **transactions:** ToolTransactionID keeps its name ([6043b31](https://github.com/pontivehq/pontive-go/commit/6043b317eebbd2ad4a53262aaa50fae21b9ad0e0))
+
 ## [0.23.13](https://github.com/pontivehq/pontive-go/compare/v0.23.12...v0.23.13) (2026-12-19)
 
 
