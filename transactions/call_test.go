@@ -237,7 +237,7 @@ func TestCallDigestRefuses(t *testing.T) {
 
 // pontive-spec 56 §6.2, 58 §12 finding 3: the map's id, then the
 // idempotency_key argument, then {h}:{id}, h the session id's hash.
-func TestToolDecisionID(t *testing.T) {
+func TestToolTransactionID(t *testing.T) {
 	const s1 = "e8bc163c82eee18733288c7d4ac636db" // SHA-256 of "s1", its first 32 hex characters
 	for _, c := range []struct {
 		name, mapped, args, session, id, want string
@@ -270,7 +270,7 @@ func TestToolDecisionID(t *testing.T) {
 		{"a request id not ASCII", "", `{}`, "s1", `"c-é"`, "", ErrInvalidRequest},
 		{"the map's id is not checked here", strings.Repeat("m", 129), `{}`, "s1", "7", strings.Repeat("m", 129), nil},
 	} {
-		got, err := ToolDecisionID(c.mapped, json.RawMessage(c.args), c.session, json.RawMessage(c.id))
+		got, err := ToolTransactionID(c.mapped, json.RawMessage(c.args), c.session, json.RawMessage(c.id))
 		if got != c.want || !errors.Is(err, c.err) || (c.err == nil) != (err == nil) {
 			t.Errorf("%s: %q, %v; want %q, %v", c.name, got, err, c.want, c.err)
 		}
@@ -282,12 +282,12 @@ func TestToolDecisionID(t *testing.T) {
 		}
 	}
 	// A session's id of 128 characters is taken, 129 is not.
-	if got, err := ToolDecisionID("", nil, "s1", json.RawMessage(`"`+strings.Repeat("c", 95)+`"`)); err != nil || len(got) != 128 {
+	if got, err := ToolTransactionID("", nil, "s1", json.RawMessage(`"`+strings.Repeat("c", 95)+`"`)); err != nil || len(got) != 128 {
 		t.Errorf("a session's id of 128 characters: %d, %v", len(got), err)
 	}
 }
 
-// toolKeyWords are the words of each caller error ToolDecisionID returns.
+// toolKeyWords are the words of each caller error ToolTransactionID returns.
 var toolKeyWords = []string{
 	"the call's transaction id is invalid; call again with an idempotency_key argument of 1 to 128 printable ASCII characters",
 	"the call's arguments name idempotency_key twice; call again with it once",

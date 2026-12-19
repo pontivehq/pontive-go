@@ -46,7 +46,7 @@ func callerCases() []callerCase {
 		return err
 	}
 	tool := func(args, session, id string) error {
-		return second(ToolDecisionID("", json.RawMessage(args), session, json.RawMessage(id)))
+		return second(ToolTransactionID("", json.RawMessage(args), session, json.RawMessage(id)))
 	}
 	digest := func(args any) error { return second(Call{Name: "pay_invoice", Arguments: args}.Digest()) }
 	decide := func(edit func(*ConsumeRequest)) error {
@@ -226,9 +226,9 @@ func TestNoAnswerCarriesAnErrorsText(t *testing.T) {
 			"anything else":                     errors.New(h),
 			"a member named twice":              second(Call{Name: "pay_invoice", Arguments: json.RawMessage(`{` + string(key) + `:1,` + string(key) + `:2}`)}.Digest()),
 			"details naming a member twice":     second(detailsDigest(json.RawMessage(`{` + string(key) + `:1,` + string(key) + `:2}`))),
-			"arguments that do not decode":      second(ToolDecisionID("", json.RawMessage(`{`+string(key)+`:x}`), "s1", json.RawMessage("7"))),
-			"an idempotency_key too long":       second(ToolDecisionID("", json.RawMessage(`{"idempotency_key":`+string(long)+`}`), "s1", json.RawMessage("7"))),
-			"a session's request id too long":   second(ToolDecisionID("", json.RawMessage(`{}`), "s1", long)),
+			"arguments that do not decode":      second(ToolTransactionID("", json.RawMessage(`{`+string(key)+`:x}`), "s1", json.RawMessage("7"))),
+			"an idempotency_key too long":       second(ToolTransactionID("", json.RawMessage(`{"idempotency_key":`+string(long)+`}`), "s1", json.RawMessage("7"))),
+			"a session's request id too long":   second(ToolTransactionID("", json.RawMessage(`{}`), "s1", long)),
 			"a request id that does not decode": second(SessionTransactionID("s1", json.RawMessage(`"`+h))),
 			"a query that does not decode":      second(RouteCallFor("GET", "/v1/files", nil, "q=%zz"+h)),
 		}

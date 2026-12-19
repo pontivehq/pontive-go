@@ -32,7 +32,7 @@ const (
 // that is not empty (transactions.IdempotencyKeyArgument), then "{h}:{id}", h
 // the first 32 hex characters of the SHA-256 of the session's id, which MCP
 // sets no length for, and id the call's JSON-RPC id
-// (transactions.SessionTransactionID, transactions.ToolDecisionID).
+// (transactions.SessionTransactionID, transactions.ToolTransactionID).
 // A stateless server, as MCP 2026-07-28 is served, has no session id, so
 // there a call with neither is not run: declare idempotency_key, a string,
 // in a paid tool's input schema, so a client can repeat a call it lost the
@@ -283,7 +283,7 @@ func callOf(call *mcp.CallToolRequest, given transactions.Call, mapped string) (
 	if call.ID.IsValid() {
 		id, _ = json.Marshal(call.ID.Raw())
 	}
-	txn, err := transactions.ToolDecisionID(mapped, call.Params.Arguments, session, id)
+	txn, err := transactions.ToolTransactionID(mapped, call.Params.Arguments, session, id)
 	return given, txn, err
 }
 
