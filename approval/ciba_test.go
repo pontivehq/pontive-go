@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -259,5 +260,42 @@ func TestNewCIBAConfig(t *testing.T) {
 		if _, err := NewCIBA(cfg); !errors.Is(err, ErrInvalidConfig) {
 			t.Fatalf("%+v: %v", cfg, err)
 		}
+	}
+}
+
+func TestCIBAConnectionAction(t *testing.T) {
+	is := newCIBAIssuer(t)
+	c, _ := newTestCIBA(t, is)
+	ctx := context.Background()
+	req := BackchannelRequest{
+		LoginHint:     "user_ann",
+		Action:        ConnectionAction("app_cal", "google"),
+		Summary:       "Read Ann's calendar to prepare tomorrow's meeting",
+		TokenResource: "https://api.acme.com",
+	}
+	if _, err := c.Start(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	var details []map[string]any
+	if err := json.Unmarshal([]byte(is.started[0].Get("authorization_details")), &details); err != nil || len(details) != 1 {
+		t.Fatalf("authorization_details: %s", is.started[0].Get("authorization_details"))
+	}
+	want := `{"action":{"app_id":"app_cal","connection":"google","type":"connection"},"summary":"Read Ann's calendar to prepare tomorrow's meeting","type":"pontive_action"}`
+	if got, _ := json.Marshal(details[0]); string(got) != want {
+		t.Fatalf("authorization_details:\n got %s\nwant %s", got, want)
+	}
+
+	// The release spends the approval, so neither a resource nor a digest
+	// binds it, and Pontive refuses both.
+	withResource, withDigest := req, req
+	withResource.Resource = &Resource{Type: "calendar", ID: "res_1"}
+	withDigest.DetailsDigest = payRequest.DetailsDigest
+	for _, r := range []BackchannelRequest{withResource, withDigest} {
+		if _, err := c.Start(ctx, r); err == nil || !strings.Contains(err.Error(), "connection action") {
+			t.Fatalf("%v", err)
+		}
+	}
+	if len(is.started) != 1 {
+		t.Fatalf("%d started", len(is.started))
 	}
 }

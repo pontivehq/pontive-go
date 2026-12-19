@@ -105,9 +105,10 @@ func sleep(ctx context.Context, d time.Duration) error {
 }
 
 // Action is what an approval is for (pontive-spec 51 §4.2): a permission on
-// a resource type, or a scope of a registered API.
+// a resource type, a scope of a registered API, or the release of a user's
+// provider token on an app's connection (pontive-spec 62 §8.1).
 type Action struct {
-	// Type is "permission" or "scope".
+	// Type is "permission", "scope" or "connection".
 	Type string `json:"type"`
 	// ResourceType and Permission, for a permission.
 	ResourceType string `json:"resource_type,omitempty"`
@@ -115,6 +116,10 @@ type Action struct {
 	// APIID and Scope, for a scope.
 	APIID string `json:"api_id,omitempty"`
 	Scope string `json:"scope,omitempty"`
+	// AppID and Connection, for a connection: the app and its connection's
+	// slug.
+	AppID      string `json:"app_id,omitempty"`
+	Connection string `json:"connection,omitempty"`
 }
 
 // PermissionAction is the action of a permission on a resource type.
@@ -125,6 +130,14 @@ func PermissionAction(resourceType, permission string) Action {
 // ScopeAction is the action of an API's scope (an MCP tool's, say).
 func ScopeAction(apiID, scope string) Action {
 	return Action{Type: "scope", APIID: apiID, Scope: scope}
+}
+
+// ConnectionAction is the action of releasing a user's provider token on an
+// app's connection, such as google (pontive-spec 62 §8.3). It takes no
+// Resource and no DetailsDigest: the approval is spent by the provider-token
+// exchange's release (package providertoken), not by the token CIBA issues.
+func ConnectionAction(appID, connection string) Action {
+	return Action{Type: "connection", AppID: appID, Connection: connection}
 }
 
 // Resource is the resource a permission's approval is for.
@@ -254,6 +267,9 @@ func (c *CIBA) Start(ctx context.Context, req BackchannelRequest) (*Pending, err
 	}
 	if req.Action.Type == "" {
 		return nil, errors.New("approval: a CIBA request needs its Action")
+	}
+	if req.Action.Type == "connection" && (req.Resource != nil || req.DetailsDigest != "") {
+		return nil, errors.New("approval: a connection action takes no Resource and no DetailsDigest")
 	}
 	detail := map[string]any{"type": AuthorizationDetailsType, "action": req.Action}
 	if req.Resource != nil {

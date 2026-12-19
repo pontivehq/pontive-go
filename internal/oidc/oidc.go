@@ -54,6 +54,9 @@ type TokenEndpointError struct {
 	Status      int
 	Code        string
 	Description string
+	// Body is the refusal's body as answered, for a profile whose errors
+	// carry fields beside RFC 6749's (pontive-spec 62 §6.5).
+	Body []byte
 }
 
 func (e *TokenEndpointError) Error() string {
@@ -237,7 +240,7 @@ func (p *Provider) PostForm(ctx context.Context, uri, clientID, clientSecret str
 		return err
 	}
 	if res.StatusCode < 200 || res.StatusCode > 299 {
-		e := &TokenEndpointError{Status: res.StatusCode, Code: "unknown_error"}
+		e := &TokenEndpointError{Status: res.StatusCode, Code: "unknown_error", Body: body}
 		var oauth struct {
 			Error            string `json:"error"`
 			ErrorDescription string `json:"error_description"`
