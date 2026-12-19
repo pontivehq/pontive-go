@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.23.22](https://github.com/pontivehq/pontive-go/compare/v0.23.21...v0.23.22) (2026-12-19)
+
+
+### Bug Fixes
+
+* **management:** regenerate from management-api v1.180.25, a connection's clients, a grant's connections and the connection approval action ([3424a00](https://github.com/pontivehq/pontive-go/commit/3424a00ce0cf94eec3f67b6be88ada8e0bcda5cf))
+
 ## [0.23.21](https://github.com/pontivehq/pontive-go/compare/v0.23.20...v0.23.21) (2026-12-19)
 
 
