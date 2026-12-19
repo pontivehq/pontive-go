@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.23.13](https://github.com/pontivehq/pontive-go/compare/v0.23.12...v0.23.13) (2026-12-19)
+
+
+### Features
+
+* the transactions package, POST /v1/transactions/authorize (pontive-spec 56 D2, amended 2026-12-19) ([1666323](https://github.com/pontivehq/pontive-go/commit/16663232f099a437c548f3d9b2b7f398bd2febdb))
+
+
+### Bug Fixes
+
+* **mcpsdk:** ToolDecision and ToolDecisions keep their names, as in pontkit and pontive-python ([db0da31](https://github.com/pontivehq/pontive-go/commit/db0da310a788b8296352e6115fddd34463719bb1))
+
 ## [0.23.12](https://github.com/pontivehq/pontive-go/compare/v0.23.11...v0.23.12) (2026-12-18)
 
 
