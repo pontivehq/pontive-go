@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.23.15](https://github.com/pontivehq/pontive-go/compare/v0.23.14...v0.23.15) (2026-12-19)
+
+
+### Bug Fixes
+
+* **transactions:** shared vectors cover invalid_request answers ([2c7f7af](https://github.com/pontivehq/pontive-go/commit/2c7f7af36597f7a2b5103c3c3a6a1f4f47ecd02d))
+
 ## [0.23.14](https://github.com/pontivehq/pontive-go/compare/v0.23.13...v0.23.14) (2026-12-19)
 
 
