@@ -329,7 +329,7 @@ func (e *UnavailableError) why() string {
 // 8785 cannot canonicalize. Any other ErrInvalidRequest, such as a request
 // without a Permission or a Call without a Name, is the server's own to
 // fix. A build function of ConsumeMiddleware, HoldMiddleware or
-// resourceserver/mcpsdk's ToolTransactions, or a gateway building its own
+// resourceserver/mcpsdk's ToolDecisions, or a gateway building its own
 // decisions, returns one to tell its caller what to change:
 //
 //	return transactions.ConsumeRequest{}, &transactions.CallerError{Message: "call again with an invoice_id argument"}
@@ -337,7 +337,7 @@ func (e *UnavailableError) why() string {
 // Every writer answers it alike, as its Message says: ErrorResponse,
 // GatewayErrorResponse and the middleware 400 invalid_request with Message
 // as the message, and ToolResultText, GatewayToolResultText and
-// ToolTransactions `The tool "pay_invoice" was not run: it could not be
+// ToolDecisions `The tool "pay_invoice" was not run: it could not be
 // decided: {Message}.`. No answer carries Err's text, nor any other
 // error's, which may quote what the caller sent or name the server's code.
 type CallerError struct {

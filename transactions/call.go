@@ -232,7 +232,7 @@ func pathTemplate(rest string) (template string, names []string) {
 	return b.String(), names
 }
 
-// ToolTransactionID is a paid MCP tool call's transaction id, in the order
+// ToolDecisionID is a paid MCP tool call's transaction id, in the order
 // pontive-spec 56 §6.2 and 58 D7 decide: mapped, the one the tool's map
 // gives, when it is not empty; else the call's idempotency_key argument
 // ([IdempotencyKeyArgument]) when it is a string that is not empty, any
@@ -249,7 +249,7 @@ func pathTemplate(rest string) (template string, names []string) {
 // transaction id is invalid; call again with an idempotency_key argument of
 // 1 to 128 printable ASCII characters". mapped is returned as it is: the
 // decision refuses one out of bounds.
-func ToolTransactionID(mapped string, arguments json.RawMessage, sessionID string, requestID json.RawMessage) (string, error) {
+func ToolDecisionID(mapped string, arguments json.RawMessage, sessionID string, requestID json.RawMessage) (string, error) {
 	if mapped != "" {
 		return mapped, nil
 	}

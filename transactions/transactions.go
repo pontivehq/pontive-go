@@ -224,7 +224,7 @@ type ConsumeRequest struct {
 	// replay of TransactionID for another call is refused
 	// idempotency_key_reused. Required; ConsumeMiddleware sets RouteCall's
 	// when the build leaves it empty, and resourceserver/mcpsdk's
-	// ToolTransactions the tool call's.
+	// ToolDecisions the tool call's.
 	Call Call
 	// EventType is the usage event's type; required when the feature's meter
 	// has several.
@@ -288,7 +288,7 @@ type HoldRequest struct {
 	TransactionID string
 	// Call is the call the decision pays for, as ConsumeRequest's; the
 	// hold keeps its digest. Required; HoldMiddleware sets RouteCall's when
-	// the build leaves it empty, and ToolTransactions the tool call's.
+	// the build leaves it empty, and ToolDecisions the tool call's.
 	Call Call
 	// Approval is what an approver sees, where a rule applies.
 	Approval *Approval

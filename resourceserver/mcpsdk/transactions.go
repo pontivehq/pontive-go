@@ -23,7 +23,7 @@ const (
 	decisionStatePrefix = "pontive_decision_approval:"
 )
 
-// ToolTransaction is how a paid tool's calls are decided (pontive-spec 56):
+// ToolDecision is how a paid tool's calls are decided (pontive-spec 56):
 // set Consume for a call whose price is known before it runs, or Hold for
 // one priced after it runs, from the call.
 //
@@ -32,7 +32,7 @@ const (
 // that is not empty (transactions.IdempotencyKeyArgument), then "{h}:{id}", h
 // the first 32 hex characters of the SHA-256 of the session's id, which MCP
 // sets no length for, and id the call's JSON-RPC id
-// (transactions.SessionTransactionID, transactions.ToolTransactionID).
+// (transactions.SessionTransactionID, transactions.ToolDecisionID).
 // A stateless server, as MCP 2026-07-28 is served, has no session id, so
 // there a call with neither is not run: declare idempotency_key, a string,
 // in a paid tool's input schema, so a client can repeat a call it lost the
@@ -53,12 +53,12 @@ const (
 // finds the client can fix is answered so too: an idempotency_key argument
 // named twice, or that is not 1 to 128 printable ASCII characters, or
 // arguments that cannot be canonicalized.
-type ToolTransaction struct {
+type ToolDecision struct {
 	Consume func(call *mcp.CallToolRequest) (transactions.ConsumeRequest, error)
 	Hold    func(call *mcp.CallToolRequest) (transactions.HoldRequest, error)
 }
 
-// ToolTransactions is receiving middleware for an mcp.Server that decides each
+// ToolDecisions is receiving middleware for an mcp.Server that decides each
 // tools/call of a tool in tools with the transactions client before the tool
 // runs, for the principal TokenVerifier verified. The tool runs only when
 // the decision allowed it, with the decision in its context
@@ -87,7 +87,7 @@ type ToolTransaction struct {
 //
 // Mount it after ToolScopes, which holds every call to its scopes first:
 //
-//	server.AddReceivingMiddleware(mcpsdk.ToolScopes(rs), mcpsdk.ToolTransactions(d, map[string]mcpsdk.ToolTransaction{
+//	server.AddReceivingMiddleware(mcpsdk.ToolScopes(rs), mcpsdk.ToolDecisions(d, map[string]mcpsdk.ToolDecision{
 //		"summarize": {Hold: func(call *mcp.CallToolRequest) (transactions.HoldRequest, error) {
 //			return transactions.HoldRequest{
 //				Permission: "document_read", Resource: transactions.Resource{Type: "document", ID: docID(call)},
@@ -99,7 +99,7 @@ type ToolTransaction struct {
 // ToolScopes' approval gate is the tool's, and the decision's is the
 // permission's: a tool whose approval the decision asks for needs no
 // approval rule of its own besides.
-func ToolTransactions(d *transactions.Client, tools map[string]ToolTransaction) mcp.Middleware {
+func ToolDecisions(d *transactions.Client, tools map[string]ToolDecision) mcp.Middleware {
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
 			call, ok := req.(*mcp.CallToolRequest)
@@ -283,7 +283,7 @@ func callOf(call *mcp.CallToolRequest, given transactions.Call, mapped string) (
 	if call.ID.IsValid() {
 		id, _ = json.Marshal(call.ID.Raw())
 	}
-	txn, err := transactions.ToolTransactionID(mapped, call.Params.Arguments, session, id)
+	txn, err := transactions.ToolDecisionID(mapped, call.Params.Arguments, session, id)
 	return given, txn, err
 }
 

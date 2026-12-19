@@ -292,7 +292,7 @@ func runVector(t *testing.T, v vector, p *resourceserver.Principal) {
 		if v.Tool == nil || v.MCP == nil || o.Call != nil {
 			t.Fatal("an mcp_tool_call names its tool and mcp, and its options no call")
 		}
-		txn, err := ToolTransactionID(o.TransactionID, v.Tool.Arguments, deref(v.MCP.SessionID), v.MCP.RequestID)
+		txn, err := ToolDecisionID(o.TransactionID, v.Tool.Arguments, deref(v.MCP.SessionID), v.MCP.RequestID)
 		if err != nil {
 			cerr = err
 			break

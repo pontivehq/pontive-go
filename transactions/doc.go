@@ -151,9 +151,9 @@
 // the call by the http.ServeMux pattern the request matched when the
 // request build makes sets none; a server that matched the route itself,
 // such as a gateway, names it with [RouteCallFor]. The MCP adapter is resourceserver/mcpsdk's
-// ToolTransactions, a per-tool map: its call is the tool's name and arguments,
+// ToolDecisions, a per-tool map: its call is the tool's name and arguments,
 // and its transaction id the map's, else the call's idempotency_key
-// argument ([IdempotencyKeyArgument], [ToolTransactionID]), else
+// argument ([IdempotencyKeyArgument], [ToolDecisionID]), else
 // [SessionTransactionID]: "{h}:{id}", h the first 32 lowercase hex
 // characters of the SHA-256 of the MCP session id, whatever its length, and
 // id the JSON-RPC request id.
