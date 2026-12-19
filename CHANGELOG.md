@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.23.16](https://github.com/pontivehq/pontive-go/compare/v0.23.15...v0.23.16) (2026-12-19)
+
+
+### Bug Fixes
+
+* **serverauth:** sign in with the scopes a new app allows, without offline_access ([eb6a80b](https://github.com/pontivehq/pontive-go/commit/eb6a80ba2639f5e0ceaf9c4d1f5342827914bbdf))
+
 ## [0.23.15](https://github.com/pontivehq/pontive-go/compare/v0.23.14...v0.23.15) (2026-12-19)
 
 
