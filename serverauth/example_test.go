@@ -2,8 +2,10 @@ package serverauth_test
 
 import (
 	"fmt"
+	"html/template"
 	"log"
 	"net/http"
+	"os"
 
 	"github.com/pontivehq/pontive-go/serverauth"
 )
@@ -33,8 +35,9 @@ func Example() {
 		_ = req
 	})))
 
-	// Middleware serves /api/auth/login, /callback, /logout and
-	// /switch-organization, and refreshes the session ahead of everything else.
+	// Middleware serves /api/auth/login, /callback, /logout,
+	// /switch-organization and the widgets' /api/auth/v1/frontend/…, and
+	// refreshes the session ahead of everything else.
 	log.Fatal(http.ListenAndServe(":3000", auth.Middleware(mux)))
 }
 
@@ -49,4 +52,21 @@ func ExampleAuth_SwitchOrganizationPath() {
 	})
 	fmt.Println(auth.SwitchOrganizationPath("org_42", "/settings"))
 	// Output: /api/auth/switch-organization?organization_id=org_42&returnTo=%2Fsettings
+}
+
+// Sign in on the app's own page: the provider's inputs come from the server,
+// and with a client secret they put the widgets in server mode, so the
+// sign-in runs through the server and no token reaches the page.
+func ExampleAuth_ProviderProps() {
+	auth, _ := serverauth.New(serverauth.Config{
+		Issuer:        "https://acme.auth.us.pontive.app",
+		ClientID:      "app_123",
+		ClientSecret:  "example-only",
+		SessionSecret: "an-example-session-secret-of-32-chars",
+	})
+	page := template.Must(template.New("sign-in").Parse(`<pont-provider app-id="{{.AppID}}" domain="{{.Domain}}" ` +
+		`mode="{{.Mode}}" issuer="{{.Issuer}}" signin-url="{{.SignInURL}}" signup-url="{{.SignUpURL}}">` +
+		`<pont-signin></pont-signin></pont-provider>`))
+	_ = page.Execute(os.Stdout, auth.ProviderProps())
+	// Output: <pont-provider app-id="app_123" domain="/api/auth" mode="server" issuer="https://acme.auth.us.pontive.app" signin-url="/login" signup-url="/signup"><pont-signin></pont-signin></pont-provider>
 }

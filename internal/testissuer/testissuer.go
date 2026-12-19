@@ -1,6 +1,7 @@
 // Package testissuer is a local mock Pontive issuer for tests: discovery,
-// JWKS, token, userinfo and end-session endpoints on an httptest server, with
-// keys that can be rotated and tokens signed on demand.
+// JWKS, token, pushed authorization request, revocation, userinfo and
+// end-session endpoints and the frontend API on an httptest server, with keys
+// that can be rotated and tokens signed on demand.
 package testissuer
 
 import (
@@ -15,6 +16,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -42,6 +44,13 @@ type Issuer struct {
 
 	// TokenHandler answers POST /token; set it per test.
 	TokenHandler http.HandlerFunc
+	// PARHandler answers POST /oauth2/par; nil answers 201 with a new
+	// request_uri, urn:ietf:params:oauth:request_uri:r1, r2, ….
+	PARHandler http.HandlerFunc
+	// RevokeHandler answers POST /oauth2/revoke; nil answers 200.
+	RevokeHandler http.HandlerFunc
+	// FrontendHandler answers everything under /v1/frontend/; nil answers 404.
+	FrontendHandler http.HandlerFunc
 	// UserInfo is what /userinfo answers.
 	UserInfo map[string]any
 
@@ -49,8 +58,13 @@ type Issuer struct {
 	JWKSFetches      atomic.Int32
 	TokenCalls       atomic.Int32
 	UserInfoCalls    atomic.Int32
+	PARCalls         atomic.Int32
+	RevokeCalls      atomic.Int32
 	// FailJWKS makes the JWKS endpoint answer 500.
 	FailJWKS atomic.Bool
+	// NoPAR leaves the pushed authorization request and revocation endpoints
+	// out of discovery.
+	NoPAR atomic.Bool
 }
 
 // New starts an issuer with one RSA key, and stops it when the test ends.
@@ -63,14 +77,19 @@ func New(t testing.TB) *Issuer {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
 		is.DiscoveryFetches.Add(1)
-		writeJSON(w, map[string]any{
+		d := map[string]any{
 			"issuer":                 is.URL,
 			"authorization_endpoint": is.URL + "/oauth2/authorize",
 			"token_endpoint":         is.URL + "/oauth2/token",
 			"jwks_uri":               is.URL + "/oauth2/jwks.json",
 			"userinfo_endpoint":      is.URL + "/oauth2/userinfo",
 			"end_session_endpoint":   is.URL + "/oauth2/logout",
-		})
+		}
+		if !is.NoPAR.Load() {
+			d["pushed_authorization_request_endpoint"] = is.URL + "/oauth2/par"
+			d["revocation_endpoint"] = is.URL + "/oauth2/revoke"
+		}
+		writeJSON(w, d)
 	})
 	mux.HandleFunc("GET /.well-known/oauth-authorization-server", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]any{"issuer": is.URL, "token_endpoint": is.URL + "/oauth2/token"})
@@ -96,6 +115,32 @@ func New(t testing.TB) *Issuer {
 			return
 		}
 		is.TokenHandler(w, r)
+	})
+	mux.HandleFunc("POST /oauth2/par", func(w http.ResponseWriter, r *http.Request) {
+		n := is.PARCalls.Add(1)
+		if is.PARHandler != nil {
+			is.PARHandler(w, r)
+			return
+		}
+		TokenJSON(w, http.StatusCreated, map[string]any{
+			"request_uri": "urn:ietf:params:oauth:request_uri:r" + strconv.Itoa(int(n)),
+			"expires_in":  90,
+		})
+	})
+	mux.HandleFunc("POST /oauth2/revoke", func(w http.ResponseWriter, r *http.Request) {
+		is.RevokeCalls.Add(1)
+		if is.RevokeHandler != nil {
+			is.RevokeHandler(w, r)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	})
+	mux.HandleFunc("/v1/frontend/", func(w http.ResponseWriter, r *http.Request) {
+		if is.FrontendHandler == nil {
+			http.NotFound(w, r)
+			return
+		}
+		is.FrontendHandler(w, r)
 	})
 	mux.HandleFunc("GET /oauth2/userinfo", func(w http.ResponseWriter, r *http.Request) {
 		is.UserInfoCalls.Add(1)

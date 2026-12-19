@@ -20,7 +20,7 @@ Go 1.25 or later. One dependency, [`go-jose`](https://github.com/go-jose/go-jose
 | --- | --- |
 | [`resourceserver`](https://pkg.go.dev/github.com/pontivehq/pontive-go/resourceserver) | APIs and MCP servers that accept Pontive access tokens: `net/http` middleware, the verified `Principal`, scope/role/permission requirements, protected resource metadata (RFC 9728), per-tool MCP scopes. |
 | [`resourceserver/mcpsdk`](https://pkg.go.dev/github.com/pontivehq/pontive-go/resourceserver/mcpsdk) | MCP servers on the official MCP Go SDK: the bearer middleware with the principal in the tool's request, every `tools/call` held to its scopes and approval gate, the approval page and a provider token's `/connect` page sent by URL-mode elicitation, and paid tools decided from a per-tool map. |
-| [`serverauth`](https://pkg.go.dev/github.com/pontivehq/pontive-go/serverauth) | Web apps: sign-in, callback, sign-out and organization switching routes, an encrypted session cookie, safe token refresh. |
+| [`serverauth`](https://pkg.go.dev/github.com/pontivehq/pontive-go/serverauth) | Web apps: sign-in, callback, sign-out and organization switching routes, embedded sign-in on the app's own pages, an encrypted session cookie, safe token refresh. |
 | [`authz`](https://pkg.go.dev/github.com/pontivehq/pontive-go/authz) | Permission checks and listings for a verified principal, delegated agents included (AuthZEN). |
 | [`resourcefilter`](https://pkg.go.dev/github.com/pontivehq/pontive-go/resourcefilter) | Your own tables filtered by access: which rows of a type a user, an agent or a service account may see, asked once and rendered as SQL for Postgres, MySQL and SQLite, with why a row is shown. |
 | [`resourcefilter/gormfilter`](https://pkg.go.dev/github.com/pontivehq/pontive-go/resourcefilter/gormfilter) | A resource filter as GORM scopes, `Where` and `Select` with the action columns, for GORM on Postgres, MySQL and SQLite, importing no GORM. |
@@ -166,8 +166,9 @@ mux.Handle("GET /dashboard", auth.RequireSession(http.HandlerFunc(func(w http.Re
 	fmt.Fprintf(w, "hello %s", s.User.Email) // s.AccessToken calls APIs as the user
 })))
 
-// Serves /api/auth/login, /callback, /logout and /switch-organization,
-// and refreshes the session ahead of every other request.
+// Serves /api/auth/login, /callback, /logout, /switch-organization and the
+// widgets' /api/auth/v1/frontend/…, and refreshes the session ahead of every
+// other request.
 http.ListenAndServe(":3000", auth.Middleware(mux))
 ```
 
@@ -176,7 +177,8 @@ Register `https://<your origin>/api/auth/callback` as a redirect URI and `https:
 - **Refresh.** `Middleware` refreshes the access token shortly before it expires and forwards the refreshed cookie to your handler on the same request. Concurrent requests share one refresh, and a request still holding the old cookie a moment later gets the same result, so refresh-token rotation never signs anyone out. `GetSession` only reads.
 - **Nothing in the page.** Both tokens live in an `HttpOnly` cookie encrypted with your session secret (JWE `dir` + `A256GCM`), the same format `@pontive/server` writes.
 - **Claims.** `Session.Claims` is every claim of the access token, the claims template's included; check a claim's type before using it.
-- **A failed sign-in.** It lands on the SDK's error page, `/api/auth/error`: what to do, the error's code and Try again. The authorization server's description goes to the logger, never the page. An app with its own sign-in page sets `SignInPath`, and its failed sign-ins land there with `?error=`.
+- **Embedded sign-in.** The sign-in and sign-up widgets can run on your own pages: render `<pont-provider>` from `auth.ProviderProps()` (`mode="server"`, `domain="/api/auth"`). The widgets reach the frontend API through `/api/auth/v1/frontend/…`, which `Middleware` forwards to the issuer, so you run no auth proxy. Each flow's start, accepted only from a page on your origin, is bound to an authorization request the server pushes with the client secret, and the flow ends with a code at `/api/auth/callback`: no token reaches the page. Signing out revokes such a session's refresh token. Behind more than one proxy, set `ProxyHops` (or `PONTIVE_PROXY_HOPS`; default 1) so the auth server sees each user's address rather than your server's.
+- **A failed sign-in.** It lands on the SDK's error page, `/api/auth/error`: what to do, the error's code and Try again. The authorization server's description goes to the logger, never the page. An app with its own sign-in page sets `SignInPath`, and its failed sign-ins land there with `?error=`, as an embedded sign-in's always do.
 - **Organizations (B2B).** `Session.Organization` is `{ID, Roles, Permissions}` or nil. Start a sign-in in one with `/api/auth/login?organization_id=…`; move the session with `auth.SwitchOrganizationPath(id, returnTo)`. A refused switch comes back with `?organization_error=not_a_member`.
 - **Invitations.** `/api/auth/login` passes `organization_id`, `login_hint` and `invite_token` from its query on to the authorization request. It can be the app's Sign-in URL (`initiate_login_uri`): an invitation's link lands the invitee there with `invite_token`, and the sign-in page's flow accepts the invitation as they sign in or sign up.
 - **Your API.** An app that calls an API of yours (a registered API) signs in for it: `Config{API: &serverauth.API{Resource: os.Getenv("PONTIVE_API_IDENTIFIER"), Scopes: []string{"read"}}}`. Sign-in then sends the identifier as the RFC 8707 `resource`, so `Session.AccessToken` is addressed to the API and refreshed for it; send it as `Authorization: Bearer`. One API per sign-in.

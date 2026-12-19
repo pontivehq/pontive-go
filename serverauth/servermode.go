@@ -2,6 +2,7 @@ package serverauth
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -18,6 +19,14 @@ const (
 	defaultAccessTTL = 900 * time.Second
 	transactionTTL   = 600 * time.Second
 	idTokenLeeway    = 60 * time.Second
+	// pendingSignInsKept is how many sign-ins one browser can have pending at
+	// once, each completed by its own state: a tab's, another tab's, a start
+	// begun for the page a switch goes to. A new one is added in front; past
+	// this many, the oldest goes.
+	pendingSignInsKept = 4
+	// transactionCookieBytes bounds the transaction cookie's name and value,
+	// under what every browser keeps.
+	transactionCookieBytes = 3800
 )
 
 // storedSession is what the session cookie holds: the session plus the
@@ -30,6 +39,10 @@ type storedSession struct {
 	// ExpiresAt is epoch milliseconds, as @pontive/server writes it.
 	ExpiresAt int64  `json:"expiresAt"`
 	SessionID string `json:"sessionId,omitempty"`
+	// Embedded: signed in by a flow on the app's own page (pontive-spec 52).
+	// The session at the issuer is held by this app alone, so logout ends it
+	// by revoking the refresh token rather than at the end-session endpoint.
+	Embedded bool `json:"embedded,omitempty"`
 }
 
 type storedUser struct {
@@ -41,7 +54,14 @@ type storedUser struct {
 	EmailVerified bool   `json:"emailVerified"`
 }
 
-// transaction is a sign-in in progress, sealed into its own short-lived cookie.
+// pendingSignIns is what the transaction cookie holds: the sign-ins pending
+// in this browser, newest first. The JSON is @pontive/server's.
+type pendingSignIns struct {
+	Pending []transaction `json:"pending"`
+}
+
+// transaction is a sign-in in progress, one of the pending ones in the
+// transaction cookie.
 type transaction struct {
 	State    string `json:"state"`
 	Verifier string `json:"verifier"`
@@ -55,6 +75,11 @@ type transaction struct {
 	RedirectURI string `json:"redirectUri,omitempty"`
 	// PreviewCallback: the redirect_uri was the auth domain's hosted preview callback.
 	PreviewCallback bool `json:"previewCallback,omitempty"`
+	// Embedded: started by a flow's start on the app's own page
+	// (pontive-spec 52 §14.2).
+	Embedded bool `json:"embedded,omitempty"`
+	// At is when the sign-in began, epoch milliseconds.
+	At int64 `json:"at"`
 }
 
 // serverMode is a confidential app holding its own session.
@@ -63,14 +88,20 @@ type serverMode struct {
 	provider    *oidc.Provider
 	txCookie    string
 	coordinator *coordinator
+	// issuerOrigin and forwarder carry the frontend API to the issuer.
+	issuerOrigin *url.URL
+	forwarder    *http.Client
 }
 
 func newServerMode(cfg *resolved) *serverMode {
+	issuer, _ := url.Parse(cfg.issuer)
 	return &serverMode{
-		cfg:         cfg,
-		provider:    oidc.New(cfg.issuer, cfg.client, cfg.logger, cfg.now),
-		txCookie:    cfg.cookieName + "_tx",
-		coordinator: newCoordinator(cfg.now),
+		cfg:          cfg,
+		provider:     oidc.New(cfg.issuer, cfg.client, cfg.logger, cfg.now),
+		txCookie:     cfg.cookieName + "_tx",
+		coordinator:  newCoordinator(cfg.now),
+		issuerOrigin: &url.URL{Scheme: issuer.Scheme, Host: issuer.Host},
+		forwarder:    forwardingClient(cfg.client),
 	}
 }
 
@@ -135,10 +166,10 @@ func (s *serverMode) loginURL(r *http.Request, returnTo string) string {
 }
 
 // failedSignIn is where a failed sign-in lands: the app's sign-in page when it
-// set one, else the SDK's error page, since an app that signs in on the hosted
-// page has no /login.
+// ran there (embedded) or the app named one, else the SDK's error page, since
+// an app that signs in on the hosted page has no /login.
 func (s *serverMode) failedSignIn(r *http.Request, errorCode string, tx *transaction) string {
-	if s.cfg.ownSignInPage {
+	if (tx != nil && tx.Embedded) || s.cfg.ownSignInPage {
 		return s.toSignIn(r, errorCode)
 	}
 	u := resolveOn(publicOrigin(s.cfg, r), s.cfg.basePath+"/"+SignInErrorRoute)
@@ -218,7 +249,17 @@ func (s *serverMode) route(r *http.Request) http.HandlerFunc {
 	case route == SignInErrorRoute && get:
 		return s.signInError
 	}
-	return nil
+	// The widgets' frontend API, under this route rather than an auth proxy
+	// (pontive-spec 52 §6.1); a flow's start is bound here to an
+	// authorization request (§14.2).
+	upstreamPath, ok := frontendAPIPath(s.cfg.basePath, r.URL.Path)
+	if !ok {
+		return nil
+	}
+	if r.Method == http.MethodPost && flowStartPath.MatchString(upstreamPath) {
+		return func(w http.ResponseWriter, r *http.Request) { s.startFlow(w, r, upstreamPath) }
+	}
+	return func(w http.ResponseWriter, r *http.Request) { s.forwardFrontendAPI(w, r, upstreamPath) }
 }
 
 func (s *serverMode) signIn(w http.ResponseWriter, r *http.Request) {
@@ -280,27 +321,50 @@ func (s *serverMode) signIn(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "sign-in is unavailable just now", http.StatusBadGateway)
 		return
 	}
-	sealed, err := seal.Seal(tx, s.cfg.sessionSecret, transactionTTL, s.cfg.now())
+	txCookie, err := s.withSignIn(r, tx)
 	if err != nil {
 		s.cfg.logger.Error("[pontive] could not seal the sign-in transaction", "error", err)
 		http.Error(w, "internal server error", http.StatusInternalServerError)
 		return
 	}
-	redirect(w, location, serializeCookie(s.txCookie, sealed, s.attrs(r, transactionTTL)))
+	redirect(w, location, txCookie)
 }
 
 func (s *serverMode) callback(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	cookies := parseCookies(r.Header.Get("Cookie"))
-	// Single use, whatever happens next.
-	setCookies := []string{serializeCookie(s.txCookie, "", s.attrs(r, 0))}
 
-	var tx *transaction
-	if raw, ok := cookies.get(s.txCookie); ok {
-		var t transaction
-		if seal.Unseal(raw, s.cfg.sessionSecret, &t, s.cfg.now()) {
-			tx = &t
+	// The pending sign-in this callback ends, found by its state, and used
+	// once whatever happens next. The others pending in this browser (another
+	// tab's, a start begun for another page) stay for their own callbacks. An
+	// answer without a state (an issuer's error may leave it out) can only be
+	// the browser's one pending sign-in.
+	state := q.Get("state")
+	pending := s.pendingSignIns(cookies)
+	found := -1
+	if state != "" {
+		for i := range pending {
+			if pending[i].State == state {
+				found = i
+				break
+			}
 		}
+	} else if len(pending) == 1 {
+		found = 0
+	}
+	var tx *transaction
+	var setCookies []string
+	if found >= 0 {
+		t := pending[found]
+		tx = &t
+		rest := append(append([]transaction(nil), pending[:found]...), pending[found+1:]...)
+		txCookie, err := s.transactionCookie(r, rest)
+		if err != nil {
+			// The others pending are dropped rather than this one kept.
+			s.cfg.logger.Error("[pontive] could not seal the sign-in transaction", "error", err)
+			txCookie = serializeCookie(s.txCookie, "", s.attrs(r, 0))
+		}
+		setCookies = append(setCookies, txCookie)
 	}
 	code := q.Get("code")
 	// A sign-in that ran in a popup ends by handing back to its opener, unless
@@ -320,7 +384,7 @@ func (s *serverMode) callback(w http.ResponseWriter, r *http.Request) {
 		finish(s.failedSignIn(r, issuerError, tx))
 		return
 	}
-	if tx == nil || code == "" || q.Get("state") != tx.State {
+	if tx == nil || code == "" || state != tx.State {
 		s.cfg.logger.Warn("[pontive] sign-in failed: the callback matched no sign-in in progress here " +
 			"(it expired, was used, or began in another browser)")
 		finish(s.failedSignIn(r, "invalid_state", tx))
@@ -380,6 +444,7 @@ func (s *serverMode) exchange(ctx context.Context, tx *transaction, code string,
 		RefreshToken: tokens.RefreshToken,
 		ExpiresAt:    s.expiresAt(tokens),
 		SessionID:    sid,
+		Embedded:     tx.Embedded,
 	}, nil
 }
 
@@ -390,6 +455,15 @@ func (s *serverMode) signOut(w http.ResponseWriter, r *http.Request) {
 	setCookies := clearChunked(cookies, s.cfg.cookieName, s.attrs(r, 0))
 
 	location := resolveOn(publicOrigin(s.cfg, r), s.cfg.afterSignOut).String()
+	// Signed in embedded: no browser holds the session at the issuer, and one
+	// the browser may hold there for another app is not this one. Revoking the
+	// refresh token with the client's credentials ends it (pontive-spec 52
+	// §7); the end-session endpoint is not visited.
+	if stored != nil && stored.Embedded {
+		s.revokeEmbedded(r, stored)
+		redirect(w, location, setCookies...)
+		return
+	}
 	sid := ""
 	if stored != nil {
 		sid = stored.SessionID
@@ -402,6 +476,61 @@ func (s *serverMode) signOut(w http.ResponseWriter, r *http.Request) {
 		location = end
 	}
 	redirect(w, location, setCookies...)
+}
+
+// withSignIn is the transaction cookie with tx added in front of the
+// sign-ins this browser already has pending.
+func (s *serverMode) withSignIn(r *http.Request, tx transaction) (string, error) {
+	pending := s.pendingSignIns(parseCookies(r.Header.Get("Cookie")))
+	tx.At = s.cfg.now().UnixMilli()
+	next := []transaction{tx}
+	for _, p := range pending {
+		if p.State != tx.State {
+			next = append(next, p)
+		}
+	}
+	return s.transactionCookie(r, next)
+}
+
+// pendingSignIns are the sign-ins pending in this browser, newest first, none
+// older than a transaction's lifetime.
+func (s *serverMode) pendingSignIns(cookies *jar) []transaction {
+	raw, ok := cookies.get(s.txCookie)
+	if !ok || raw == "" {
+		return nil
+	}
+	var sealed struct {
+		Pending []json.RawMessage `json:"pending"`
+	}
+	now := s.cfg.now()
+	if !seal.Unseal(raw, s.cfg.sessionSecret, &sealed, now) {
+		return nil
+	}
+	var out []transaction
+	for _, entry := range sealed.Pending {
+		var tx transaction
+		if json.Unmarshal(entry, &tx) != nil || tx.State == "" || now.UnixMilli()-tx.At >= transactionTTL.Milliseconds() {
+			continue
+		}
+		out = append(out, tx)
+	}
+	return out
+}
+
+// transactionCookie is the transaction cookie holding pending, newest first:
+// as many as fit, dropping the oldest, the newest always. None, and the
+// cookie is cleared.
+func (s *serverMode) transactionCookie(r *http.Request, pending []transaction) (string, error) {
+	for kept := min(len(pending), pendingSignInsKept); kept > 0; kept-- {
+		sealed, err := seal.Seal(pendingSignIns{Pending: pending[:kept]}, s.cfg.sessionSecret, transactionTTL, s.cfg.now())
+		if err != nil {
+			return "", err
+		}
+		if kept == 1 || len(sealed)+len(s.txCookie)+1 <= transactionCookieBytes {
+			return serializeCookie(s.txCookie, sealed, s.attrs(r, transactionTTL)), nil
+		}
+	}
+	return serializeCookie(s.txCookie, "", s.attrs(r, 0)), nil
 }
 
 func (s *serverMode) renewed(stored *storedSession, tokens *oidc.TokenResponse) *storedSession {

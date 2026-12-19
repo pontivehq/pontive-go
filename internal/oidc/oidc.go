@@ -1,6 +1,7 @@
 // Package oidc is the relying party's side of OpenID Connect against one
-// issuer: discovery, the issuer's keys, PKCE, the token endpoint, userinfo and
-// RP-initiated logout. Standard OIDC only, so any compliant issuer works.
+// issuer: discovery, the issuer's keys, PKCE, the token endpoint, pushed
+// authorization requests, token revocation, userinfo and RP-initiated logout.
+// Standard OIDC only, so any compliant issuer works.
 package oidc
 
 import (
@@ -37,6 +38,11 @@ type Discovery struct {
 	EndSessionEndpoint    string `json:"end_session_endpoint"`
 	// BackchannelAuthenticationEndpoint is CIBA's (/oauth2/bc-authorize).
 	BackchannelAuthenticationEndpoint string `json:"backchannel_authentication_endpoint"`
+	// PushedAuthorizationRequestEndpoint is RFC 9126's (/oauth2/par,
+	// pontive-spec 52 §3).
+	PushedAuthorizationRequestEndpoint string `json:"pushed_authorization_request_endpoint"`
+	// RevocationEndpoint is RFC 7009's (/oauth2/revoke).
+	RevocationEndpoint string `json:"revocation_endpoint"`
 }
 
 // TokenResponse is a token endpoint's success.
@@ -61,6 +67,28 @@ type TokenEndpointError struct {
 
 func (e *TokenEndpointError) Error() string {
 	return fmt.Sprintf("token endpoint %d %s: %s", e.Status, e.Code, e.Description)
+}
+
+// PushedAuthorizationError is the pushed authorization request endpoint's
+// refusal (RFC 9126 §2.3), with its OAuth error code.
+type PushedAuthorizationError struct {
+	Status      int
+	Code        string
+	Description string
+}
+
+func (e *PushedAuthorizationError) Error() string {
+	return fmt.Sprintf("pushed authorization request %d %s: %s", e.Status, e.Code, e.Description)
+}
+
+// PushedAuthorizationUnsupportedError is an issuer whose discovery names no
+// pushed_authorization_request_endpoint.
+type PushedAuthorizationUnsupportedError struct {
+	Issuer string
+}
+
+func (e *PushedAuthorizationUnsupportedError) Error() string {
+	return "the issuer " + e.Issuer + " offers no pushed_authorization_request_endpoint in its discovery"
 }
 
 // Provider is one issuer. Its discovery document is fetched on first use and
@@ -159,17 +187,10 @@ type AuthParams struct {
 	InviteToken string
 }
 
-// AuthorizationURL is the authorization request (code flow, PKCE S256).
-func (p *Provider) AuthorizationURL(ctx context.Context, in AuthParams) (string, error) {
-	d, err := p.Discover(ctx)
-	if err != nil {
-		return "", err
-	}
-	u, err := url.Parse(d.AuthorizationEndpoint)
-	if err != nil {
-		return "", err
-	}
-	q := u.Query()
+// authorizationParams are the authorization request's parameters, as
+// AuthorizationURL sends them and PushAuthorizationRequest pushes them.
+func authorizationParams(in AuthParams) url.Values {
+	q := url.Values{}
 	q.Set("response_type", "code")
 	q.Set("client_id", in.ClientID)
 	q.Set("redirect_uri", in.RedirectURI)
@@ -193,8 +214,98 @@ func (p *Provider) AuthorizationURL(ctx context.Context, in AuthParams) (string,
 	if in.InviteToken != "" {
 		q.Set("invite_token", in.InviteToken)
 	}
+	return q
+}
+
+// AuthorizationURL is the authorization request (code flow, PKCE S256).
+func (p *Provider) AuthorizationURL(ctx context.Context, in AuthParams) (string, error) {
+	d, err := p.Discover(ctx)
+	if err != nil {
+		return "", err
+	}
+	u, err := url.Parse(d.AuthorizationEndpoint)
+	if err != nil {
+		return "", err
+	}
+	q := u.Query()
+	for k, v := range authorizationParams(in) {
+		q[k] = v
+	}
 	u.RawQuery = q.Encode()
 	return u.String(), nil
+}
+
+// PushedRequest is the pushed authorization request endpoint's answer: the
+// request_uri a flow starts with, single use and short-lived.
+type PushedRequest struct {
+	RequestURI string
+	// ExpiresIn is the request_uri's lifetime in seconds, 0 when not given.
+	ExpiresIn int64
+}
+
+// PushAuthorizationRequest pushes an authorization request (RFC 9126;
+// pontive-spec 52 §3): the parameters AuthorizationURL sends, plus
+// auth_base_url when set, posted to the issuer's
+// pushed_authorization_request_endpoint with the client's credentials.
+// authBaseURL is where the app's server forwards the frontend API, where the
+// flow's emailed links land.
+//
+// A *PushedAuthorizationUnsupportedError when the issuer's discovery names no
+// such endpoint, and a *PushedAuthorizationError when it refuses.
+func (p *Provider) PushAuthorizationRequest(ctx context.Context, clientSecret string, in AuthParams, authBaseURL string) (*PushedRequest, error) {
+	d, err := p.Discover(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if d.PushedAuthorizationRequestEndpoint == "" {
+		return nil, &PushedAuthorizationUnsupportedError{Issuer: p.issuer}
+	}
+	form := authorizationParams(in)
+	if authBaseURL != "" {
+		form.Set("auth_base_url", authBaseURL)
+	}
+	status, body, err := p.send(ctx, d.PushedAuthorizationRequestEndpoint, in.ClientID, clientSecret, form)
+	if err != nil {
+		return nil, err
+	}
+	if status < 200 || status > 299 {
+		code, description := oauthError(body)
+		return nil, &PushedAuthorizationError{Status: status, Code: code, Description: description}
+	}
+	var answer struct {
+		RequestURI any `json:"request_uri"`
+		ExpiresIn  any `json:"expires_in"`
+	}
+	if err := json.Unmarshal(body, &answer); err != nil {
+		return nil, fmt.Errorf("%s answered something other than JSON: %w", d.PushedAuthorizationRequestEndpoint, err)
+	}
+	uri, _ := answer.RequestURI.(string)
+	if uri == "" {
+		return nil, &PushedAuthorizationError{Status: status, Code: "invalid_response", Description: "the answer carried no request_uri"}
+	}
+	expiresIn, _ := answer.ExpiresIn.(float64)
+	return &PushedRequest{RequestURI: uri, ExpiresIn: int64(expiresIn)}, nil
+}
+
+// RevokeToken revokes a token (RFC 7009) with the client's credentials and
+// returns the endpoint's status, or 0 when the issuer's discovery names no
+// revocation_endpoint. RFC 7009 answers 200 for any token, so the status only
+// tells that the request was taken. A confidential app revoking its own
+// refresh token this way also ends the session it signed in embedded
+// (pontive-spec 52 §7).
+func (p *Provider) RevokeToken(ctx context.Context, clientID, clientSecret, token, tokenTypeHint string) (int, error) {
+	d, err := p.Discover(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if d.RevocationEndpoint == "" {
+		return 0, nil
+	}
+	form := url.Values{}
+	form.Set("token", token)
+	form.Set("token_type_hint", tokenTypeHint)
+	status, _, err := p.send(ctx, d.RevocationEndpoint, clientID, clientSecret, form)
+	return status, err
 }
 
 // Token calls the token endpoint. A confidential client authenticates with
@@ -219,39 +330,13 @@ func (p *Provider) Token(ctx context.Context, clientID, clientSecret string, for
 // does, and decodes a 2xx JSON answer into out (nil ignores the body). A
 // refusal is a *TokenEndpointError with its OAuth error code.
 func (p *Provider) PostForm(ctx context.Context, uri, clientID, clientSecret string, form url.Values, out any) error {
-	form.Set("client_id", clientID)
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, uri, strings.NewReader(form.Encode()))
+	status, body, err := p.send(ctx, uri, clientID, clientSecret, form)
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", pontive.UserAgent)
-	if clientSecret != "" {
-		req.SetBasicAuth(url.QueryEscape(clientID), url.QueryEscape(clientSecret))
-	}
-	res, err := p.client.Do(req)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = res.Body.Close() }()
-	body, err := io.ReadAll(io.LimitReader(res.Body, maxResponseBytes))
-	if err != nil {
-		return err
-	}
-	if res.StatusCode < 200 || res.StatusCode > 299 {
-		e := &TokenEndpointError{Status: res.StatusCode, Code: "unknown_error", Body: body}
-		var oauth struct {
-			Error            string `json:"error"`
-			ErrorDescription string `json:"error_description"`
-		}
-		if json.Unmarshal(body, &oauth) == nil {
-			if oauth.Error != "" {
-				e.Code = oauth.Error
-			}
-			e.Description = oauth.ErrorDescription
-		}
-		return e
+	if status < 200 || status > 299 {
+		code, description := oauthError(body)
+		return &TokenEndpointError{Status: status, Code: code, Description: description, Body: body}
 	}
 	if out == nil || len(strings.TrimSpace(string(body))) == 0 {
 		return nil
@@ -260,6 +345,58 @@ func (p *Provider) PostForm(ctx context.Context, uri, clientID, clientSecret str
 		return fmt.Errorf("%s answered something other than JSON: %w", uri, err)
 	}
 	return nil
+}
+
+// send POSTs an OAuth form with the client's authentication: HTTP Basic for
+// a confidential client (RFC 6749 §2.3.1), each part form-encoded first, and
+// client_id in the form, which a public client needs and a confidential one
+// is allowed. It returns the status and the body, whatever the status.
+func (p *Provider) send(ctx context.Context, uri, clientID, clientSecret string, form url.Values) (int, []byte, error) {
+	form.Set("client_id", clientID)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, uri, strings.NewReader(form.Encode()))
+	if err != nil {
+		return 0, nil, err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", pontive.UserAgent)
+	if clientSecret != "" {
+		req.Header.Set("Authorization", BasicCredentials(clientID, clientSecret))
+	}
+	res, err := p.client.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer func() { _ = res.Body.Close() }()
+	body, err := io.ReadAll(io.LimitReader(res.Body, maxResponseBytes))
+	if err != nil {
+		return 0, nil, err
+	}
+	return res.StatusCode, body, nil
+}
+
+// BasicCredentials is an HTTP Basic Authorization value for a client: its id
+// and secret, each form-encoded first (RFC 6749 §2.3.1), as the token calls
+// send them.
+func BasicCredentials(clientID, clientSecret string) string {
+	return "Basic " + base64.StdEncoding.EncodeToString([]byte(url.QueryEscape(clientID)+":"+url.QueryEscape(clientSecret)))
+}
+
+// oauthError is a refusal's OAuth error code and description (RFC 6749 §5.2),
+// or unknown_error when its body carries none.
+func oauthError(body []byte) (code, description string) {
+	code = "unknown_error"
+	var oauth struct {
+		Error            string `json:"error"`
+		ErrorDescription string `json:"error_description"`
+	}
+	if json.Unmarshal(body, &oauth) == nil {
+		if oauth.Error != "" {
+			code = oauth.Error
+		}
+		description = oauth.ErrorDescription
+	}
+	return code, description
 }
 
 // UserInfo returns the user's profile claims (OIDC Core §5.3), or nil when the

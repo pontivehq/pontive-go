@@ -301,20 +301,22 @@ func TestSignInRefusals(t *testing.T) {
 	authorize, _ := url.Parse(rec.Header().Get("Location"))
 	state := authorize.Query().Get("state")
 
-	// No sign-in page of its own: refusals land on the SDK's error page, back
-	// where the sign-in began (here the evil returnTo, made safe: /).
+	// No sign-in page of its own: refusals land on the SDK's error page. A
+	// state no pending sign-in holds leaves them pending.
 	rec = f.b.get("/api/auth/callback?code=c&state=wrong")
-	if rec.Header().Get("Location") != appOrigin+"/api/auth/error?error=invalid_state&returnTo=%2F" {
+	if rec.Header().Get("Location") != appOrigin+"/api/auth/error?error=invalid_state" {
 		t.Fatalf("wrong state: %q", rec.Header().Get("Location"))
 	}
-	// The transaction is single use: the right state no longer works either.
+	// An answer without a state ends the browser's one pending sign-in, back
+	// where it began (here the evil returnTo, made safe: /).
+	rec = f.b.get("/api/auth/callback?error=access_denied")
+	if rec.Header().Get("Location") != appOrigin+"/api/auth/error?error=access_denied&returnTo=%2F" {
+		t.Fatalf("issuer error: %q", rec.Header().Get("Location"))
+	}
+	// The transaction is single use: the right state no longer works.
 	rec = f.b.get("/api/auth/callback?code=c&state=" + state)
 	if rec.Header().Get("Location") != appOrigin+"/api/auth/error?error=invalid_state" {
 		t.Fatalf("reused transaction: %q", rec.Header().Get("Location"))
-	}
-	rec = f.b.get("/api/auth/callback?error=access_denied")
-	if rec.Header().Get("Location") != appOrigin+"/api/auth/error?error=access_denied" {
-		t.Fatalf("issuer error: %q", rec.Header().Get("Location"))
 	}
 
 	// Never another origin after sign-in.

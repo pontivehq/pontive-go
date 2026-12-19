@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -24,6 +25,7 @@ var (
 	ErrInvalidMode           = errors.New("serverauth: IframeSafe and PreviewCallback take auto, always or never")
 	ErrMissingAPIResource    = errors.New("serverauth: API.Resource is required, the API's identifier (set it, or the variable you read it from)")
 	ErrInvalidAPIScope       = errors.New("serverauth: API.Scopes holds a value that is not a scope")
+	ErrInvalidProxyHops      = errors.New("serverauth: ProxyHops must be a whole number, 1 or more (set it, or PONTIVE_PROXY_HOPS)")
 )
 
 // API is an API of yours the app calls: a registered API (pontive-spec 44).
@@ -55,11 +57,13 @@ const (
 	DefaultBasePath      = "/api/auth"
 	DefaultAuthPath      = "/__pontive"
 	DefaultSignInPath    = "/login"
+	DefaultSignUpPath    = "/signup"
 	DefaultAfterSignIn   = "/"
 	DefaultAfterSignOut  = "/"
 	DefaultCookieName    = "pontive_session"
 	DefaultSessionMaxAge = 7 * 24 * time.Hour
 	DefaultRefreshSkew   = 60 * time.Second
+	DefaultProxyHops     = 1
 )
 
 // Config is what an app tells the SDK. Whether ClientSecret is set picks the
@@ -74,10 +78,11 @@ const (
 //     proxy, and sends a lapsed page navigation through the auth server's
 //     session handshake.
 //
-// Issuer, ClientID, ClientSecret and SessionSecret fall back to PONTIVE_ISSUER,
-// PONTIVE_CLIENT_ID, PONTIVE_CLIENT_SECRET and PONTIVE_SESSION_SECRET when
-// empty; a value set here always wins. Every other field's zero value is the
-// default the SDK picks for everyone.
+// Issuer, ClientID, ClientSecret, SessionSecret and ProxyHops fall back to
+// PONTIVE_ISSUER, PONTIVE_CLIENT_ID, PONTIVE_CLIENT_SECRET,
+// PONTIVE_SESSION_SECRET and PONTIVE_PROXY_HOPS when empty; a value set here
+// always wins. Every other field's zero value is the default the SDK picks
+// for everyone.
 type Config struct {
 	// Issuer is the Pontive auth domain, such as https://acme.auth.us.pontive.com.
 	Issuer string
@@ -111,9 +116,14 @@ type Config struct {
 	RedirectURI string
 	// SignInPath is the app's own sign-in page. Set, a failed sign-in lands
 	// there with ?error=; unset (an app that signs in on the hosted page), it
-	// lands on the SDK's error page (BasePath + "/" + SignInErrorRoute). In
-	// browser mode, signed-out page loads land here too. Default /login.
+	// lands on the SDK's error page (BasePath + "/" + SignInErrorRoute). A
+	// failed embedded sign-in, one that ran on the app's own page, lands here
+	// either way. In browser mode, signed-out page loads land here too.
+	// ProviderProps names it to the widgets in server mode. Default /login.
 	SignInPath string
+	// SignUpPath is the app's own sign-up page, which ProviderProps names to
+	// the widgets in server mode beside SignInPath. Default /signup.
+	SignUpPath string
 	// AfterSignInPath is where a sign-in lands when it did not start from a
 	// page. Default /.
 	AfterSignInPath string
@@ -144,9 +154,19 @@ type Config struct {
 	// Default 60 seconds.
 	RefreshSkew time.Duration
 	// HTTPClient calls the issuer. A client with a 10-second timeout when nil.
+	// The frontend API route forwards through a copy of it that follows no
+	// redirect and keeps no cookie jar.
 	HTTPClient *http.Client
 	// Logger receives failed sign-ins and refreshes. slog.Default() when nil.
 	Logger *slog.Logger
+	// ProxyHops is how many proxies stand in front of this server, each
+	// appending to X-Forwarded-For the address it accepted the connection
+	// from: 1 behind one load balancer, 2 behind a CDN and a load balancer.
+	// With a ClientSecret, the frontend API route reads the user's address
+	// there and vouches for it to the auth server, so its brute-force
+	// protection, audit log and sessions see the user and not this server
+	// (pontive-spec 52 §14.4). Default PONTIVE_PROXY_HOPS, else 1.
+	ProxyHops int
 
 	now func() time.Time
 }
@@ -174,6 +194,7 @@ type resolved struct {
 	// ownSignInPage is whether the app set SignInPath: its failed sign-ins
 	// land there rather than on the SDK's error page.
 	ownSignInPage   bool
+	signUpPath      string
 	afterSignInPath string
 	afterSignOut    string
 	prompt          string
@@ -185,6 +206,7 @@ type resolved struct {
 	refreshSkew     time.Duration
 	client          *http.Client
 	logger          *slog.Logger
+	proxyHops       int
 	now             func() time.Time
 }
 
@@ -215,6 +237,7 @@ func resolve(c Config) (*resolved, error) {
 		redirectURI:     c.RedirectURI,
 		signInPath:      or(c.SignInPath, DefaultSignInPath),
 		ownSignInPage:   c.SignInPath != "",
+		signUpPath:      or(c.SignUpPath, DefaultSignUpPath),
 		afterSignInPath: or(c.AfterSignInPath, DefaultAfterSignIn),
 		afterSignOut:    or(c.AfterSignOutPath, DefaultAfterSignOut),
 		prompt:          c.Prompt,
@@ -226,7 +249,22 @@ func resolve(c Config) (*resolved, error) {
 		refreshSkew:     or(c.RefreshSkew, DefaultRefreshSkew),
 		client:          c.HTTPClient,
 		logger:          c.Logger,
+		proxyHops:       c.ProxyHops,
 		now:             c.now,
+	}
+	if r.proxyHops == 0 {
+		if raw := env("", pontive.EnvProxyHops); raw != "" {
+			hops, err := strconv.Atoi(raw)
+			if err != nil {
+				return nil, fmt.Errorf("%w: %q", ErrInvalidProxyHops, raw)
+			}
+			r.proxyHops = hops
+		} else {
+			r.proxyHops = DefaultProxyHops
+		}
+	}
+	if r.proxyHops < 1 {
+		return nil, fmt.Errorf("%w: %d", ErrInvalidProxyHops, r.proxyHops)
 	}
 	if c.API != nil {
 		r.resource = strings.TrimSpace(c.API.Resource)

@@ -4,10 +4,11 @@ package pontive
 // back to when an app does not set a field. A value set in code always wins,
 // and a blank variable counts as unset.
 //
-// serverauth.New reads the first four; management.New reads PONTIVE_SECRET_KEY,
-// PONTIVE_ISSUER and PONTIVE_INSTANCE_ID, and also PONTIVE_MANAGEMENT_URL and
-// PONTIVE_REGION; resourceserver.New reads PONTIVE_SECRET_KEY for approval
-// checks when Config.Approvals sets no credential.
+// serverauth.New reads the first four and PONTIVE_PROXY_HOPS; management.New
+// reads PONTIVE_SECRET_KEY, PONTIVE_ISSUER and PONTIVE_INSTANCE_ID, and also
+// PONTIVE_MANAGEMENT_URL and PONTIVE_REGION; resourceserver.New reads
+// PONTIVE_SECRET_KEY for approval checks when Config.Approvals sets no
+// credential.
 const (
 	// EnvIssuer holds the instance's issuer, its auth domain origin.
 	EnvIssuer = "PONTIVE_ISSUER"
@@ -22,4 +23,7 @@ const (
 	EnvSecretKey = "PONTIVE_SECRET_KEY"
 	// EnvInstanceID holds the instance's id. Not secret.
 	EnvInstanceID = "PONTIVE_INSTANCE_ID"
+	// EnvProxyHops holds how many proxies stand in front of the app's server,
+	// each appending to X-Forwarded-For (serverauth.Config.ProxyHops).
+	EnvProxyHops = "PONTIVE_PROXY_HOPS"
 )

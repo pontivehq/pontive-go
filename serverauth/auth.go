@@ -44,8 +44,11 @@ func New(cfg Config) (*Auth, error) {
 }
 
 // Handler serves the SDK's routes under BasePath and answers 404 for anything
-// else. With a ClientSecret: login, callback, logout and switch-organization.
-// Without one: switch-organization; the browser SDK signs in and out.
+// else. With a ClientSecret: login, callback, logout, switch-organization and
+// the widgets' frontend API, v1/frontend/…, forwarded to the issuer with each
+// flow's start bound to an authorization request the server pushes
+// (pontive-spec 52). Without one: switch-organization; the browser SDK signs
+// in and out.
 //
 // Middleware serves the same routes itself, so mount Handler only when the
 // routes should live apart from the middleware.
@@ -159,6 +162,50 @@ func (a *Auth) LoginPath(returnTo string) string {
 
 // LogoutPath is the path that signs out.
 func (a *Auth) LogoutPath() string { return a.cfg.basePath + "/logout" }
+
+// ProviderProps are the inputs of the page's <pont-provider> (the browser
+// SDK's provider) that the server knows. Render the provider with them from
+// server code; the JSON names are @pontive/server's providerProps().
+type ProviderProps struct {
+	// AppID is the app's id (app-id).
+	AppID string `json:"appId"`
+	// Domain is where the widgets reach the frontend API on this origin: the
+	// SDK's BasePath with a ClientSecret, which forwards it, else the auth
+	// proxy's AuthPath.
+	Domain string `json:"domain"`
+	// Mode is "server" with a ClientSecret: the server holds the session, and
+	// each flow the widgets start is bound to an authorization request it
+	// pushes and ends in a code for its callback (pontive-spec 52). Empty in
+	// browser mode.
+	Mode string `json:"mode,omitempty"`
+	// SignInURL and SignUpURL are the app's sign-in and sign-up pages,
+	// SignInPath and SignUpPath, in server mode (signin-url, signup-url).
+	SignInURL string `json:"signinUrl,omitempty"`
+	SignUpURL string `json:"signupUrl,omitempty"`
+	// Issuer is the auth domain, in server mode, where Domain is the SDK's
+	// route.
+	Issuer string `json:"issuer,omitempty"`
+	// Scope is the scopes the SDK signs in with, in server mode.
+	Scope string `json:"scope,omitempty"`
+}
+
+// ProviderProps are the page's <pont-provider> inputs. With a ClientSecret
+// they put the widgets in server mode: rendering the sign-in widget on the
+// app's own page is embedded sign-in, with nothing else to configure.
+func (a *Auth) ProviderProps() ProviderProps {
+	if a.cfg.mode == modeBrowser {
+		return ProviderProps{AppID: a.cfg.clientID, Domain: a.cfg.authPath}
+	}
+	return ProviderProps{
+		AppID:     a.cfg.clientID,
+		Domain:    a.cfg.basePath,
+		Mode:      "server",
+		SignInURL: a.cfg.signInPath,
+		SignUpURL: a.cfg.signUpPath,
+		Issuer:    a.cfg.issuer,
+		Scope:     a.cfg.scopes,
+	}
+}
 
 // SwitchOrganizationPath is the path a browser is sent to, on this app, to
 // move the session to organizationID and then land on returnTo ("/" when
