@@ -521,6 +521,20 @@ func checkError(t *testing.T, want map[string]any, err error) {
 		}
 	case "api_error":
 		apiError()
+	case "invalid_request":
+		// With a message, a *CallerError saying it; without one, the
+		// server's own ErrInvalidRequest, which is no *CallerError.
+		caller := callerError(err)
+		if !errors.Is(err, ErrInvalidRequest) {
+			t.Fatalf("%v: want ErrInvalidRequest", err)
+		}
+		if message, ok := want["message"].(string); ok {
+			if caller == nil || caller.Message != message {
+				t.Errorf("%#v: want a *CallerError saying %q", err, message)
+			}
+		} else if caller != nil {
+			t.Errorf("%#v: want the server's own ErrInvalidRequest, not a *CallerError", err)
+		}
 	default:
 		t.Fatalf("an error kind this runner does not know: %q", kind)
 	}
@@ -549,6 +563,13 @@ func checkHTTP(t *testing.T, want map[string]any, err error) {
 	}
 	if code != want["code"] {
 		t.Errorf("WriteError code %q, want %v", code, want["code"])
+	}
+	if message, ok := want["message"]; ok {
+		var got string
+		_ = json.Unmarshal(obj["message"], &got)
+		if got != message {
+			t.Errorf("WriteError message %q, want %v", got, message)
+		}
 	}
 	if headers, ok := want["headers"].(map[string]any); ok {
 		for k, v := range headers {
