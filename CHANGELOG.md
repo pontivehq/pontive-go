@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.23.18](https://github.com/pontivehq/pontive-go/compare/v0.23.17...v0.23.18) (2026-12-19)
+
+
+### Features
+
+* **resourcefilter:** a resource filter as SQL for Postgres, MySQL and SQLite ([91fead9](https://github.com/pontivehq/pontive-go/commit/91fead9ea4a93a6472f5439c07aac485ea852217))
+
 ## [0.23.17](https://github.com/pontivehq/pontive-go/compare/v0.23.16...v0.23.17) (2026-12-19)
 
 
