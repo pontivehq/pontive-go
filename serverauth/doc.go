@@ -65,7 +65,7 @@
 // (/oauth2/par); the completed flow sends the browser to /api/auth/callback
 // with a code, which the server redeems as after the hosted page. No token
 // reaches the page. A failed embedded sign-in lands on SignInPath with
-// ?error=, where the widget says what went wrong. Signing out a session signed
+// ?error=, for the page to say what went wrong. Signing out a session signed
 // in this way revokes its refresh token; the end-session endpoint is not
 // visited.
 //

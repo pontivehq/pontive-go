@@ -360,7 +360,7 @@ func TestEmbeddedSignIn(t *testing.T) {
 		}
 	})
 
-	t.Run("lands a failed embedded sign-in on the sign-in page, where the widget says what went wrong", func(t *testing.T) {
+	t.Run("lands a failed embedded sign-in on the sign-in page, with the error for the page to show", func(t *testing.T) {
 		f := newFixture(t)
 		fi := newFlowIssuer(f)
 		f.start(map[string]any{"return_to": "/projects"})
