@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.23.19](https://github.com/pontivehq/pontive-go/compare/v0.23.18...v0.23.19) (2026-12-19)
+
+
+### Features
+
+* **resourcefilter:** GORM scopes, ? placeholders on Postgres, TextArray and the select's and where's own parameters ([b020289](https://github.com/pontivehq/pontive-go/commit/b020289bc8571c0e2f4b134231a988ce3a32f5dc))
+
+
+### Bug Fixes
+
+* regenerate from management-api bf64181 and platform-management-api dab8e22 ([a9bc46e](https://github.com/pontivehq/pontive-go/commit/a9bc46e9fe84779905da78df602549bb9ad8da6d))
+* **resourcefilter:** Get refuses a field it does not know, read from the body as it came ([caf4121](https://github.com/pontivehq/pontive-go/commit/caf4121e92ad07bc2accec0b758a30232917c625))
+
 ## [0.23.18](https://github.com/pontivehq/pontive-go/compare/v0.23.17...v0.23.18) (2026-12-19)
 
 
