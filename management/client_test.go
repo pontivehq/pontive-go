@@ -677,3 +677,24 @@ func TestAConnectionErrorIsTyped(t *testing.T) {
 		t.Fatalf("%T %v", err, err)
 	}
 }
+
+func TestEveryOnResponseIsCalledWithTheBodyFromItsStart(t *testing.T) {
+	f := newFakeAPI(t, func(w http.ResponseWriter, _ *http.Request, _ int) {
+		w.Header().Set("ETag", `"v7"`)
+		writeJSON(w, 200, map[string]any{"min_length": 10, "added_later": true})
+	})
+	c := newTestClient(t, f, Config{})
+	var order []string
+	var first, second []byte
+	p, err := c.Authn.PasswordPolicy.Get(context.Background(),
+		OnResponse(func(r *http.Response) { order = append(order, "first"); first, _ = io.ReadAll(r.Body) }),
+		OnResponse(nil),
+		OnResponse(func(r *http.Response) { order = append(order, "second"); second, _ = io.ReadAll(r.Body) }),
+	)
+	if err != nil || p.MinLength != 10 {
+		t.Fatalf("policy %+v err %v", p, err)
+	}
+	if strings.Join(order, ",") != "first,second" || !strings.Contains(string(first), `"added_later":true`) || string(first) != string(second) {
+		t.Errorf("order %v, first %q, second %q", order, first, second)
+	}
+}

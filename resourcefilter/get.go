@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"slices"
 
@@ -16,9 +17,8 @@ type GetOptions struct {
 	// max-age. Its ETag is sent as If-None-Match, and an unchanged answer,
 	// 304, returns Previous itself. nil asks afresh.
 	Previous *ResourceFilter
-	// RequestOptions change the call, such as management.WithTimeout. Get
-	// reads the answer's ETag with its own management.OnResponse, so one
-	// among these is not called.
+	// RequestOptions change the call, such as management.WithTimeout. An
+	// management.OnResponse among them is called as on any call.
 	RequestOptions []management.RequestOption
 }
 
@@ -28,11 +28,11 @@ type GetOptions struct {
 // of its organizations and resources: [ResourceFilter.SQL] for Postgres,
 // MySQL or SQLite, [ResourceFilter.Explain] for a row. The call is the
 // management client's, with its retries, hosts and typed errors: a refusal
-// is a *management.APIError. An answer this package cannot read is an
-// [*Error]: an unknown kind, an entry named both ways or neither, a field of
-// the wrong shape. The client decodes the answer into its own type before
-// Get sees it, so a field that type does not declare is dropped there,
-// not refused: [Parse] refuses one in a body you hold.
+// is a *management.APIError. The answer is read as [Parse] reads it, from
+// the body as it came, so anything this package does not know is an
+// [*Error]: an unknown kind or field, an entry named both ways or neither,
+// a field of the wrong shape. A later addition to the answer is refused,
+// never read as a wider grant: update the SDK.
 //
 // A filter decides what a list, a search or a retrieval shows. Opening,
 // changing, deleting, sharing or exporting a row, and any tool an agent
@@ -46,12 +46,18 @@ func Get(ctx context.Context, client *management.Client, req *management.Resourc
 	if opts.Previous != nil && opts.Previous.etag != "" {
 		params = &management.CreateResourceFilterParams{IfNoneMatch: opts.Previous.etag}
 	}
+	// The last response's body and ETag, read before the client decodes the
+	// body into its own type, which keeps no field it does not declare.
+	var body []byte
 	var etag string
 	reqOpts := append(slices.Clone(opts.RequestOptions), management.OnResponse(func(r *http.Response) {
-		etag = r.Header.Get("ETag")
+		body, etag = nil, r.Header.Get("ETag")
+		if r.StatusCode >= 200 && r.StatusCode < 300 {
+			body, _ = io.ReadAll(r.Body)
+		}
 	}))
 
-	resp, err := client.Authz.CreateResourceFilter(ctx, req, params, reqOpts...)
+	_, err := client.Authz.CreateResourceFilter(ctx, req, params, reqOpts...)
 	if err != nil {
 		var apiErr *management.APIError
 		if errors.As(err, &apiErr) {
@@ -62,12 +68,16 @@ func Get(ctx context.Context, client *management.Client, req *management.Resourc
 		}
 		var syntaxErr *json.SyntaxError
 		var typeErr *json.UnmarshalTypeError
-		if errors.As(err, &syntaxErr) || errors.As(err, &typeErr) {
-			return nil, invalidAnswer("answer", "the answer does not decode: "+err.Error())
+		if !errors.As(err, &syntaxErr) && !errors.As(err, &typeErr) {
+			return nil, err
 		}
-		return nil, err
+		// The client's type refused the body: say what is wrong with it.
+		if _, perr := Parse(body); perr != nil {
+			return nil, perr
+		}
+		return nil, invalidAnswer("answer", "the answer does not decode: "+err.Error())
 	}
-	f, err := FromResponse(resp)
+	f, err := Parse(body)
 	if err != nil {
 		return nil, err
 	}

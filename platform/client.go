@@ -238,8 +238,9 @@ func (c *core) do(ctx context.Context, r *request, out any, opts []RequestOption
 		}
 		raw, readErr := io.ReadAll(io.LimitReader(res.Body, maxResponseBytes))
 		_ = res.Body.Close()
-		if o.onResponse != nil {
-			o.onResponse(res)
+		for _, f := range o.onResponse {
+			res.Body = io.NopCloser(bytes.NewReader(raw))
+			f(res)
 		}
 		if readErr != nil {
 			return &ConnectionError{Err: readErr}

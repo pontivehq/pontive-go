@@ -165,6 +165,10 @@ func TestGetRefusesAnAnswerItCannotRead(t *testing.T) {
 		`{"kind":"partial"}`: CodeUnknownKind,
 		`{"kind":"conditional","conditions":{"resources":[{"type":"doc","id":"res_1","external_id":"doc-1"}]}}`: CodeInvalidAnswer,
 		`{"kind":"conditional","conditions":{"resources":[{"type":"doc","id":"res_1","include_self":true}]}}`:   CodeUnknownField,
+		`{"kind":"all","granted_until":"2027-01-01"}`:                                                           CodeUnknownField,
+		`{"kind":"conditional","conditions":{"resources":[{"type":"doc","id":"res_1","weight":2}]}}`:            CodeUnknownField,
+		`{"kind":"conditional","conditions":{"organizations":[],"tags":["blue"]}}`:                              CodeUnknownField,
+		`{"kind":"all","more_actions":{"doc:update":{"kind":"all","expires_at":"2027-01-01"}}}`:                 CodeUnknownField,
 		`{"kind":5}`: CodeInvalidAnswer,
 		`{"kind":`:   CodeInvalidAnswer,
 		``:           CodeInvalidAnswer,
@@ -220,5 +224,16 @@ func TestFromResponseReadsAnAnswerKeptElsewhere(t *testing.T) {
 	}
 	if _, err := FromResponse(nil); !errors.As(err, &rfErr) || rfErr.Code != CodeInvalidAnswer {
 		t.Fatalf("nil: %v", err)
+	}
+}
+
+func TestGetCallsTheCallersOnResponseToo(t *testing.T) {
+	client, _ := authzHost(t, answer(http.StatusOK, alice, `"rf-1"`))
+	var theirs string
+	f, err := Get(context.Background(), client, request(), GetOptions{RequestOptions: []management.RequestOption{
+		management.OnResponse(func(r *http.Response) { theirs = r.Header.Get("ETag") }),
+	}})
+	if err != nil || theirs != `"rf-1"` || f.ETag() != `"rf-1"` {
+		t.Fatalf("theirs %q, filter %v, err %v", theirs, f, err)
 	}
 }

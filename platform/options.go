@@ -13,7 +13,7 @@ type requestOptions struct {
 	header         map[string]string
 	maxRetries     int
 	timeout        time.Duration
-	onResponse     func(*http.Response)
+	onResponse     []func(*http.Response)
 }
 
 // WithIdempotencyKey sets the call's X-Idempotency-Key. Operations that take
@@ -44,13 +44,22 @@ func WithTimeout(d time.Duration) RequestOption {
 }
 
 // OnResponse is called with every HTTP response the call gets, its retries
-// included, before the body is decoded (the body is already read). Use it to
-// read a header, such as the ETag an If-Match update needs:
+// included, before the body is decoded. The body is the one the call read:
+// read it for the bytes the API sent, such as a field the call's type does
+// not declare. Use it to read a header, such as the ETag an If-Match update
+// needs:
 //
 //	var etag string
 //	policy, err := client.Workspaces.Get(ctx, "ws_…", platform.OnResponse(func(r *http.Response) {
 //		etag = r.Header.Get("ETag")
 //	}))
+//
+// Every OnResponse given to a call is called, in the order given, each with
+// the body from its start.
 func OnResponse(f func(*http.Response)) RequestOption {
-	return func(o *requestOptions) { o.onResponse = f }
+	return func(o *requestOptions) {
+		if f != nil {
+			o.onResponse = append(o.onResponse, f) //nolint:bodyclose // the client closes the body; f reads a copy of it
+		}
+	}
 }

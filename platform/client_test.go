@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -144,5 +145,33 @@ func TestProjectUpgrade(t *testing.T) {
 				t.Errorf("%s also matches %v", code, sentinel)
 			}
 		}
+	}
+}
+
+func TestEveryOnResponseIsCalledWithTheBodyFromItsStart(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("ETag", `"w3"`)
+		_, _ = w.Write([]byte(`{"id":"ws_1","name":"Acme","added_later":true}`))
+	}))
+	t.Cleanup(srv.Close)
+	client, err := platform.New(platform.Config{Credential: pontive.SecretKey("pontive_wsk_abc"), URL: srv.URL + "/v1", MaxRetries: -1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var etag string
+	var bodies []string
+	read := func(r *http.Response) {
+		b, _ := io.ReadAll(r.Body)
+		bodies = append(bodies, string(b))
+	}
+	ws, err := client.Workspaces.Get(context.Background(), "ws_1",
+		platform.OnResponse(func(r *http.Response) { etag = r.Header.Get("ETag") }),
+		platform.OnResponse(read), platform.OnResponse(read))
+	if err != nil || ws.ID != "ws_1" || etag != `"w3"` {
+		t.Fatalf("workspace %+v etag %q err %v", ws, etag, err)
+	}
+	if len(bodies) != 2 || bodies[0] != bodies[1] || bodies[0] != `{"id":"ws_1","name":"Acme","added_later":true}` {
+		t.Errorf("bodies %q", bodies)
 	}
 }
