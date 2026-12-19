@@ -22,6 +22,7 @@ Go 1.25 or later. One dependency, [`go-jose`](https://github.com/go-jose/go-jose
 | [`resourceserver/mcpsdk`](https://pkg.go.dev/github.com/pontivehq/pontive-go/resourceserver/mcpsdk) | MCP servers on the official MCP Go SDK: the bearer middleware with the principal in the tool's request, every `tools/call` held to its scopes and approval gate, the approval page sent by URL-mode elicitation, and paid tools decided from a per-tool map. |
 | [`serverauth`](https://pkg.go.dev/github.com/pontivehq/pontive-go/serverauth) | Web apps: sign-in, callback, sign-out and organization switching routes, an encrypted session cookie, safe token refresh. |
 | [`authz`](https://pkg.go.dev/github.com/pontivehq/pontive-go/authz) | Permission checks and listings for a verified principal, delegated agents included (AuthZEN). |
+| [`resourcefilter`](https://pkg.go.dev/github.com/pontivehq/pontive-go/resourcefilter) | Your own tables filtered by access: which rows of a type a user, an agent or a service account may see, asked once and rendered as SQL for Postgres, MySQL and SQLite, with why a row is shown. |
 | [`approval`](https://pkg.go.dev/github.com/pontivehq/pontive-go/approval) | Agent approvals: the "approval required" error, the details digest, and CIBA for agents that ask a person in advance. |
 | [`billing`](https://pkg.go.dev/github.com/pontivehq/pontive-go/billing) | Usage billed to a verified caller's organization and attributed to who used, the user, the agent acting for them or the third-party client they came through: batched usage events, entitlement checks and consumes. |
 | [`billing/ai`](https://pkg.go.dev/github.com/pontivehq/pontive-go/billing/ai) | LLM calls made with the OpenAI and Anthropic Go SDKs metered for the verified caller: an `http.RoundTripper` that holds the worst case before the provider is called, counts tokens near a limit, and settles the tokens used, streamed or not, off the response path. |
@@ -199,6 +200,45 @@ kept, err := authz.FilterAccessible(ctx, az, principal, chunks, func(c Chunk) st
 `CheckOptions.Scopes` are tested first, against the verified principal: a token without one is denied with nothing asked. A delegated principal is checked by token, as the (user, agent) pair; anything else by subject (an action check, below, by token). A check by token names the API the token was verified for, `Principal.Audience`, the resource server's `Resource`, as `subject.properties.audience`, so Pontive refuses a token minted for another API too. A denial is `false`; a refused request is an `*authz.Error` (`errors.Is` with `ErrInvalidToken`, `ErrActorInvalid`, `ErrActorRefused`, `ErrDelegatedPermissionRequired`, `ErrForbidden`). The credential can also be `pontive.SecretKey(os.Getenv("PONTIVE_SECRET_KEY"))` or a `pontive.TokenFunc`.
 
 `az.Evaluate` is `Check` with the answer in full, `authz.Evaluation{Allowed, Reason, RefusedSide, MissingScopes}`: why a denied check was denied, such as `not_permitted` by the `actor` side of a delegation, so a refusal can say so. A check the authz host did not answer is an `*authz.UnavailableError` there (`errors.Is` with `authz.ErrUnavailable`), an action check's too.
+
+## Filter your own tables
+
+When you keep your own copy of your organizations and resources, such as a `docs` table or a vector store's chunks, `resourcefilter.Get` asks Pontive which of them a user, an agent or a service account may see, once, and gives it as SQL for your own query (`POST /v1/resource-filters` on the authz host, pontive-spec 60):
+
+```go
+client, err := management.New(management.Config{}) // PONTIVE_SECRET_KEY
+
+filter, err := resourcefilter.Get(ctx, client, &management.ResourceFilterRequest{
+	Subject:  &management.AuthZENSubject{Type: management.Ptr("user"), ID: management.Ptr(userID)},
+	Action:   &management.AuthZENAction{Name: management.Ptr("doc:read")},
+	Resource: &management.AuthZENResource{Type: management.Ptr("doc")},
+	Context: &management.ResourceFilterContext{
+		IdentifyBy: &management.ResourceFilterIdentifyBy{ // name rows by your own ids
+			Organizations: management.Ptr("external_id"),
+			Resources:     management.Ptr("external_id"),
+		},
+		MoreActions: []string{"doc:update"}, // up to 5, each a column in Select
+	},
+}, resourcefilter.GetOptions{})
+
+q, err := filter.SQL(resourcefilter.SQLOptions{
+	Dialect: resourcefilter.Postgres, // or MySQL, SQLite
+	Columns: resourcefilter.Columns{ID: "d.id", Organization: "d.org_id", Ancestors: "d.ancestor_ids"},
+	Actions: []resourcefilter.ActionColumn{{Action: "doc:update", Alias: "can_update"}},
+})
+rows, err := pool.Query(ctx, "SELECT d.*, "+q.Select+" FROM docs d WHERE "+q.Where, q.Params...)
+```
+
+Every value is a parameter, `Params` in the order of `Select` then `Where`; a Postgres query with its own parameters first starts ours at `ParamStart`. In Postgres each list is one `[]string` parameter, which pgx binds as `text[]`; with lib/pq, set `ExpandLists`, or wrap each with `pq.Array`. The answer is `all`, `none`, or conditions on organizations, subtrees and resources, and the helper renders each:
+
+- **The columns it needs.** `ID`, the row's Pontive id or `external_id`; `Organization`, its organization's; `Ancestors`, the ids of the resources above it, root side first (a `text[]` in Postgres, a JSON array in MySQL and SQLite). Where your copy names resources by **external id**, an ancestor is `type:external_id`, such as `folder:12`, because an external id is unique only within its type: a folder `12` and a project `12` are different ancestors. Pontive ids are unique, so they stay bare. A copy that keeps only a parent column gives `Parent` and a `Hierarchy` (`{Table, ID, Parent, Type}`) instead, and the helper walks it with a recursive query. A condition whose column you did not give is refused, a `*resourcefilter.Error` with `Code` `missing_column`: the helper never admits more than the answer does.
+- **Suspended organizations are excluded for you.** When the answer is everything, it names the suspended organizations and the SQL leaves them out. If you keep each organization's status yourself, ask with `context.exclude_suspended: false` and exclude them in your own query.
+- **Why a row is shown.** `filter.Explain(resourcefilter.ExplainRow{ID, Organization, Ancestors})` names the entry that admits it, with its roles, or `nil`; with an action, `filter.Explain(row, "doc:update")`, that action's filter. Why a row is not shown is `POST /v1/authz/explain`.
+- **Keeping it.** An answer may be kept for its `max-age` (10 s). Pass it back as `GetOptions.Previous` and Pontive answers `304` when nothing changed, which gives you the same filter: `resourcefilter.Get(ctx, client, req, resourcefilter.GetOptions{Previous: filter})`. `resourcefilter.FromResponse(resp)` reads an answer the management client fetched some other way, and `resourcefilter.Parse(body)` a body you hold.
+
+A filter decides what a list, a search or a retrieval shows. **Opening, changing, deleting, sharing or exporting a row, and any tool an agent calls on one, takes a live check** (`az.Check`), as a row may have changed since the filter was made.
+
+Every helper fails closed: a `kind` or a field it does not know, or a condition it cannot render, is a `*resourcefilter.Error` (`unknown_kind`, `unknown_field`, `invalid_answer`, `missing_column`, `unmapped_type`, `unknown_action`, `invalid_option`) instead of being left out. The package renders [the resource filter corpus](resourcefilter/testdata/resource-filter-vectors.json) byte for byte, the answers, options, rows and SQL every Pontive server SDK shares.
 
 ## Approvals
 

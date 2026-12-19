@@ -1,7 +1,9 @@
 name: ci
 
 # Format, vet, lint, the tests with the race detector and govulncheck, on the
-# two latest Go releases, for the module and examples/. One job, so the
+# two latest Go releases, for the module and examples/; and the resource
+# filter corpus run on SQLite, in resourcefilter/internal/sqlitetest, a
+# test-only module so the module gains no SQLite dependency. One job, so the
 # required status check is exactly `check`.
 
 on:
@@ -33,12 +35,14 @@ jobs:
           cache-dependency-path: |
             go.sum
             examples/go.sum
+            resourcefilter/internal/sqlitetest/go.sum
 
       - name: Tests on the previous release
         run: |
           go version
           go test -race ./...
           (cd examples && go test -race ./...)
+          (cd resourcefilter/internal/sqlitetest && go test -race ./...)
 
       - name: Go (latest release)
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -47,6 +51,7 @@ jobs:
           cache-dependency-path: |
             go.sum
             examples/go.sum
+            resourcefilter/internal/sqlitetest/go.sum
 
       - name: Format
         run: |
@@ -60,23 +65,27 @@ jobs:
         run: |
           go mod tidy -diff
           (cd examples && go mod tidy -diff)
+          (cd resourcefilter/internal/sqlitetest && go mod tidy -diff)
 
       - name: Vet
         run: |
           go vet ./...
           (cd examples && go vet ./...)
+          (cd resourcefilter/internal/sqlitetest && go vet ./...)
 
       - name: Lint
         run: |
           go install "$GOLANGCI_LINT"
           golangci-lint run ./...
           (cd examples && golangci-lint run --config ../.golangci.yml ./...)
+          (cd resourcefilter/internal/sqlitetest && golangci-lint run --config ../../../.golangci.yml ./...)
 
       - name: Tests on the latest release
         run: |
           go version
           go test -race ./...
           (cd examples && go test -race ./...)
+          (cd resourcefilter/internal/sqlitetest && go test -race ./...)
 
       - name: Vulnerabilities
         run: |
