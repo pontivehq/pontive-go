@@ -5,7 +5,7 @@ go 1.26.0
 replace github.com/pontivehq/pontive-go => ../
 
 require (
-	github.com/anthropics/anthropic-sdk-go/v2 v2.23.0
+	github.com/anthropics/anthropic-sdk-go/v2 v2.25.0
 	github.com/go-chi/chi/v5 v5.5.0
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/openai/openai-go/v4 v4.10.0
@@ -36,7 +36,8 @@ require (
 	go.opentelemetry.io/otel/trace v1.33.0 // indirect
 	go.yaml.in/yaml/v4 v4.0.0-rc.2 // indirect
 	golang.org/x/oauth2 v0.35.0 // indirect
-	golang.org/x/sync v0.20.0 // indirect
+	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.41.0 // indirect
+	golang.org/x/text v0.44.0 // indirect
 	golang.org/x/time v0.15.0 // indirect
 )
