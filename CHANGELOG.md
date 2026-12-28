@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.23.24](https://github.com/pontivehq/pontive-go/compare/v0.23.23...v0.23.24) (2026-12-28)
+
+
+### Bug Fixes
+
+* **management:** regenerate from management-api v1.180.36, a plan change's preview ([2571044](https://github.com/pontivehq/pontive-go/commit/2571044497e3d1355e2a1dc54d6a61d61a370857))
+* **management:** regenerate from management-api, a product priced as a share of an amount ([257b580](https://github.com/pontivehq/pontive-go/commit/257b5801ee00b0861c5cd7750356269fc747f617))
+
 ## [0.23.23](https://github.com/pontivehq/pontive-go/compare/v0.23.22...v0.23.23) (2026-12-19)
 
 
